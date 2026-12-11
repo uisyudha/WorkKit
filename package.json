@@ -10,6 +10,7 @@
     "lint": "tsc --noEmit"
   },
   "dependencies": {
+    "@capacitor/app": "^9",
     "@capacitor/clipboard": "^9.0.2",
     "@capacitor/core": "^9.1.1",
     "express": "^4.21.2",

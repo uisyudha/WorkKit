@@ -42,31 +42,7 @@ jobs:
         uses: android-actions/setup-android@v4
 
       - name: Compute app version & build number
-        run: |
-          node -e '
-            const fs = require("fs");
-            const pkgVersion = require("./package.json").version || "1.0.0";
-            const ref = process.env.GITHUB_REF || "";
-            const refName = process.env.GITHUB_REF_NAME || "";
-            const baseVersion = ref.startsWith("refs/tags/v") ? refName.slice(1) : pkgVersion;
-            const [maj = 1, min = 0, pat = 0] = baseVersion
-              .split("-")[0]
-              .split(".")
-              .map((n) => parseInt(n, 10) || 0);
-            const runNum = parseInt(process.env.GITHUB_RUN_NUMBER || "1", 10) || 1;
-            const versionCode = maj * 10000000 + min * 100000 + pat * 1000 + runNum;
-            const versionName = `${baseVersion}+${runNum}`;
-            fs.appendFileSync(
-              process.env.GITHUB_ENV,
-              [
-                `APP_VERSION_CODE=${versionCode}`,
-                `APP_VERSION_NAME=${versionName}`,
-                `VITE_APP_VERSION=${versionName}`,
-                `VITE_APP_BUILD=${versionCode}`,
-              ].join("\n") + "\n"
-            );
-            console.log(`Computed Android version: versionName=${versionName}, versionCode=${versionCode}`);
-          '
+        run: node .github/scripts/compute-version.mjs
 
       - name: Setup consistent Android signing keystore
         env:
@@ -111,59 +87,7 @@ jobs:
           npx cap sync android
 
       - name: Apply Android versioning and signing config
-        env:
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: |
-          node -e '
-            const fs = require("fs");
-            const gradlePath = "android/app/build.gradle";
-            let gradle = fs.readFileSync(gradlePath, "utf8");
-
-            const versionCode = Number(process.env.APP_VERSION_CODE);
-            const versionName = process.env.APP_VERSION_NAME;
-            if (!Number.isInteger(versionCode) || versionCode <= 0) {
-              throw new Error("Invalid APP_VERSION_CODE: " + process.env.APP_VERSION_CODE);
-            }
-
-            const vcRegex = /(versionCode(?:\s*=)?\s+)\d+/;
-            const vnRegex = /(versionName(?:\s*=)?\s+)["\x27][^"\x27]+["\x27]/;
-            if (!vcRegex.test(gradle) || !vnRegex.test(gradle)) {
-              throw new Error("Could not locate versionCode/versionName in " + gradlePath);
-            }
-
-            gradle = gradle.replace(vcRegex, `$1${versionCode}`);
-            gradle = gradle.replace(vnRegex, `$1"${versionName}"`);
-
-            if (process.env.USE_CUSTOM_KEYSTORE === "true") {
-              const signingBlock = `
-    signingConfigs {
-        ciSigning {
-            storeFile rootProject.file("../android_ci_release.keystore")
-            storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")
-            keyAlias System.getenv("ANDROID_KEY_ALIAS")
-            keyPassword System.getenv("ANDROID_KEY_PASSWORD")
-        }
-    }
-`;
-              gradle = gradle.replace(/android\s*\{/, `android {\n${signingBlock}`);
-              if (/buildTypes\s*\{[\s\S]*?debug\s*\{/.test(gradle)) {
-                gradle = gradle.replace(
-                  /(buildTypes\s*\{[\s\S]*?debug\s*\{)/,
-                  `$1\n            signingConfig signingConfigs.ciSigning`
-                );
-              } else {
-                gradle = gradle.replace(
-                  /buildTypes\s*\{/,
-                  `buildTypes {\n        debug {\n            signingConfig signingConfigs.ciSigning\n        }`
-                );
-              }
-            }
-
-            fs.writeFileSync(gradlePath, gradle, "utf8");
-            console.log(`Updated ${gradlePath} -> versionCode=${versionCode}, versionName="${versionName}"`);
-          '
+        run: node .github/scripts/patch-android-gradle.mjs
 
       - name: Build Debug APK
         env:

@@ -1,4 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { App as CapacitorApp } from '@capacitor/app';
+import { Capacitor } from '@capacitor/core';
 import {
   ActiveTaskMap,
   AppLogEntry,
@@ -16,10 +18,20 @@ import { EditorView } from './components/EditorView';
 import { HealthApiView } from './components/HealthApiView';
 import { SettingsModal } from './components/SettingsModal';
 
+interface NavHistoryState {
+  __workbenchNav: true;
+  activeTool: ToolId | null;
+  homeTab: HomeTab;
+  settingsOpen: boolean;
+}
+
 export function App() {
   const [activeTool, setActiveTool] = useState<ToolId | null>(null);
   const [homeTab, setHomeTab] = useState<HomeTab>('tools');
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [exitToastVisible, setExitToastVisible] = useState(false);
+  const [swipeOffset, setSwipeOffset] = useState(0);
+
   const [isDark, setIsDark] = useState(() => {
     try {
       return localStorage.getItem('workkit_theme') === 'dark';
@@ -49,6 +61,19 @@ export function App() {
     'health-api': false,
   });
 
+  const navRef = useRef({ activeTool, homeTab, settingsOpen });
+  navRef.current = { activeTool, homeTab, settingsOpen };
+
+  const lastBackPressRef = useRef<number>(0);
+  const exitTimerRef = useRef<number | null>(null);
+  const touchSwipeRef = useRef<{
+    startX: number;
+    startY: number;
+    tracking: boolean;
+  } | null>(null);
+
+  const isNative = Capacitor.isNativePlatform();
+
   useEffect(() => {
     document.documentElement.classList.toggle('dark', isDark);
     try {
@@ -57,6 +82,198 @@ export function App() {
       // Ignore storage failures
     }
   }, [isDark]);
+
+  const showExitPrompt = useCallback(() => {
+    setExitToastVisible(true);
+    if (exitTimerRef.current !== null) {
+      window.clearTimeout(exitTimerRef.current);
+    }
+    exitTimerRef.current = window.setTimeout(() => {
+      setExitToastVisible(false);
+      exitTimerRef.current = null;
+    }, 2000);
+  }, []);
+
+  const stepBackState = useCallback(
+    (allowNativeExit: boolean) => {
+      const current = navRef.current;
+
+      if (current.settingsOpen) {
+        setSettingsOpen(false);
+        return true;
+      }
+      if (current.activeTool !== null) {
+        setActiveTool(null);
+        return true;
+      }
+      if (current.homeTab !== 'tools') {
+        setHomeTab('tools');
+        return true;
+      }
+
+      if (allowNativeExit && isNative) {
+        const now = Date.now();
+        if (now - lastBackPressRef.current < 2000) {
+          void CapacitorApp.exitApp();
+        } else {
+          lastBackPressRef.current = now;
+          showExitPrompt();
+        }
+      }
+      return false;
+    },
+    [isNative, showExitPrompt]
+  );
+
+  // Sync browser history on Web / mobile browser
+  useEffect(() => {
+    if (isNative) return;
+
+    const initial: NavHistoryState = {
+      __workbenchNav: true,
+      activeTool: null,
+      homeTab: 'tools',
+      settingsOpen: false,
+    };
+    window.history.replaceState(initial, '');
+
+    const onPopState = (event: PopStateEvent) => {
+      const state = event.state as Partial<NavHistoryState> | null;
+      if (state && state.__workbenchNav) {
+        setSettingsOpen(Boolean(state.settingsOpen));
+        setActiveTool(state.activeTool ?? null);
+        setHomeTab(state.homeTab ?? 'tools');
+      } else {
+        setSettingsOpen(false);
+        setActiveTool(null);
+        setHomeTab('tools');
+      }
+    };
+
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [isNative]);
+
+  // Handle Android hardware back button & system left/right edge back gesture in Capacitor APK
+  useEffect(() => {
+    if (!isNative) return;
+
+    let removed = false;
+    let listenerHandle: { remove: () => Promise<void> } | null = null;
+
+    void CapacitorApp.addListener('backButton', () => {
+      stepBackState(true);
+    }).then((handle) => {
+      if (removed) {
+        void handle.remove();
+      } else {
+        listenerHandle = handle;
+      }
+    });
+
+    return () => {
+      removed = true;
+      if (listenerHandle) {
+        void listenerHandle.remove();
+      }
+      if (exitTimerRef.current !== null) {
+        window.clearTimeout(exitTimerRef.current);
+      }
+    };
+  }, [isNative, stepBackState]);
+
+  const pushWebHistory = (next: Omit<NavHistoryState, '__workbenchNav'>, replace = false) => {
+    if (isNative) return;
+    const payload: NavHistoryState = { __workbenchNav: true, ...next };
+    if (replace) {
+      window.history.replaceState(payload, '');
+    } else {
+      window.history.pushState(payload, '');
+    }
+  };
+
+  const handleSelectTool = (tool: ToolId) => {
+    pushWebHistory({ activeTool: tool, homeTab, settingsOpen: false });
+    setActiveTool(tool);
+  };
+
+  const handleChangeTab = (tab: HomeTab) => {
+    const prevTab = navRef.current.homeTab;
+    if (tab === prevTab) return;
+    if (tab !== 'tools' && prevTab === 'tools') {
+      pushWebHistory({ activeTool: null, homeTab: tab, settingsOpen: false });
+    } else {
+      pushWebHistory({ activeTool: null, homeTab: tab, settingsOpen: false }, true);
+    }
+    setHomeTab(tab);
+  };
+
+  const handleOpenSettings = () => {
+    pushWebHistory({ activeTool, homeTab, settingsOpen: true });
+    setSettingsOpen(true);
+  };
+
+  const handleBackFromUI = useCallback(() => {
+    if (!isNative) {
+      const state = window.history.state as Partial<NavHistoryState> | null;
+      if (
+        state?.__workbenchNav &&
+        (state.settingsOpen || state.activeTool !== null || state.homeTab !== 'tools')
+      ) {
+        window.history.back();
+        return;
+      }
+    }
+    stepBackState(false);
+  }, [isNative, stepBackState]);
+
+  // In-app left-to-right edge swipe-back gesture (for browser & inner-edge swipes)
+  const canNavigateBack = settingsOpen || activeTool !== null || homeTab !== 'tools';
+
+  const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (!canNavigateBack || e.touches.length !== 1) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('[data-no-swipe-back="true"], input, textarea, select')) return;
+
+    const touch = e.touches[0];
+    if (touch.clientX <= 36) {
+      touchSwipeRef.current = {
+        startX: touch.clientX,
+        startY: touch.clientY,
+        tracking: true,
+      };
+    }
+  };
+
+  const handleTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+    const gesture = touchSwipeRef.current;
+    if (!gesture || !gesture.tracking || e.touches.length !== 1) return;
+
+    const touch = e.touches[0];
+    const dx = touch.clientX - gesture.startX;
+    const dy = Math.abs(touch.clientY - gesture.startY);
+
+    if (dy > 24 && dx < dy * 1.3) {
+      touchSwipeRef.current = null;
+      setSwipeOffset(0);
+      return;
+    }
+
+    if (dx > 10 && dx > dy * 1.3) {
+      setSwipeOffset(Math.min(84, dx));
+    }
+  };
+
+  const handleTouchEnd = () => {
+    const gesture = touchSwipeRef.current;
+    touchSwipeRef.current = null;
+    if (gesture && swipeOffset >= 64) {
+      setSwipeOffset(0);
+      handleBackFromUI();
+      return;
+    }
+    setSwipeOffset(0);
+  };
 
   const setTaskRunning = (tool: ToolId, running: boolean) => {
     setActiveTasks((prev) => ({ ...prev, [tool]: running }));
@@ -88,13 +305,32 @@ export function App() {
   };
 
   return (
-    <div className="min-h-screen bg-light-surface dark:bg-dark-surface text-light-on-surface dark:text-dark-on-surface">
+    <div
+      onTouchStart={handleTouchStart}
+      onTouchMove={handleTouchMove}
+      onTouchEnd={handleTouchEnd}
+      onTouchCancel={handleTouchEnd}
+      className="relative min-h-screen bg-light-surface dark:bg-dark-surface text-light-on-surface dark:text-dark-on-surface"
+    >
+      {swipeOffset > 12 && canNavigateBack && (
+        <div
+          aria-hidden="true"
+          className="fixed left-0 top-1/2 -translate-y-1/2 z-50 pointer-events-none flex items-center justify-center w-9 h-9 rounded-full bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary shadow-md transition-opacity"
+          style={{
+            transform: `translate(${Math.min(28, swipeOffset * 0.35 - 12)}px, -50%)`,
+            opacity: Math.min(1, swipeOffset / 64),
+          }}
+        >
+          <span className="material-symbols-outlined text-[20px]">arrow_back</span>
+        </div>
+      )}
+
       {activeTool === null && (
         <DashboardGrid
           activeTab={homeTab}
-          onChangeTab={setHomeTab}
-          onSelectTool={setActiveTool}
-          onOpenSettings={() => setSettingsOpen(true)}
+          onChangeTab={handleChangeTab}
+          onSelectTool={handleSelectTool}
+          onOpenSettings={handleOpenSettings}
           isDark={isDark}
           onToggleTheme={() => setIsDark((d) => !d)}
           activeTasks={activeTasks}
@@ -108,7 +344,7 @@ export function App() {
 
       {activeTool === 'videograb' && (
         <VideoGrabView
-          onBack={() => setActiveTool(null)}
+          onBack={handleBackFromUI}
           settings={settings}
           queue={videoGrabQueue}
           setQueue={setVideoGrabQueue}
@@ -120,7 +356,7 @@ export function App() {
 
       {activeTool === 'compressor' && (
         <CompressorView
-          onBack={() => setActiveTool(null)}
+          onBack={handleBackFromUI}
           settings={settings}
           onTaskStateChange={(running) => setTaskRunning('compressor', running)}
           onAddLog={addLog}
@@ -130,7 +366,7 @@ export function App() {
 
       {activeTool === 'editor' && (
         <EditorView
-          onBack={() => setActiveTool(null)}
+          onBack={handleBackFromUI}
           settings={settings}
           onTaskStateChange={(running) => setTaskRunning('editor', running)}
           onAddLog={addLog}
@@ -140,9 +376,9 @@ export function App() {
 
       {activeTool === 'health-api' && (
         <HealthApiView
-          onBack={() => setActiveTool(null)}
+          onBack={handleBackFromUI}
           settings={settings}
-          onOpenSettings={() => setSettingsOpen(true)}
+          onOpenSettings={handleOpenSettings}
           onTaskStateChange={(running) => setTaskRunning('health-api', running)}
           onAddLog={addLog}
           onUpdateRecentTask={setRecentTask}
@@ -153,8 +389,18 @@ export function App() {
         <SettingsModal
           settings={settings}
           onSave={handleSaveSettings}
-          onClose={() => setSettingsOpen(false)}
+          onClose={handleBackFromUI}
         />
+      )}
+
+      {exitToastVisible && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-16 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-light-on-surface dark:bg-dark-on-surface text-light-surface dark:text-dark-surface font-body text-body-sm shadow-lg whitespace-nowrap"
+        >
+          Press or swipe back again to exit
+        </div>
       )}
     </div>
   );

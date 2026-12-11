@@ -309,6 +309,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
 
             <div
               ref={timelineRef}
+              data-no-swipe-back="true"
               onPointerMove={handleTimelinePointerMove}
               onPointerUp={() => setDraggingHandle(null)}
               onPointerLeave={() => setDraggingHandle(null)}

@@ -9,6 +9,7 @@ All notable changes to **WorkKit / WorkBench** are documented in this file.
   - Added automatic monotonic Android `versionCode` (calculated from semantic version + GitHub Actions `run_number`) and `versionName` (`<version>+<run_number>`) patching on `android/app/build.gradle` during every CI build.
   - Added persistent APK signing across GitHub Actions runs (restoring/persisting `.github/signing/debug.keystore`, or using optional `ANDROID_KEYSTORE_BASE64` secret), eliminating signing certificate mismatches that previously forced uninstalling the previous APK before installing an update.
 - **In-App Version Display**: Injected `VITE_APP_VERSION` and `VITE_APP_BUILD` at build time and surfaced the current version/build in the Settings modal.
+- **Android Back Button & Edge-Swipe Navigation**: Integrated `@capacitor/app` `backButton` listener, browser `history.pushState`/`popstate` sync, and an in-app left-edge swipe-back gesture so swiping from left to right returns cleanly from Settings/Tools/Tabs to Home (with double-back prompt on Home before exiting) instead of immediately minimizing the app.
 
 ## [1.0.0] - 2026-12-11
 
