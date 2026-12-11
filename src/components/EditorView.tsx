@@ -9,7 +9,7 @@ import {
   readVideoMetadata,
   transcodeVideoInBrowser,
 } from '../utils/media';
-import { pickNativeFilesAsWebFiles } from '../utils/nativeBridge';
+import { pickNativeFilesAsWebFiles, saveBlobToNativeDirectory } from '../utils/nativeBridge';
 
 interface EditorViewProps {
   onBack: () => void;
@@ -50,6 +50,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
   const [progress, setProgress] = useState(0);
   const [outputUrl, setOutputUrl] = useState<string | null>(null);
   const [outputFilename, setOutputFilename] = useState('edited_video.webm');
+  const [savedPublicPath, setSavedPublicPath] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const primaryClip = clips[0] || null;
@@ -57,6 +58,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
   const handleAddFiles = async (fileList: FileList) => {
     setErrorMsg(null);
     setOutputUrl(null);
+    setSavedPublicPath(null);
     const loaded: VideoMetadata[] = [];
     for (const file of Array.from(fileList)) {
       try {
@@ -136,6 +138,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
     setProcessing(true);
     setProgress(0);
     setOutputUrl(null);
+    setSavedPublicPath(null);
     setErrorMsg(null);
     onTaskStateChange(true);
     onUpdateRecentTask({
@@ -167,7 +170,19 @@ export const EditorView: React.FC<EditorViewProps> = ({
       setOutputUrl(URL.createObjectURL(result.blob));
       setOutputFilename(outName);
       const sizeLabel = formatBytes(result.blob.size);
-      onAddLog('Editor', `Exported ${outName} (${sizeLabel}) -> ${settings.videoOutputDir}`, 'success');
+
+      const nativeSaved = await saveBlobToNativeDirectory(
+        result.blob,
+        outName,
+        result.mimeType,
+        settings.videoOutputDir
+      );
+      if (nativeSaved) {
+        setSavedPublicPath(nativeSaved);
+      }
+
+      const logTarget = nativeSaved || settings.videoOutputDir;
+      onAddLog('Editor', `Exported ${outName} (${sizeLabel}) -> ${logTarget}`, 'success');
       onUpdateRecentTask({
         label: mode === 'merge' ? 'Clips merged' : 'Video trimmed',
         sizeLabel,
@@ -483,15 +498,22 @@ export const EditorView: React.FC<EditorViewProps> = ({
 
         {/* Zone 3: Export Video Action */}
         <section className="mt-auto pt-gutter-sm flex flex-col gap-gutter-sm">
-          {outputUrl && (
-            <a
-              href={outputUrl}
-              download={outputFilename}
-              className="w-full inline-flex items-center justify-center gap-gutter-sm min-h-[44px] px-gutter-lg py-gutter-sm rounded bg-light-success-container dark:bg-dark-success-container text-light-on-success-container dark:text-dark-on-success-container font-label text-label-lg"
-            >
-              <span className="material-symbols-outlined text-[18px]">download</span>
-              <span>Save {outputFilename}</span>
-            </a>
+          {savedPublicPath ? (
+            <div className="w-full inline-flex items-center justify-center gap-gutter-sm min-h-[44px] px-gutter-lg py-gutter-sm rounded bg-light-success-container dark:bg-dark-success-container text-light-on-success-container dark:text-dark-on-success-container font-mono text-mono-sm text-center break-all">
+              <span className="material-symbols-outlined text-[18px] shrink-0">check_circle</span>
+              <span>Saved to {savedPublicPath}</span>
+            </div>
+          ) : (
+            outputUrl && (
+              <a
+                href={outputUrl}
+                download={outputFilename}
+                className="w-full inline-flex items-center justify-center gap-gutter-sm min-h-[44px] px-gutter-lg py-gutter-sm rounded bg-light-success-container dark:bg-dark-success-container text-light-on-success-container dark:text-dark-on-success-container font-label text-label-lg"
+              >
+                <span className="material-symbols-outlined text-[18px]">download</span>
+                <span>Save {outputFilename}</span>
+              </a>
+            )
           )}
 
           <button

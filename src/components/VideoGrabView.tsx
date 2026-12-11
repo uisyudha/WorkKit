@@ -320,6 +320,7 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
           mode: formatTab,
           quality,
           taskId: id,
+          targetDir: formatTab === 'mp3' ? settings.audioOutputDir : settings.videoOutputDir,
         });
 
         const finalSize = formatBytes(dlResult.sizeBytes);

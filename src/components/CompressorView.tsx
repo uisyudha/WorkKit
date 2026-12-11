@@ -2,7 +2,7 @@ import React, { useRef, useState } from 'react';
 import { TopBar } from './TopBar';
 import { AppLogEntry, RecentTaskSummary, VideoMetadata, WorkKitSettings } from '../types';
 import { formatBytes, readVideoMetadata, transcodeVideoInBrowser } from '../utils/media';
-import { pickNativeFilesAsWebFiles } from '../utils/nativeBridge';
+import { pickNativeFilesAsWebFiles, saveBlobToNativeDirectory } from '../utils/nativeBridge';
 
 interface CompressorViewProps {
   onBack: () => void;
@@ -28,12 +28,14 @@ export const CompressorView: React.FC<CompressorViewProps> = ({
   const [outputUrl, setOutputUrl] = useState<string | null>(null);
   const [outputFilename, setOutputFilename] = useState('compressed.webm');
   const [outputSizeBytes, setOutputSizeBytes] = useState<number | null>(null);
+  const [savedPublicPath, setSavedPublicPath] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const handleFileSelected = async (file: File) => {
     setErrorMsg(null);
     setOutputUrl(null);
     setOutputSizeBytes(null);
+    setSavedPublicPath(null);
     setProgress(0);
     try {
       const meta = await readVideoMetadata(file);
@@ -79,6 +81,7 @@ export const CompressorView: React.FC<CompressorViewProps> = ({
     setProcessing(true);
     setProgress(0);
     setOutputUrl(null);
+    setSavedPublicPath(null);
     setErrorMsg(null);
     onTaskStateChange(true);
     onUpdateRecentTask({ label: `Compressing ${video.name}`, status: 'running' });
@@ -104,7 +107,19 @@ export const CompressorView: React.FC<CompressorViewProps> = ({
       setOutputFilename(outName);
       setOutputSizeBytes(blob.size);
       const sizeStr = formatBytes(blob.size);
-      onAddLog('Compressor', `Compressed ${video.name} -> ${sizeStr} (${settings.videoOutputDir})`, 'success');
+
+      const nativeSaved = await saveBlobToNativeDirectory(
+        blob,
+        outName,
+        mimeType,
+        settings.videoOutputDir
+      );
+      if (nativeSaved) {
+        setSavedPublicPath(nativeSaved);
+      }
+
+      const logTarget = nativeSaved || settings.videoOutputDir;
+      onAddLog('Compressor', `Compressed ${video.name} -> ${sizeStr} (${logTarget})`, 'success');
       onUpdateRecentTask({
         label: `Video compressed`,
         sizeLabel: sizeStr,
@@ -305,15 +320,22 @@ export const CompressorView: React.FC<CompressorViewProps> = ({
 
         {/* Zone 3: Primary Action */}
         <section className="mt-auto pt-gutter-sm flex flex-col gap-gutter-sm">
-          {outputUrl && (
-            <a
-              href={outputUrl}
-              download={outputFilename}
-              className="w-full inline-flex items-center justify-center gap-gutter-sm min-h-[44px] px-gutter-lg py-gutter-sm rounded bg-light-success-container dark:bg-dark-success-container text-light-on-success-container dark:text-dark-on-success-container font-label text-label-lg"
-            >
-              <span className="material-symbols-outlined text-[18px]">download</span>
-              <span>Save {outputFilename}</span>
-            </a>
+          {savedPublicPath ? (
+            <div className="w-full inline-flex items-center justify-center gap-gutter-sm min-h-[44px] px-gutter-lg py-gutter-sm rounded bg-light-success-container dark:bg-dark-success-container text-light-on-success-container dark:text-dark-on-success-container font-mono text-mono-sm text-center break-all">
+              <span className="material-symbols-outlined text-[18px] shrink-0">check_circle</span>
+              <span>Saved to {savedPublicPath}</span>
+            </div>
+          ) : (
+            outputUrl && (
+              <a
+                href={outputUrl}
+                download={outputFilename}
+                className="w-full inline-flex items-center justify-center gap-gutter-sm min-h-[44px] px-gutter-lg py-gutter-sm rounded bg-light-success-container dark:bg-dark-success-container text-light-on-success-container dark:text-dark-on-success-container font-label text-label-lg"
+              >
+                <span className="material-symbols-outlined text-[18px]">download</span>
+                <span>Save {outputFilename}</span>
+              </a>
+            )
           )}
 
           <button

@@ -36,7 +36,16 @@ export interface WorkKitNativePlugin {
     mode: 'mp4' | 'mp3';
     quality: string;
     taskId: string;
+    targetDir?: string;
   }): Promise<NativeDownloadResult>;
+  beginSaveMedia(options: { filename: string }): Promise<{ uploadId: string }>;
+  appendSaveMediaChunk(options: { uploadId: string; chunkBase64: string }): Promise<void>;
+  finishSaveMedia(options: {
+    uploadId: string;
+    filename: string;
+    mimeType: string;
+    targetDir: string;
+  }): Promise<{ publicPath: string; filename: string; sizeBytes: number }>;
   pickFromFiles(options: { multiple?: boolean }): Promise<{
     cancelled: boolean;
     files: NativePickedFile[];
@@ -81,4 +90,40 @@ export async function pickNativeFilesAsWebFiles(multiple = false): Promise<File[
     );
   }
   return out;
+}
+
+function arrayBufferToBase64(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  const parts: string[] = [];
+  const step = 0x8000;
+  for (let i = 0; i < bytes.length; i += step) {
+    parts.push(String.fromCharCode(...bytes.subarray(i, i + step)));
+  }
+  return btoa(parts.join(''));
+}
+
+export async function saveBlobToNativeDirectory(
+  blob: Blob,
+  filename: string,
+  mimeType: string,
+  targetDir: string
+): Promise<string | null> {
+  if (!isNativeBridgeAvailable()) return null;
+
+  const { uploadId } = await WorkKitNative.beginSaveMedia({ filename });
+  const chunkSize = 512 * 1024;
+  for (let offset = 0; offset < blob.size; offset += chunkSize) {
+    const slice = blob.slice(offset, Math.min(blob.size, offset + chunkSize));
+    const buf = await slice.arrayBuffer();
+    const chunkBase64 = arrayBufferToBase64(buf);
+    await WorkKitNative.appendSaveMediaChunk({ uploadId, chunkBase64 });
+  }
+
+  const res = await WorkKitNative.finishSaveMedia({
+    uploadId,
+    filename,
+    mimeType: mimeType || blob.type || 'video/mp4',
+    targetDir,
+  });
+  return res.publicPath;
 }

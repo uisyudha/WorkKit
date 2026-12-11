@@ -11,6 +11,7 @@ import android.os.Build;
 import android.os.Environment;
 import android.provider.MediaStore;
 import android.provider.OpenableColumns;
+import android.util.Base64;
 import android.webkit.MimeTypeMap;
 import androidx.activity.result.ActivityResult;
 import com.chaquo.python.PyObject;
@@ -28,8 +29,14 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import org.json.JSONObject;
@@ -38,6 +45,7 @@ import org.json.JSONObject;
 public class WorkKitNativePlugin extends Plugin {
 
     private final ExecutorService executor = Executors.newCachedThreadPool();
+    private final Map<String, File> pendingSaveUploads = new ConcurrentHashMap<>();
 
     private synchronized Python ensurePython() {
         if (!Python.isStarted()) {
@@ -104,6 +112,10 @@ public class WorkKitNativePlugin extends Plugin {
         String mode = call.getString("mode", "mp4");
         String quality = call.getString("quality", "1080p");
         String taskId = call.getString("taskId", "");
+        String targetDir = call.getString(
+            "targetDir",
+            "mp3".equals(mode) ? "Music/WorkKit" : "Downloads/WorkKit"
+        );
 
         if (url == null || url.trim().isEmpty()) {
             call.reject("URL is required");
@@ -130,82 +142,301 @@ public class WorkKitNativePlugin extends Plugin {
                 ).toString();
 
                 JSONObject json = new JSONObject(rawJson);
-                if (!json.optBoolean("ok", false)) {
-                    call.reject(json.optString("error", "Download failed"));
+                if (json.optBoolean("ok", false)) {
+                    String filePath = json.getString("filePath");
+                    String filename = json.getString("filename");
+                    String mimeType = json.optString("mimeType", "video/mp4");
+                    File sourceFile = new File(filePath);
+                    String publicPath = saveToPublicMediaStore(sourceFile, filename, mimeType, targetDir);
+
+                    JSObject ret = new JSObject();
+                    ret.put("ok", true);
+                    ret.put("filePath", sourceFile.getAbsolutePath());
+                    ret.put("publicPath", publicPath);
+                    ret.put("filename", filename);
+                    ret.put("title", json.optString("title", filename));
+                    ret.put("sizeBytes", sourceFile.length());
+                    ret.put("mimeType", mimeType);
+                    call.resolve(ret);
                     return;
                 }
 
-                String filePath = json.getString("filePath");
-                String filename = json.getString("filename");
-                String mimeType = json.optString("mimeType", "video/mp4");
-                File sourceFile = new File(filePath);
+                // Fallback: try Android's native BoringSSL HttpURLConnection if yt-dlp extracted a candidate stream URL
+                JSONObject candidate = json.optJSONObject("fallbackCandidate");
+                if (candidate != null && candidate.has("streamUrl")) {
+                    try {
+                        String streamUrl = candidate.getString("streamUrl");
+                        String filename = candidate.optString("filename", "workkit_media.mp4")
+                            .replaceAll("[^a-zA-Z0-9._-]", "_");
+                        String mimeType = candidate.optString("mimeType", "video/mp4");
+                        String title = candidate.optString("title", filename);
+                        JSONObject headersObj = candidate.optJSONObject("headers");
 
-                String publicPath = saveToDownloadsWorkKit(sourceFile, filename, mimeType);
+                        File fallbackOut = new File(stagingDir, filename);
+                        downloadWithHttpUrlConnection(streamUrl, headersObj, fallbackOut, taskId);
+                        String publicPath = saveToPublicMediaStore(fallbackOut, filename, mimeType, targetDir);
 
-                JSObject ret = new JSObject();
-                ret.put("ok", true);
-                ret.put("filePath", sourceFile.getAbsolutePath());
-                ret.put("publicPath", publicPath);
-                ret.put("filename", filename);
-                ret.put("title", json.optString("title", filename));
-                ret.put("sizeBytes", sourceFile.length());
-                ret.put("mimeType", mimeType);
-                call.resolve(ret);
+                        JSObject ret = new JSObject();
+                        ret.put("ok", true);
+                        ret.put("filePath", fallbackOut.getAbsolutePath());
+                        ret.put("publicPath", publicPath);
+                        ret.put("filename", filename);
+                        ret.put("title", title);
+                        ret.put("sizeBytes", fallbackOut.length());
+                        ret.put("mimeType", mimeType);
+                        call.resolve(ret);
+                        return;
+                    } catch (Throwable fallbackErr) {
+                        String origErr = json.optString("error", "Download failed");
+                        call.reject(origErr + " (Native HTTP fallback: " + fallbackErr.getMessage() + ")");
+                        return;
+                    }
+                }
+
+                call.reject(json.optString("error", "Download failed"));
             } catch (Throwable err) {
                 call.reject(err.getMessage() != null ? err.getMessage() : "Native download error");
             }
         });
     }
 
-    private String saveToDownloadsWorkKit(File sourceFile, String filename, String mimeType) {
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                ContentResolver resolver = getContext().getContentResolver();
-                ContentValues values = new ContentValues();
-                values.put(MediaStore.Downloads.DISPLAY_NAME, filename);
-                values.put(MediaStore.Downloads.MIME_TYPE, mimeType);
-                values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/WorkKit");
-                values.put(MediaStore.Downloads.IS_PENDING, 1);
+    private void downloadWithHttpUrlConnection(
+        String rawUrl,
+        JSONObject headersObj,
+        File destFile,
+        String taskId
+    ) throws Exception {
+        String currentUrl = rawUrl;
+        HttpURLConnection conn = null;
+        for (int redirect = 0; redirect < 5; redirect++) {
+            URL url = new URL(currentUrl);
+            conn = (HttpURLConnection) url.openConnection();
+            conn.setInstanceFollowRedirects(false);
+            conn.setConnectTimeout(15000);
+            conn.setReadTimeout(30000);
+            conn.setRequestMethod("GET");
 
-                Uri itemUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
-                if (itemUri != null) {
-                    try (InputStream in = new FileInputStream(sourceFile);
-                         OutputStream out = resolver.openOutputStream(itemUri)) {
-                        if (out != null) {
-                            byte[] buffer = new byte[16384];
-                            int len;
-                            while ((len = in.read(buffer)) != -1) {
-                                out.write(buffer, 0, len);
-                            }
+            boolean hasUa = false;
+            if (headersObj != null) {
+                Iterator<String> keys = headersObj.keys();
+                while (keys.hasNext()) {
+                    String k = keys.next();
+                    String v = headersObj.optString(k, "");
+                    if (!v.isEmpty()) {
+                        conn.setRequestProperty(k, v);
+                        if ("User-Agent".equalsIgnoreCase(k)) {
+                            hasUa = true;
+                        }
+                    }
+                }
+            }
+            if (!hasUa) {
+                conn.setRequestProperty(
+                    "User-Agent",
+                    "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+                );
+            }
+
+            int code = conn.getResponseCode();
+            if (code == HttpURLConnection.HTTP_MOVED_PERM ||
+                code == HttpURLConnection.HTTP_MOVED_TEMP ||
+                code == 307 || code == 308) {
+                String loc = conn.getHeaderField("Location");
+                conn.disconnect();
+                if (loc == null || loc.isEmpty()) {
+                    throw new Exception("Redirect without Location header");
+                }
+                currentUrl = loc;
+                continue;
+            }
+            if (code < 200 || code >= 300) {
+                String msg = conn.getResponseMessage();
+                conn.disconnect();
+                throw new Exception("HTTP Error " + code + (msg != null ? (" " + msg) : ""));
+            }
+            break;
+        }
+
+        if (conn == null) {
+            throw new Exception("Connection failed");
+        }
+
+        long total = conn.getContentLengthLong();
+        long downloaded = 0;
+        int lastPct = -1;
+        try (InputStream in = conn.getInputStream();
+             OutputStream out = new FileOutputStream(destFile)) {
+            byte[] buf = new byte[32768];
+            int len;
+            while ((len = in.read(buf)) != -1) {
+                out.write(buf, 0, len);
+                downloaded += len;
+                int pct = total > 0 ? (int) Math.min(99, Math.max(1, (downloaded * 100) / total)) : 50;
+                if (pct != lastPct) {
+                    lastPct = pct;
+                    emitProgress(taskId, pct, downloaded, Math.max(0, total));
+                }
+            }
+        } finally {
+            conn.disconnect();
+        }
+    }
+
+    @PluginMethod
+    public void beginSaveMedia(PluginCall call) {
+        String filename = call.getString("filename", "output.mp4").replaceAll("[^a-zA-Z0-9._-]", "_");
+        File dir = new File(getContext().getCacheDir(), "export_staging");
+        if (!dir.exists()) {
+            dir.mkdirs();
+        }
+        String uploadId = UUID.randomUUID().toString();
+        File tempFile = new File(dir, uploadId + "_" + filename);
+        if (tempFile.exists()) {
+            tempFile.delete();
+        }
+        pendingSaveUploads.put(uploadId, tempFile);
+        JSObject ret = new JSObject();
+        ret.put("uploadId", uploadId);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void appendSaveMediaChunk(PluginCall call) {
+        String uploadId = call.getString("uploadId", "");
+        String base64Chunk = call.getString("chunkBase64", "");
+        File tempFile = pendingSaveUploads.get(uploadId);
+        if (tempFile == null) {
+            call.reject("Invalid uploadId");
+            return;
+        }
+        executor.execute(() -> {
+            try {
+                byte[] bytes = Base64.decode(base64Chunk, Base64.DEFAULT);
+                try (OutputStream out = new FileOutputStream(tempFile, true)) {
+                    out.write(bytes);
+                }
+                call.resolve();
+            } catch (Throwable err) {
+                call.reject(err.getMessage() != null ? err.getMessage() : "Chunk write failed");
+            }
+        });
+    }
+
+    @PluginMethod
+    public void finishSaveMedia(PluginCall call) {
+        String uploadId = call.getString("uploadId", "");
+        String filename = call.getString("filename", "output.mp4").replaceAll("[^a-zA-Z0-9._-]", "_");
+        String mimeType = call.getString("mimeType", "video/mp4");
+        String targetDir = call.getString("targetDir", "Movies/WorkKit");
+
+        File tempFile = pendingSaveUploads.remove(uploadId);
+        if (tempFile == null || !tempFile.exists()) {
+            call.reject("Staged export file not found");
+            return;
+        }
+
+        executor.execute(() -> {
+            try {
+                String publicPath = saveToPublicMediaStore(tempFile, filename, mimeType, targetDir);
+                long sizeBytes = tempFile.length();
+                tempFile.delete();
+
+                JSObject ret = new JSObject();
+                ret.put("publicPath", publicPath);
+                ret.put("filename", filename);
+                ret.put("sizeBytes", sizeBytes);
+                call.resolve(ret);
+            } catch (Throwable err) {
+                call.reject(err.getMessage() != null ? err.getMessage() : "Failed saving file to storage");
+            }
+        });
+    }
+
+    private String saveToPublicMediaStore(
+        File sourceFile,
+        String filename,
+        String mimeType,
+        String targetDirRaw
+    ) {
+        String cleanTarget = (targetDirRaw == null ? "Movies/WorkKit" : targetDirRaw.trim())
+            .replaceAll("^/+|/+$", "");
+        String lower = cleanTarget.toLowerCase();
+
+        boolean isMovies = lower.startsWith("movies");
+        boolean isMusic = lower.startsWith("music");
+
+        String subPath = "WorkKit";
+        int slashIdx = cleanTarget.indexOf('/');
+        if (slashIdx >= 0 && slashIdx + 1 < cleanTarget.length()) {
+            subPath = cleanTarget.substring(slashIdx + 1);
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ContentResolver resolver = getContext().getContentResolver();
+            Uri collection;
+            String relativePath;
+            String displayFolder;
+
+            if (isMovies || mimeType.startsWith("video/")) {
+                collection = MediaStore.Video.Media.EXTERNAL_CONTENT_URI;
+                relativePath = Environment.DIRECTORY_MOVIES + "/" + subPath;
+                displayFolder = "Movies/" + subPath;
+            } else if (isMusic || mimeType.startsWith("audio/")) {
+                collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI;
+                relativePath = Environment.DIRECTORY_MUSIC + "/" + subPath;
+                displayFolder = "Music/" + subPath;
+            } else {
+                collection = MediaStore.Downloads.EXTERNAL_CONTENT_URI;
+                relativePath = Environment.DIRECTORY_DOWNLOADS + "/" + subPath;
+                displayFolder = "Download/" + subPath;
+            }
+
+            ContentValues values = new ContentValues();
+            values.put(MediaStore.MediaColumns.DISPLAY_NAME, filename);
+            values.put(MediaStore.MediaColumns.MIME_TYPE, mimeType);
+            values.put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath);
+            values.put(MediaStore.MediaColumns.IS_PENDING, 1);
+
+            Uri itemUri = resolver.insert(collection, values);
+            if (itemUri != null) {
+                try (InputStream in = new FileInputStream(sourceFile);
+                     OutputStream out = resolver.openOutputStream(itemUri)) {
+                    if (out != null) {
+                        byte[] buffer = new byte[16384];
+                        int len;
+                        while ((len = in.read(buffer)) != -1) {
+                            out.write(buffer, 0, len);
                         }
                     }
                     values.clear();
-                    values.put(MediaStore.Downloads.IS_PENDING, 0);
+                    values.put(MediaStore.MediaColumns.IS_PENDING, 0);
                     resolver.update(itemUri, values, null, null);
-                    return "Downloads/WorkKit/" + filename;
+                    return displayFolder + "/" + filename;
+                } catch (Throwable err) {
+                    resolver.delete(itemUri, null, null);
                 }
-            } else {
-                File dlDir = new File(
-                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-                    "WorkKit"
-                );
-                if (!dlDir.exists()) {
-                    dlDir.mkdirs();
-                }
-                File target = new File(dlDir, filename);
-                try (InputStream in = new FileInputStream(sourceFile);
-                     OutputStream out = new FileOutputStream(target)) {
-                    byte[] buffer = new byte[16384];
-                    int len;
-                    while ((len = in.read(buffer)) != -1) {
-                        out.write(buffer, 0, len);
-                    }
+            }
+        } else {
+            String baseDir = isMovies || mimeType.startsWith("video/")
+                ? Environment.DIRECTORY_MOVIES
+                : (isMusic || mimeType.startsWith("audio/") ? Environment.DIRECTORY_MUSIC : Environment.DIRECTORY_DOWNLOADS);
+            File outDir = new File(Environment.getExternalStoragePublicDirectory(baseDir), subPath);
+            if (!outDir.exists()) {
+                outDir.mkdirs();
+            }
+            File target = new File(outDir, filename);
+            try (InputStream in = new FileInputStream(sourceFile);
+                 OutputStream out = new FileOutputStream(target)) {
+                byte[] buffer = new byte[16384];
+                int len;
+                while ((len = in.read(buffer)) != -1) {
+                    out.write(buffer, 0, len);
                 }
                 return target.getAbsolutePath();
+            } catch (Throwable ignored) {
             }
-        } catch (Throwable ignored) {
-            // Fall back to app cache path if MediaStore insertion fails
         }
+
         return sourceFile.getAbsolutePath();
     }
 
