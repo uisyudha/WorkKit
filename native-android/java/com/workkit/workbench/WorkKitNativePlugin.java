@@ -345,6 +345,7 @@ public class WorkKitNativePlugin extends Plugin {
     public void transformMedia(PluginCall call) {
         String taskId = call.getString("taskId", "");
         String clipsJson = call.getString("clipsJson", "[]");
+        int targetWidth = call.getInt("targetWidth", 0);
         int targetHeight = call.getInt("targetHeight", 0);
         int bitrate = call.getInt("bitrate", 1_600_000);
         String filename = call.getString("filename", "compressed.mp4");
@@ -392,6 +393,7 @@ public class WorkKitNativePlugin extends Plugin {
             intent.setAction(WorkKitForegroundService.ACTION_RUN_TRANSFORM);
             intent.putExtra(WorkKitForegroundService.EXTRA_TASK_ID, taskId);
             intent.putExtra(WorkKitForegroundService.EXTRA_CLIPS_JSON, clipsJson);
+            intent.putExtra(WorkKitForegroundService.EXTRA_TARGET_WIDTH, targetWidth);
             intent.putExtra(WorkKitForegroundService.EXTRA_TARGET_HEIGHT, targetHeight);
             intent.putExtra(WorkKitForegroundService.EXTRA_BITRATE, bitrate);
             intent.putExtra(WorkKitForegroundService.EXTRA_OUT_FILENAME, filename);

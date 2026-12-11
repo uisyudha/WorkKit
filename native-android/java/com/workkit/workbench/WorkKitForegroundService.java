@@ -86,6 +86,7 @@ public class WorkKitForegroundService extends Service {
     public static final String EXTRA_FORMAT_ID = "formatId";
 
     public static final String EXTRA_CLIPS_JSON = "clipsJson";
+    public static final String EXTRA_TARGET_WIDTH = "targetWidth";
     public static final String EXTRA_TARGET_HEIGHT = "targetHeight";
     public static final String EXTRA_BITRATE = "bitrate";
     public static final String EXTRA_OUT_FILENAME = "outFilename";
@@ -291,6 +292,7 @@ public class WorkKitForegroundService extends Service {
             ));
         } else if (ACTION_RUN_TRANSFORM.equals(action)) {
             final String clipsJson = intent.getStringExtra(EXTRA_CLIPS_JSON);
+            final int targetWidth = intent.getIntExtra(EXTRA_TARGET_WIDTH, 0);
             final int targetHeight = intent.getIntExtra(EXTRA_TARGET_HEIGHT, 0);
             final int bitrate = intent.getIntExtra(EXTRA_BITRATE, 1_600_000);
             final String outFilename = intent.getStringExtra(EXTRA_OUT_FILENAME);
@@ -310,6 +312,7 @@ public class WorkKitForegroundService extends Service {
             activeJobs.incrementAndGet();
             runTransformJob(
                 clipsJson != null ? clipsJson : "[]",
+                targetWidth,
                 targetHeight,
                 bitrate,
                 outFilename != null ? outFilename : ("workkit_" + System.currentTimeMillis() + ".mp4"),
@@ -489,6 +492,7 @@ public class WorkKitForegroundService extends Service {
     @UnstableApi
     private void runTransformJob(
         String clipsJson,
+        int requestedWidth,
         int requestedHeight,
         int bitrateBps,
         String outFilenameRaw,
@@ -518,12 +522,18 @@ public class WorkKitForegroundService extends Service {
                 outFile.delete();
             }
 
-            final int evenHeight = requestedHeight > 0
-                ? Math.max(144, (requestedHeight / 2) * 2)
-                : 0;
-            final List<Effect> videoEffects = evenHeight > 0
-                ? Collections.<Effect>singletonList(Presentation.createForHeight(evenHeight))
-                : Collections.<Effect>emptyList();
+            final int evenWidth = requestedWidth > 0 ? Math.max(144, (requestedWidth / 2) * 2) : 0;
+            final int evenHeight = requestedHeight > 0 ? Math.max(144, (requestedHeight / 2) * 2) : 0;
+            final List<Effect> videoEffects;
+            if (evenWidth > 0 && evenHeight > 0) {
+                videoEffects = Collections.<Effect>singletonList(
+                    Presentation.createForWidthAndHeight(evenWidth, evenHeight, Presentation.LAYOUT_SCALE_TO_FIT)
+                );
+            } else if (evenHeight > 0) {
+                videoEffects = Collections.<Effect>singletonList(Presentation.createForHeight(evenHeight));
+            } else {
+                videoEffects = Collections.<Effect>emptyList();
+            }
             final Effects effects = new Effects(Collections.emptyList(), videoEffects);
 
             final List<EditedMediaItem> editedItems = new ArrayList<>();

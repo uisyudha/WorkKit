@@ -99,6 +99,7 @@ export interface WorkKitNativePlugin {
   transformMedia(options: {
     taskId: string;
     clipsJson: string;
+    targetWidth?: number;
     targetHeight: number;
     bitrate: number;
     filename: string;
@@ -204,6 +205,7 @@ export async function runNativeVideoTransform(options: {
     startMs?: number;
     endMs?: number;
   }>;
+  targetWidth?: number;
   targetHeight: number;
   bitrate: number;
   filename: string;
@@ -245,6 +247,7 @@ export async function runNativeVideoTransform(options: {
     const res = await WorkKitNative.transformMedia({
       taskId,
       clipsJson: JSON.stringify(resolvedClips),
+      targetWidth: options.targetWidth ?? 0,
       targetHeight: options.targetHeight,
       bitrate: options.bitrate,
       filename: options.filename,

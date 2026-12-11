@@ -316,8 +316,13 @@ export async function transcodeVideoInBrowser(options: {
   });
 }
 
+export interface MergeClipInput extends VideoMetadata {
+  startSec?: number;
+  endSec?: number;
+}
+
 export async function mergeVideosInBrowser(options: {
-  clips: VideoMetadata[];
+  clips: MergeClipInput[];
   targetWidth: number;
   targetHeight: number;
   onProgress: (pct: number, clipIdx: number) => void;
@@ -333,7 +338,12 @@ export async function mergeVideosInBrowser(options: {
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('2D Canvas context unavailable.');
 
-  const totalDuration = clips.reduce((acc, c) => acc + c.durationSec, 0) || 1;
+  const clipSpan = (c: MergeClipInput) => {
+    const start = Math.max(0, c.startSec ?? 0);
+    const end = Math.min(c.durationSec, c.endSec ?? c.durationSec);
+    return Math.max(0.2, end - start);
+  };
+  const totalDuration = clips.reduce((acc, c) => acc + clipSpan(c), 0) || 1;
   const stream = canvas.captureStream(30);
   const mimeType = getSupportedRecorderMimeType();
   const chunks: BlobPart[] = [];
@@ -357,13 +367,17 @@ export async function mergeVideosInBrowser(options: {
 
   for (let i = 0; i < clips.length; i++) {
     const clip = clips[i];
+    const startAt = Math.max(0, Math.min(clip.startSec ?? 0, clip.durationSec - 0.1));
+    const endAt = Math.min(clip.durationSec, clip.endSec ?? clip.durationSec);
+    const span = Math.max(0.2, endAt - startAt);
+
     await new Promise<void>((resolveClip, rejectClip) => {
       const video = document.createElement('video');
       video.src = clip.objectUrl;
       video.muted = true;
       video.playsInline = true;
 
-      video.onloadeddata = async () => {
+      const beginDrawLoop = async () => {
         try {
           await video.play();
         } catch (err) {
@@ -380,7 +394,6 @@ export async function mergeVideosInBrowser(options: {
         };
 
         const drawFrame = () => {
-          // Letterbox / aspect-ratio fit to prevent distortion
           ctx.fillStyle = '#0F1115';
           ctx.fillRect(0, 0, targetWidth, targetHeight);
           const scale = Math.min(targetWidth / (video.videoWidth || targetWidth), targetHeight / (video.videoHeight || targetHeight));
@@ -390,15 +403,16 @@ export async function mergeVideosInBrowser(options: {
           const offsetY = (targetHeight - drawH) / 2;
           ctx.drawImage(video, offsetX, offsetY, drawW, drawH);
 
+          const elapsed = Math.max(0, video.currentTime - startAt);
           const overallPct = Math.min(
             99,
-            Math.round(((accumulatedTime + video.currentTime) / totalDuration) * 100)
+            Math.round(((accumulatedTime + elapsed) / totalDuration) * 100)
           );
           onProgress(overallPct, i);
 
-          if (video.ended || video.currentTime >= clip.durationSec - 0.05) {
+          if (video.ended || video.currentTime >= endAt - 0.05) {
             video.pause();
-            accumulatedTime += clip.durationSec;
+            accumulatedTime += span;
             resolveClip();
             return;
           }
@@ -406,6 +420,22 @@ export async function mergeVideosInBrowser(options: {
         };
 
         scheduleNext(drawFrame);
+      };
+
+      video.onloadedmetadata = () => {
+        if (startAt > 0.05) {
+          video.onseeked = () => {
+            video.onseeked = null;
+            void beginDrawLoop();
+          };
+          video.currentTime = startAt;
+        } else if (video.readyState >= 2) {
+          void beginDrawLoop();
+        } else {
+          video.onloadeddata = () => {
+            void beginDrawLoop();
+          };
+        }
       };
 
       video.onerror = () => rejectClip(new Error(`Failed to decode clip: ${clip.name}`));
