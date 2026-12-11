@@ -82,6 +82,19 @@ if (!gradle.includes('abiFilters')) {
   );
 }
 
+const media3Deps = [
+  '    implementation "androidx.media3:media3-transformer:1.5.1"',
+  '    implementation "androidx.media3:media3-effect:1.5.1"',
+  '    implementation "androidx.media3:media3-common:1.5.1"',
+].join('\n');
+if (!gradle.includes('androidx.media3:media3-transformer')) {
+  if (/dependencies\s*\{/.test(gradle)) {
+    gradle = gradle.replace(/(dependencies\s*\{)/, `$1\n${media3Deps}`);
+  } else {
+    gradle += `\n\ndependencies {\n${media3Deps}\n}\n`;
+  }
+}
+
 if (process.env.USE_CUSTOM_KEYSTORE === 'true') {
   const signingBlock = [
     '    signingConfigs {',

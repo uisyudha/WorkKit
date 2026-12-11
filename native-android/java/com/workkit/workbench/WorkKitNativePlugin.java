@@ -329,6 +329,90 @@ public class WorkKitNativePlugin extends Plugin {
     }
 
     @PluginMethod
+    public void finishStageMedia(PluginCall call) {
+        String uploadId = call.getString("uploadId", "");
+        File tempFile = pendingSaveUploads.remove(uploadId);
+        if (tempFile == null || !tempFile.exists()) {
+            call.reject("Staged input file not found");
+            return;
+        }
+        JSObject ret = new JSObject();
+        ret.put("stagedPath", tempFile.getAbsolutePath());
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void transformMedia(PluginCall call) {
+        String taskId = call.getString("taskId", "");
+        String clipsJson = call.getString("clipsJson", "[]");
+        int targetHeight = call.getInt("targetHeight", 0);
+        int bitrate = call.getInt("bitrate", 1_600_000);
+        String filename = call.getString("filename", "compressed.mp4");
+        String targetDir = call.getString("targetDir", "Movies/WorkKit");
+        String title = call.getString("title", "Mengonversi Video ke MP4");
+
+        if (taskId == null || taskId.trim().isEmpty()) {
+            call.reject("taskId is required");
+            return;
+        }
+
+        requestNotificationPermissionIfNeeded();
+
+        WorkKitForegroundService.setDownloadCallback(taskId, new WorkKitForegroundService.DownloadCallback() {
+            @Override
+            public void onProgress(String id, int progress, long downloadedBytes, long totalBytes) {
+                JSObject data = new JSObject();
+                data.put("taskId", id);
+                data.put("progress", progress);
+                data.put("downloadedBytes", downloadedBytes);
+                data.put("totalBytes", totalBytes);
+                notifyListeners("videograbProgress", data);
+            }
+
+            @Override
+            public void onComplete(WorkKitForegroundService.DownloadTaskSnapshot snapshot) {
+                JSObject ret = new JSObject();
+                ret.put("ok", true);
+                ret.put("publicPath", snapshot.publicPath);
+                ret.put("filename", snapshot.filename);
+                ret.put("sizeBytes", snapshot.totalBytes);
+                ret.put("mimeType", snapshot.mimeType);
+                call.resolve(ret);
+            }
+
+            @Override
+            public void onError(WorkKitForegroundService.DownloadTaskSnapshot snapshot) {
+                call.reject(snapshot.error != null && !snapshot.error.isEmpty() ? snapshot.error : "MP4 conversion failed");
+            }
+        });
+
+        try {
+            Context ctx = getContext().getApplicationContext();
+            Intent intent = new Intent(ctx, WorkKitForegroundService.class);
+            intent.setAction(WorkKitForegroundService.ACTION_RUN_TRANSFORM);
+            intent.putExtra(WorkKitForegroundService.EXTRA_TASK_ID, taskId);
+            intent.putExtra(WorkKitForegroundService.EXTRA_CLIPS_JSON, clipsJson);
+            intent.putExtra(WorkKitForegroundService.EXTRA_TARGET_HEIGHT, targetHeight);
+            intent.putExtra(WorkKitForegroundService.EXTRA_BITRATE, bitrate);
+            intent.putExtra(WorkKitForegroundService.EXTRA_OUT_FILENAME, filename);
+            intent.putExtra(WorkKitForegroundService.EXTRA_TARGET_DIR, targetDir);
+            intent.putExtra(WorkKitForegroundService.EXTRA_TITLE, title);
+            intent.putExtra(WorkKitForegroundService.EXTRA_DETAIL, "Menyiapkan encoder MP4 (H.264)...");
+            intent.putExtra(WorkKitForegroundService.EXTRA_KIND, "convert");
+            intent.putExtra(WorkKitForegroundService.EXTRA_PROGRESS, 1);
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                ctx.startForegroundService(intent);
+            } else {
+                ctx.startService(intent);
+            }
+        } catch (Throwable err) {
+            WorkKitForegroundService.setDownloadCallback(taskId, null);
+            call.reject(err.getMessage() != null ? err.getMessage() : "Failed to start MP4 transform service");
+        }
+    }
+
+    @PluginMethod
     public void pickFromFiles(PluginCall call) {
         boolean multiple = Boolean.TRUE.equals(call.getBoolean("multiple", false));
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);

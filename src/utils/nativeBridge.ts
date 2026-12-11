@@ -95,6 +95,22 @@ export interface WorkKitNativePlugin {
     mimeType: string;
     targetDir: string;
   }): Promise<{ publicPath: string; filename: string; sizeBytes: number }>;
+  finishStageMedia(options: { uploadId: string }): Promise<{ stagedPath: string }>;
+  transformMedia(options: {
+    taskId: string;
+    clipsJson: string;
+    targetHeight: number;
+    bitrate: number;
+    filename: string;
+    targetDir: string;
+    title: string;
+  }): Promise<{
+    ok: boolean;
+    publicPath: string;
+    filename: string;
+    sizeBytes: number;
+    mimeType: string;
+  }>;
   pickFromFiles(options: { multiple?: boolean }): Promise<{
     cancelled: boolean;
     files: NativePickedFile[];
@@ -114,6 +130,22 @@ export const WorkKitNative = registerPlugin<WorkKitNativePlugin>('WorkKitNative'
 
 export function isNativeBridgeAvailable(): boolean {
   return Capacitor.isNativePlatform() && Capacitor.isPluginAvailable('WorkKitNative');
+}
+
+export async function pickNativeFilesMetadata(
+  multiple = false
+): Promise<Array<NativePickedFile & { objectUrl: string }> | null> {
+  if (!isNativeBridgeAvailable()) return null;
+
+  const res = await WorkKitNative.pickFromFiles({ multiple });
+  if (res.cancelled || !res.files || res.files.length === 0) {
+    return [];
+  }
+
+  return res.files.map((item) => ({
+    ...item,
+    objectUrl: Capacitor.convertFileSrc(item.path),
+  }));
 }
 
 export async function pickNativeFilesAsWebFiles(multiple = false): Promise<File[] | null> {
@@ -149,6 +181,87 @@ function arrayBufferToBase64(buffer: ArrayBuffer): string {
     parts.push(String.fromCharCode(...bytes.subarray(i, i + step)));
   }
   return btoa(parts.join(''));
+}
+
+export async function stageBlobToNativeCache(file: Blob, filename: string): Promise<string> {
+  const { uploadId } = await WorkKitNative.beginSaveMedia({ filename });
+  const chunkSize = 512 * 1024;
+  for (let offset = 0; offset < file.size; offset += chunkSize) {
+    const slice = file.slice(offset, Math.min(file.size, offset + chunkSize));
+    const buf = await slice.arrayBuffer();
+    const chunkBase64 = arrayBufferToBase64(buf);
+    await WorkKitNative.appendSaveMediaChunk({ uploadId, chunkBase64 });
+  }
+  const { stagedPath } = await WorkKitNative.finishStageMedia({ uploadId });
+  return stagedPath;
+}
+
+export async function runNativeVideoTransform(options: {
+  clips: Array<{
+    name: string;
+    file?: Blob;
+    nativePath?: string;
+    startMs?: number;
+    endMs?: number;
+  }>;
+  targetHeight: number;
+  bitrate: number;
+  filename: string;
+  targetDir: string;
+  title: string;
+  onProgress: (pct: number) => void;
+  onTaskId?: (taskId: string) => void;
+  onClipStaged?: (index: number, nativePath: string) => void;
+}): Promise<{ publicPath: string; filename: string; sizeBytes: number; mimeType: string }> {
+  const taskId = `tr_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  options.onTaskId?.(taskId);
+
+  const resolvedClips: Array<{ path: string; startMs?: number; endMs?: number }> = [];
+  for (let i = 0; i < options.clips.length; i++) {
+    const c = options.clips[i];
+    let nativePath = c.nativePath;
+    if (!nativePath) {
+      if (!c.file) {
+        throw new Error(`Missing source file for ${c.name}`);
+      }
+      nativePath = await stageBlobToNativeCache(c.file, c.name);
+      options.onClipStaged?.(i, nativePath);
+    }
+    resolvedClips.push({
+      path: nativePath,
+      startMs: c.startMs,
+      endMs: c.endMs,
+    });
+  }
+
+  let listenerHandle: PluginListenerHandle | null = null;
+  try {
+    listenerHandle = await WorkKitNative.addListener('videograbProgress', (ev) => {
+      if (ev.taskId === taskId) {
+        options.onProgress(ev.progress);
+      }
+    });
+
+    const res = await WorkKitNative.transformMedia({
+      taskId,
+      clipsJson: JSON.stringify(resolvedClips),
+      targetHeight: options.targetHeight,
+      bitrate: options.bitrate,
+      filename: options.filename,
+      targetDir: options.targetDir,
+      title: options.title,
+    });
+    return {
+      publicPath: res.publicPath,
+      filename: res.filename,
+      sizeBytes: res.sizeBytes,
+      mimeType: res.mimeType || 'video/mp4',
+    };
+  } finally {
+    if (listenerHandle) {
+      await listenerHandle.remove();
+    }
+  }
 }
 
 export async function saveBlobToNativeDirectory(

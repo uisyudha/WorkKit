@@ -40,7 +40,8 @@ export interface RecentTaskSummary {
 }
 
 export interface VideoMetadata {
-  file: File;
+  file?: File;
+  nativePath?: string;
   objectUrl: string;
   name: string;
   sizeBytes: number;

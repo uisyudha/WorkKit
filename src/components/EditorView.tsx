@@ -1,4 +1,5 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { App as CapacitorApp } from '@capacitor/app';
 import { TopBar } from './TopBar';
 import { AppLogEntry, RecentTaskSummary, VideoMetadata, WorkKitSettings } from '../types';
 import {
@@ -7,14 +8,14 @@ import {
   formatTimestamp,
   mergeVideosInBrowser,
   readVideoMetadata,
+  readVideoMetadataFromSource,
   transcodeVideoInBrowser,
 } from '../utils/media';
 import {
-  notifyBackgroundFinish,
-  notifyBackgroundStart,
-  notifyBackgroundUpdate,
-  pickNativeFilesAsWebFiles,
-  saveBlobToNativeDirectory,
+  isNativeBridgeAvailable,
+  pickNativeFilesMetadata,
+  runNativeVideoTransform,
+  WorkKitNative,
 } from '../utils/nativeBridge';
 
 interface EditorViewProps {
@@ -55,11 +56,56 @@ export const EditorView: React.FC<EditorViewProps> = ({
   const [processing, setProcessing] = useState(false);
   const [progress, setProgress] = useState(0);
   const [outputUrl, setOutputUrl] = useState<string | null>(null);
-  const [outputFilename, setOutputFilename] = useState('edited_video.webm');
+  const [outputFilename, setOutputFilename] = useState('edited_video.mp4');
   const [savedPublicPath, setSavedPublicPath] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const activeTaskIdRef = useRef<string | null>(null);
 
   const primaryClip = clips[0] || null;
+
+  useEffect(() => {
+    if (!isNativeBridgeAvailable()) return;
+    const handlePromise = CapacitorApp.addListener('appStateChange', ({ isActive }) => {
+      if (!isActive || !activeTaskIdRef.current) return;
+      const tid = activeTaskIdRef.current;
+      void WorkKitNative.getDownloadTaskState({ taskId: tid }).then((snap) => {
+        if (!snap.found) return;
+        if (snap.status === 'downloading') {
+          if (typeof snap.progress === 'number') setProgress(snap.progress);
+        } else if (snap.status === 'success') {
+          activeTaskIdRef.current = null;
+          setProgress(100);
+          if (snap.publicPath) setSavedPublicPath(snap.publicPath);
+          if (snap.filename) setOutputFilename(snap.filename);
+          setProcessing(false);
+          onTaskStateChange(false);
+        } else if (snap.status === 'failed') {
+          activeTaskIdRef.current = null;
+          setErrorMsg(snap.error || 'Export failed');
+          setProcessing(false);
+          onTaskStateChange(false);
+        }
+      }).catch(() => {});
+    });
+    return () => {
+      void handlePromise.then((h) => h.remove());
+    };
+  }, [onTaskStateChange]);
+
+  const appendLoadedClips = async (loaded: VideoMetadata[]) => {
+    if (loaded.length === 0) return;
+    const updated = [...clips, ...loaded];
+    setClips(updated);
+    onAddLog('Editor', `Added ${loaded.length} clip(s) to timeline`, 'info');
+
+    if (clips.length === 0 && loaded[0]) {
+      setStartSec(0);
+      setEndSec(loaded[0].durationSec);
+      setCurrentSec(0);
+      const thumbs = await extractTimelineFrames(loaded[0].objectUrl, loaded[0].durationSec, 8);
+      setFrames(thumbs);
+    }
+  };
 
   const handleAddFiles = async (fileList: FileList) => {
     setErrorMsg(null);
@@ -74,28 +120,33 @@ export const EditorView: React.FC<EditorViewProps> = ({
         onAddLog('Editor', `Skipped ${file.name}: ${err instanceof Error ? err.message : 'invalid'}`, 'warning');
       }
     }
-    if (loaded.length === 0) return;
-
-    const updated = [...clips, ...loaded];
-    setClips(updated);
-    onAddLog('Editor', `Added ${loaded.length} clip(s) to timeline`, 'info');
-
-    if (clips.length === 0 && loaded[0]) {
-      setStartSec(0);
-      setEndSec(loaded[0].durationSec);
-      setCurrentSec(0);
-      const thumbs = await extractTimelineFrames(loaded[0].objectUrl, loaded[0].durationSec, 8);
-      setFrames(thumbs);
-    }
+    await appendLoadedClips(loaded);
   };
 
   const handlePickFromFiles = async () => {
     setErrorMsg(null);
     try {
-      const picked = await pickNativeFilesAsWebFiles(true);
+      const picked = await pickNativeFilesMetadata(true);
       if (picked !== null) {
         if (picked.length > 0) {
-          await handleAddFiles(picked as unknown as FileList);
+          setOutputUrl(null);
+          setSavedPublicPath(null);
+          const loaded: VideoMetadata[] = [];
+          for (const item of picked) {
+            try {
+              const meta = await readVideoMetadataFromSource({
+                objectUrl: item.objectUrl,
+                name: item.name,
+                sizeBytes: item.size,
+                mimeType: item.mimeType,
+                nativePath: item.path,
+              });
+              loaded.push(meta);
+            } catch (err) {
+              onAddLog('Editor', `Skipped ${item.name}: ${err instanceof Error ? err.message : 'invalid'}`, 'warning');
+            }
+          }
+          await appendLoadedClips(loaded);
         }
         return;
       }
@@ -147,32 +198,69 @@ export const EditorView: React.FC<EditorViewProps> = ({
     setSavedPublicPath(null);
     setErrorMsg(null);
     onTaskStateChange(true);
-    const taskLabel = mode === 'merge' && clips.length >= 2 ? `Merging ${clips.length} clips` : `Trimming ${primaryClip.name}`;
+    const isMerge = mode === 'merge' && clips.length >= 2;
+    const taskLabel = isMerge ? `Merging ${clips.length} clips` : `Trimming ${primaryClip.name}`;
     onUpdateRecentTask({
       label: taskLabel,
       status: 'running',
     });
 
-    const bgTitle = mode === 'merge' ? `Menggabungkan ${clips.length} Video` : `Mengonversi ${primaryClip.name}`;
-    let lastBgPct = -1;
-    void notifyBackgroundStart(bgTitle, 'Memproses video di background...', 'convert', 0);
+    const bgTitle = isMerge ? `Menggabungkan ${clips.length} Video` : `Mengonversi ${primaryClip.name}`;
 
     try {
-      const handleProgress = (pct: number) => {
-        setProgress(pct);
-        if (pct !== lastBgPct) {
-          lastBgPct = pct;
-          void notifyBackgroundUpdate(bgTitle, `${pct}% • Berjalan di background`, 'convert', pct);
-        }
-      };
+      if (isNativeBridgeAvailable()) {
+        const outName = `workbench_${mode}_${Date.now()}.mp4`;
+        const transformClips = isMerge
+          ? clips.map((c) => ({
+              name: c.name,
+              file: c.file,
+              nativePath: c.nativePath,
+            }))
+          : [
+              {
+                name: primaryClip.name,
+                file: primaryClip.file,
+                nativePath: primaryClip.nativePath,
+                startMs: Math.max(0, Math.round(startSec * 1000)),
+                endMs: Math.max(Math.round(startSec * 1000) + 200, Math.round(endSec * 1000)),
+              },
+            ];
 
-      const result =
-        mode === 'merge' && clips.length >= 2
+        const res = await runNativeVideoTransform({
+          clips: transformClips,
+          targetHeight: isMerge ? Math.max(144, (Math.round(primaryClip.height / 2) * 2)) : 0,
+          bitrate: 3_000_000,
+          filename: outName,
+          targetDir: settings.videoOutputDir,
+          title: bgTitle,
+          onProgress: (pct) => setProgress(pct),
+          onTaskId: (tid) => {
+            activeTaskIdRef.current = tid;
+          },
+          onClipStaged: (idx, nativePath) => {
+            setClips((prev) => prev.map((c, i) => (i === idx ? { ...c, nativePath } : c)));
+          },
+        });
+
+        activeTaskIdRef.current = null;
+        setProgress(100);
+        setOutputFilename(res.filename);
+        setSavedPublicPath(res.publicPath);
+        const sizeLabel = formatBytes(res.sizeBytes);
+
+        onAddLog('Editor', `Exported ${res.filename} (${sizeLabel}) -> ${res.publicPath}`, 'success');
+        onUpdateRecentTask({
+          label: isMerge ? 'Clips merged (MP4)' : 'Video trimmed (MP4)',
+          sizeLabel,
+          status: 'success',
+        });
+      } else {
+        const result = isMerge
           ? await mergeVideosInBrowser({
               clips,
               targetWidth: primaryClip.width,
               targetHeight: primaryClip.height,
-              onProgress: handleProgress,
+              onProgress: (pct) => setProgress(pct),
             })
           : await transcodeVideoInBrowser({
               sourceUrl: primaryClip.objectUrl,
@@ -181,41 +269,30 @@ export const EditorView: React.FC<EditorViewProps> = ({
               targetWidth: primaryClip.width,
               targetHeight: primaryClip.height,
               videoBitsPerSecond: 3_000_000,
-              onProgress: handleProgress,
+              onProgress: (pct) => setProgress(pct),
             });
 
-      const ext = result.mimeType.includes('mp4') ? 'mp4' : 'webm';
-      const outName = `workbench_${mode}_${Date.now()}.${ext}`;
-      setOutputUrl(URL.createObjectURL(result.blob));
-      setOutputFilename(outName);
-      const sizeLabel = formatBytes(result.blob.size);
+        const ext = result.mimeType.includes('mp4') ? 'mp4' : 'webm';
+        const outName = `workbench_${mode}_${Date.now()}.${ext}`;
+        setOutputUrl(URL.createObjectURL(result.blob));
+        setOutputFilename(outName);
+        const sizeLabel = formatBytes(result.blob.size);
 
-      void notifyBackgroundUpdate(bgTitle, 'Menyimpan hasil ke folder output...', 'convert', 99);
-      const nativeSaved = await saveBlobToNativeDirectory(
-        result.blob,
-        outName,
-        result.mimeType,
-        settings.videoOutputDir
-      );
-      if (nativeSaved) {
-        setSavedPublicPath(nativeSaved);
+        onAddLog('Editor', `Exported ${outName} (${sizeLabel}) -> ${settings.videoOutputDir}`, 'success');
+        onUpdateRecentTask({
+          label: isMerge ? 'Clips merged' : 'Video trimmed',
+          sizeLabel,
+          status: 'success',
+        });
       }
-
-      const logTarget = nativeSaved || settings.videoOutputDir;
-      void notifyBackgroundFinish('Ekspor Video Selesai', nativeSaved || outName, true);
-      onAddLog('Editor', `Exported ${outName} (${sizeLabel}) -> ${logTarget}`, 'success');
-      onUpdateRecentTask({
-        label: mode === 'merge' ? 'Clips merged' : 'Video trimmed',
-        sizeLabel,
-        status: 'success',
-      });
     } catch (err) {
+      activeTaskIdRef.current = null;
       const msg = err instanceof Error ? err.message : 'Export failed';
-      void notifyBackgroundFinish('Ekspor Video Gagal', msg, false);
       setErrorMsg(msg);
       onAddLog('Editor', msg, 'error');
       onUpdateRecentTask({ label: 'Video export failed', status: 'error' });
     } finally {
+      activeTaskIdRef.current = null;
       setProcessing(false);
       onTaskStateChange(false);
     }

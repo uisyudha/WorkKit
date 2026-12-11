@@ -21,35 +21,47 @@ export function formatTimestamp(seconds: number): string {
   return `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${String(cs).padStart(2, '0')}`;
 }
 
-export function inferCodecLabel(file: File): string {
-  const mime = file.type.toLowerCase();
-  if (mime.includes('webm')) return 'VP8 / VP9';
-  if (mime.includes('quicktime') || file.name.toLowerCase().endsWith('.mov')) return 'H.264 / MOV';
-  if (mime.includes('x-matroska') || file.name.toLowerCase().endsWith('.mkv')) return 'H.264 / MKV';
+export function inferCodecLabelFromMeta(mime: string, name: string): string {
+  const m = (mime || '').toLowerCase();
+  const n = (name || '').toLowerCase();
+  if (m.includes('webm') || n.endsWith('.webm')) return 'VP8 / VP9';
+  if (m.includes('quicktime') || n.endsWith('.mov')) return 'H.264 / MOV';
+  if (m.includes('x-matroska') || n.endsWith('.mkv')) return 'H.264 / MKV';
   return 'H.264 (MP4)';
 }
 
-export async function readVideoMetadata(file: File): Promise<VideoMetadata> {
-  const objectUrl = URL.createObjectURL(file);
+export function inferCodecLabel(file: File): string {
+  return inferCodecLabelFromMeta(file.type, file.name);
+}
+
+export async function readVideoMetadataFromSource(source: {
+  objectUrl: string;
+  name: string;
+  sizeBytes: number;
+  mimeType: string;
+  file?: File;
+  nativePath?: string;
+}): Promise<VideoMetadata> {
   return new Promise((resolve, reject) => {
     const video = document.createElement('video');
     video.preload = 'auto';
     video.muted = true;
-    video.src = objectUrl;
+    video.src = source.objectUrl;
 
     let resolved = false;
     const finish = (thumbnailUrl?: string) => {
       if (resolved) return;
       resolved = true;
       resolve({
-        file,
-        objectUrl,
-        name: file.name,
-        sizeBytes: file.size,
+        file: source.file,
+        nativePath: source.nativePath,
+        objectUrl: source.objectUrl,
+        name: source.name,
+        sizeBytes: source.sizeBytes,
         width: video.videoWidth || 1280,
         height: video.videoHeight || 720,
         durationSec: Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 10,
-        codecLabel: inferCodecLabel(file),
+        codecLabel: inferCodecLabelFromMeta(source.mimeType, source.name),
         thumbnailUrl,
       });
     };
@@ -76,9 +88,22 @@ export async function readVideoMetadata(file: File): Promise<VideoMetadata> {
     };
 
     video.onerror = () => {
-      URL.revokeObjectURL(objectUrl);
-      reject(new Error('Could not read video metadata. Ensure the file is a valid browser-playable video.'));
+      if (source.file) {
+        URL.revokeObjectURL(source.objectUrl);
+      }
+      reject(new Error('Could not read video metadata. Ensure the file is a valid playable video.'));
     };
+  });
+}
+
+export async function readVideoMetadata(file: File): Promise<VideoMetadata> {
+  const objectUrl = URL.createObjectURL(file);
+  return readVideoMetadataFromSource({
+    objectUrl,
+    name: file.name,
+    sizeBytes: file.size,
+    mimeType: file.type,
+    file,
   });
 }
 
@@ -137,17 +162,19 @@ export async function extractTimelineFrames(
 
 export function getSupportedRecorderMimeType(): string {
   const candidates = [
+    'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
+    'video/mp4;codecs=avc1,mp4a',
+    'video/mp4',
     'video/webm;codecs=vp9,opus',
     'video/webm;codecs=vp8,opus',
     'video/webm',
-    'video/mp4',
   ];
   for (const mime of candidates) {
     if (typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(mime)) {
       return mime;
     }
   }
-  return 'video/webm';
+  return 'video/mp4';
 }
 
 export async function transcodeVideoInBrowser(options: {

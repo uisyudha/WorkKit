@@ -11,6 +11,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.media.MediaCodec;
+import android.media.MediaCodecInfo;
 import android.media.MediaExtractor;
 import android.media.MediaFormat;
 import android.media.MediaMuxer;
@@ -18,10 +19,28 @@ import android.net.Uri;
 import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Environment;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 import android.os.PowerManager;
 import android.provider.MediaStore;
+import androidx.annotation.NonNull;
 import androidx.core.app.NotificationCompat;
+import androidx.media3.common.Effect;
+import androidx.media3.common.MediaItem;
+import androidx.media3.common.MimeTypes;
+import androidx.media3.common.util.UnstableApi;
+import androidx.media3.effect.Presentation;
+import androidx.media3.transformer.Composition;
+import androidx.media3.transformer.DefaultEncoderFactory;
+import androidx.media3.transformer.EditedMediaItem;
+import androidx.media3.transformer.EditedMediaItemSequence;
+import androidx.media3.transformer.Effects;
+import androidx.media3.transformer.ExportException;
+import androidx.media3.transformer.ExportResult;
+import androidx.media3.transformer.ProgressHolder;
+import androidx.media3.transformer.Transformer;
+import androidx.media3.transformer.VideoEncoderSettings;
 import com.chaquo.python.PyObject;
 import com.chaquo.python.Python;
 import com.chaquo.python.android.AndroidPlatform;
@@ -33,11 +52,15 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.ByteBuffer;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -46,6 +69,7 @@ public class WorkKitForegroundService extends Service {
 
     public static final String ACTION_START_OR_UPDATE = "com.workkit.workbench.action.START_OR_UPDATE";
     public static final String ACTION_RUN_DOWNLOAD = "com.workkit.workbench.action.RUN_DOWNLOAD";
+    public static final String ACTION_RUN_TRANSFORM = "com.workkit.workbench.action.RUN_TRANSFORM";
     public static final String ACTION_FINISH = "com.workkit.workbench.action.FINISH";
 
     public static final String EXTRA_TITLE = "title";
@@ -60,6 +84,11 @@ public class WorkKitForegroundService extends Service {
     public static final String EXTRA_TASK_ID = "taskId";
     public static final String EXTRA_TARGET_DIR = "targetDir";
     public static final String EXTRA_FORMAT_ID = "formatId";
+
+    public static final String EXTRA_CLIPS_JSON = "clipsJson";
+    public static final String EXTRA_TARGET_HEIGHT = "targetHeight";
+    public static final String EXTRA_BITRATE = "bitrate";
+    public static final String EXTRA_OUT_FILENAME = "outFilename";
 
     private static final String CHANNEL_ONGOING_ID = "workkit_background_tasks";
     private static final String CHANNEL_DONE_ID = "workkit_task_results";
@@ -93,6 +122,7 @@ public class WorkKitForegroundService extends Service {
     private static volatile long lastNotifyMs = 0L;
 
     private final ExecutorService downloadExecutor = Executors.newCachedThreadPool();
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private PowerManager.WakeLock wakeLock;
     private WifiManager.WifiLock wifiLock;
 
@@ -259,6 +289,35 @@ public class WorkKitForegroundService extends Service {
                 mediaTitle,
                 snapshot
             ));
+        } else if (ACTION_RUN_TRANSFORM.equals(action)) {
+            final String clipsJson = intent.getStringExtra(EXTRA_CLIPS_JSON);
+            final int targetHeight = intent.getIntExtra(EXTRA_TARGET_HEIGHT, 0);
+            final int bitrate = intent.getIntExtra(EXTRA_BITRATE, 1_600_000);
+            final String outFilename = intent.getStringExtra(EXTRA_OUT_FILENAME);
+            final String taskId = intent.getStringExtra(EXTRA_TASK_ID);
+            final String targetDir = intent.getStringExtra(EXTRA_TARGET_DIR);
+            final String mediaTitle = title;
+
+            DownloadTaskSnapshot snapshot = new DownloadTaskSnapshot();
+            snapshot.taskId = taskId;
+            snapshot.title = mediaTitle;
+            snapshot.status = "downloading";
+            snapshot.progress = 1;
+            if (taskId != null) {
+                taskSnapshots.put(taskId, snapshot);
+            }
+
+            activeJobs.incrementAndGet();
+            runTransformJob(
+                clipsJson != null ? clipsJson : "[]",
+                targetHeight,
+                bitrate,
+                outFilename != null ? outFilename : ("workkit_" + System.currentTimeMillis() + ".mp4"),
+                taskId != null ? taskId : "",
+                targetDir != null ? targetDir : "Movies/WorkKit",
+                mediaTitle,
+                snapshot
+            );
         }
 
         return START_NOT_STICKY;
@@ -423,6 +482,231 @@ public class WorkKitForegroundService extends Service {
                 cb.onError(snapshot);
             }
             completeJob("Download Gagal", msg, false);
+        }
+    }
+
+    @SuppressWarnings("UnsafeOptInUsageError")
+    @UnstableApi
+    private void runTransformJob(
+        String clipsJson,
+        int requestedHeight,
+        int bitrateBps,
+        String outFilenameRaw,
+        String taskId,
+        String targetDir,
+        String mediaTitle,
+        DownloadTaskSnapshot snapshot
+    ) {
+        final Context appCtx = getApplicationContext();
+        final String safeFilename = outFilenameRaw.replaceAll("[^a-zA-Z0-9._-]", "_");
+        final String finalFilename = safeFilename.toLowerCase().endsWith(".mp4")
+            ? safeFilename
+            : (safeFilename + ".mp4");
+
+        try {
+            JSONArray clipsArr = new JSONArray(clipsJson);
+            if (clipsArr.length() == 0) {
+                throw new IllegalArgumentException("No input clips provided");
+            }
+
+            File stagingDir = new File(appCtx.getCacheDir(), "transform_staging");
+            if (!stagingDir.exists()) {
+                stagingDir.mkdirs();
+            }
+            final File outFile = new File(stagingDir, System.currentTimeMillis() + "_" + finalFilename);
+            if (outFile.exists()) {
+                outFile.delete();
+            }
+
+            final int evenHeight = requestedHeight > 0
+                ? Math.max(144, (requestedHeight / 2) * 2)
+                : 0;
+            final List<Effect> videoEffects = evenHeight > 0
+                ? Collections.<Effect>singletonList(Presentation.createForHeight(evenHeight))
+                : Collections.<Effect>emptyList();
+            final Effects effects = new Effects(Collections.emptyList(), videoEffects);
+
+            final List<EditedMediaItem> editedItems = new ArrayList<>();
+            for (int i = 0; i < clipsArr.length(); i++) {
+                JSONObject itemObj = clipsArr.getJSONObject(i);
+                String path = itemObj.getString("path");
+                long startMs = itemObj.optLong("startMs", 0L);
+                long endMs = itemObj.optLong("endMs", -1L);
+
+                File inFile = new File(path);
+                if (!inFile.exists()) {
+                    throw new IllegalArgumentException("Input file not found: " + path);
+                }
+
+                MediaItem.Builder mediaBuilder = new MediaItem.Builder().setUri(Uri.fromFile(inFile));
+                if (startMs > 0L || endMs > startMs) {
+                    MediaItem.ClippingConfiguration.Builder clipBuilder = new MediaItem.ClippingConfiguration.Builder()
+                        .setStartPositionMs(Math.max(0L, startMs));
+                    if (endMs > startMs) {
+                        clipBuilder.setEndPositionMs(endMs);
+                    }
+                    mediaBuilder.setClippingConfiguration(clipBuilder.build());
+                }
+
+                EditedMediaItem edited = new EditedMediaItem.Builder(mediaBuilder.build())
+                    .setEffects(effects)
+                    .build();
+                editedItems.add(edited);
+            }
+
+            final Composition composition = new Composition.Builder(new EditedMediaItemSequence(editedItems)).build();
+
+            DefaultEncoderFactory.Builder encoderBuilder = new DefaultEncoderFactory.Builder(appCtx)
+                .setEnableFallback(true);
+            if (bitrateBps > 0) {
+                VideoEncoderSettings videoSettings = new VideoEncoderSettings.Builder()
+                    .setBitrate(bitrateBps)
+                    .setBitrateMode(MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR)
+                    .build();
+                encoderBuilder.setRequestedVideoEncoderSettings(videoSettings);
+            }
+
+            final AtomicBoolean finished = new AtomicBoolean(false);
+            final ProgressHolder progressHolder = new ProgressHolder();
+            final Transformer[] transformerRef = new Transformer[1];
+            final Runnable[] pollRef = new Runnable[1];
+
+            Transformer.Listener listener = new Transformer.Listener() {
+                @Override
+                public void onCompleted(@NonNull Composition comp, @NonNull ExportResult exportResult) {
+                    if (!finished.compareAndSet(false, true)) return;
+                    if (pollRef[0] != null) {
+                        mainHandler.removeCallbacks(pollRef[0]);
+                    }
+                    downloadExecutor.execute(() -> {
+                        try {
+                            updateNotificationDirectly(appCtx, mediaTitle, "Menyimpan MP4 ke folder output...", "convert", 99);
+                            String publicPath = saveToPublicMediaStore(appCtx, outFile, finalFilename, "video/mp4", targetDir);
+                            long sizeBytes = outFile.length();
+                            outFile.delete();
+
+                            snapshot.status = "success";
+                            snapshot.progress = 100;
+                            snapshot.downloadedBytes = sizeBytes;
+                            snapshot.totalBytes = sizeBytes;
+                            snapshot.publicPath = publicPath;
+                            snapshot.filename = finalFilename;
+                            snapshot.title = mediaTitle;
+                            snapshot.mimeType = "video/mp4";
+
+                            DownloadCallback cb = taskCallbacks.remove(taskId);
+                            if (cb != null) {
+                                cb.onComplete(snapshot);
+                            }
+                            completeJob("Konversi MP4 Selesai", publicPath, true);
+                        } catch (Throwable err) {
+                            String msg = err.getMessage() != null ? err.getMessage() : "Failed saving MP4 output";
+                            outFile.delete();
+                            snapshot.status = "failed";
+                            snapshot.progress = 0;
+                            snapshot.error = msg;
+                            DownloadCallback cb = taskCallbacks.remove(taskId);
+                            if (cb != null) {
+                                cb.onError(snapshot);
+                            }
+                            completeJob("Konversi MP4 Gagal", msg, false);
+                        }
+                    });
+                }
+
+                @Override
+                public void onError(
+                    @NonNull Composition comp,
+                    @NonNull ExportResult exportResult,
+                    @NonNull ExportException exportException
+                ) {
+                    if (!finished.compareAndSet(false, true)) return;
+                    if (pollRef[0] != null) {
+                        mainHandler.removeCallbacks(pollRef[0]);
+                    }
+                    if (outFile.exists()) {
+                        outFile.delete();
+                    }
+                    String msg = exportException.getMessage() != null
+                        ? exportException.getMessage()
+                        : ("Media3 transform error (" + exportException.errorCode + ")");
+                    snapshot.status = "failed";
+                    snapshot.progress = 0;
+                    snapshot.error = msg;
+
+                    DownloadCallback cb = taskCallbacks.remove(taskId);
+                    if (cb != null) {
+                        cb.onError(snapshot);
+                    }
+                    completeJob("Konversi MP4 Gagal", msg, false);
+                }
+            };
+
+            final Transformer transformer = new Transformer.Builder(appCtx)
+                .setLooper(Looper.getMainLooper())
+                .setVideoMimeType(MimeTypes.VIDEO_H264)
+                .setAudioMimeType(MimeTypes.AUDIO_AAC)
+                .setEncoderFactory(encoderBuilder.build())
+                .addListener(listener)
+                .build();
+            transformerRef[0] = transformer;
+
+            pollRef[0] = new Runnable() {
+                @Override
+                public void run() {
+                    if (finished.get() || transformerRef[0] == null) {
+                        return;
+                    }
+                    try {
+                        int state = transformerRef[0].getProgress(progressHolder);
+                        if (state == Transformer.PROGRESS_STATE_AVAILABLE) {
+                            int pct = Math.max(1, Math.min(98, progressHolder.progress));
+                            if (pct != snapshot.progress) {
+                                snapshot.progress = pct;
+                                updateNotificationDirectly(appCtx, mediaTitle, pct + "% • Encoding MP4 (H.264)", "convert", pct);
+                                DownloadCallback cb = taskCallbacks.get(taskId);
+                                if (cb != null) {
+                                    cb.onProgress(taskId, pct, pct, 100);
+                                }
+                            }
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                    if (!finished.get()) {
+                        mainHandler.postDelayed(this, 350);
+                    }
+                }
+            };
+
+            mainHandler.post(() -> {
+                try {
+                    transformer.start(composition, outFile.getAbsolutePath());
+                    mainHandler.postDelayed(pollRef[0], 350);
+                } catch (Throwable err) {
+                    if (finished.compareAndSet(false, true)) {
+                        if (outFile.exists()) outFile.delete();
+                        String msg = err.getMessage() != null ? err.getMessage() : "Failed to start MP4 encoder";
+                        snapshot.status = "failed";
+                        snapshot.progress = 0;
+                        snapshot.error = msg;
+                        DownloadCallback cb = taskCallbacks.remove(taskId);
+                        if (cb != null) {
+                            cb.onError(snapshot);
+                        }
+                        completeJob("Konversi MP4 Gagal", msg, false);
+                    }
+                }
+            });
+        } catch (Throwable err) {
+            String msg = err.getMessage() != null ? err.getMessage() : "Transform setup failed";
+            snapshot.status = "failed";
+            snapshot.progress = 0;
+            snapshot.error = msg;
+            DownloadCallback cb = taskCallbacks.remove(taskId);
+            if (cb != null) {
+                cb.onError(snapshot);
+            }
+            completeJob("Konversi MP4 Gagal", msg, false);
         }
     }
 

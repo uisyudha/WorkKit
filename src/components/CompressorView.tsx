@@ -1,13 +1,18 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { App as CapacitorApp } from '@capacitor/app';
 import { TopBar } from './TopBar';
 import { AppLogEntry, RecentTaskSummary, VideoMetadata, WorkKitSettings } from '../types';
-import { formatBytes, readVideoMetadata, transcodeVideoInBrowser } from '../utils/media';
 import {
-  notifyBackgroundFinish,
-  notifyBackgroundStart,
-  notifyBackgroundUpdate,
-  pickNativeFilesAsWebFiles,
-  saveBlobToNativeDirectory,
+  formatBytes,
+  readVideoMetadata,
+  readVideoMetadataFromSource,
+  transcodeVideoInBrowser,
+} from '../utils/media';
+import {
+  isNativeBridgeAvailable,
+  pickNativeFilesMetadata,
+  runNativeVideoTransform,
+  WorkKitNative,
 } from '../utils/nativeBridge';
 
 interface CompressorViewProps {
@@ -32,10 +37,50 @@ export const CompressorView: React.FC<CompressorViewProps> = ({
   const [processing, setProcessing] = useState(false);
   const [progress, setProgress] = useState(0);
   const [outputUrl, setOutputUrl] = useState<string | null>(null);
-  const [outputFilename, setOutputFilename] = useState('compressed.webm');
+  const [outputFilename, setOutputFilename] = useState('compressed.mp4');
   const [outputSizeBytes, setOutputSizeBytes] = useState<number | null>(null);
   const [savedPublicPath, setSavedPublicPath] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const activeTaskIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!isNativeBridgeAvailable()) return;
+    const handlePromise = CapacitorApp.addListener('appStateChange', ({ isActive }) => {
+      if (!isActive || !activeTaskIdRef.current) return;
+      const tid = activeTaskIdRef.current;
+      void WorkKitNative.getDownloadTaskState({ taskId: tid }).then((snap) => {
+        if (!snap.found) return;
+        if (snap.status === 'downloading') {
+          if (typeof snap.progress === 'number') setProgress(snap.progress);
+        } else if (snap.status === 'success') {
+          activeTaskIdRef.current = null;
+          setProgress(100);
+          if (snap.publicPath) setSavedPublicPath(snap.publicPath);
+          if (snap.filename) setOutputFilename(snap.filename);
+          if (typeof snap.totalBytes === 'number' && snap.totalBytes > 0) setOutputSizeBytes(snap.totalBytes);
+          setProcessing(false);
+          onTaskStateChange(false);
+        } else if (snap.status === 'failed') {
+          activeTaskIdRef.current = null;
+          setErrorMsg(snap.error || 'Compression failed');
+          setProcessing(false);
+          onTaskStateChange(false);
+        }
+      }).catch(() => {});
+    });
+    return () => {
+      void handlePromise.then((h) => h.remove());
+    };
+  }, [onTaskStateChange]);
+
+  const applySelectedMetadata = (meta: VideoMetadata) => {
+    setVideo(meta);
+    onAddLog(
+      'Compressor',
+      `Loaded ${meta.name} (${meta.width}x${meta.height}, ${formatBytes(meta.sizeBytes)})`,
+      'info'
+    );
+  };
 
   const handleFileSelected = async (file: File) => {
     setErrorMsg(null);
@@ -45,12 +90,7 @@ export const CompressorView: React.FC<CompressorViewProps> = ({
     setProgress(0);
     try {
       const meta = await readVideoMetadata(file);
-      setVideo(meta);
-      onAddLog(
-        'Compressor',
-        `Loaded ${meta.name} (${meta.width}x${meta.height}, ${formatBytes(meta.sizeBytes)})`,
-        'info'
-      );
+      applySelectedMetadata(meta);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to read video file';
       setErrorMsg(msg);
@@ -61,10 +101,22 @@ export const CompressorView: React.FC<CompressorViewProps> = ({
   const handlePickFromFiles = async () => {
     setErrorMsg(null);
     try {
-      const picked = await pickNativeFilesAsWebFiles(false);
+      const picked = await pickNativeFilesMetadata(false);
       if (picked !== null) {
-        if (picked[0]) {
-          await handleFileSelected(picked[0]);
+        const first = picked[0];
+        if (first) {
+          setOutputUrl(null);
+          setOutputSizeBytes(null);
+          setSavedPublicPath(null);
+          setProgress(0);
+          const meta = await readVideoMetadataFromSource({
+            objectUrl: first.objectUrl,
+            name: first.name,
+            sizeBytes: first.size,
+            mimeType: first.mimeType,
+            nativePath: first.path,
+          });
+          applySelectedMetadata(meta);
         }
         return;
       }
@@ -87,69 +139,87 @@ export const CompressorView: React.FC<CompressorViewProps> = ({
     setProcessing(true);
     setProgress(0);
     setOutputUrl(null);
+    setOutputSizeBytes(null);
     setSavedPublicPath(null);
     setErrorMsg(null);
     onTaskStateChange(true);
     onUpdateRecentTask({ label: `Compressing ${video.name}`, status: 'running' });
 
-    const bgTitle = `Mengonversi ${video.name}`;
-    let lastBgPct = -1;
-    void notifyBackgroundStart(bgTitle, 'Menyiapkan kompresi video...', 'convert', 0);
-
-    const targetWidth = qualityPreserving ? video.width : Math.max(2, Math.round((video.width * 0.75) / 2) * 2);
-    const targetHeight = qualityPreserving ? video.height : Math.max(2, Math.round((video.height * 0.75) / 2) * 2);
+    const baseName = video.name.replace(/\.[^.]+$/, '');
+    const targetHeight = qualityPreserving ? 0 : Math.max(144, Math.round((video.height * 0.75) / 2) * 2);
     const bitrateBps = qualityPreserving ? 1_600_000 : 850_000;
 
     try {
-      const { blob, mimeType } = await transcodeVideoInBrowser({
-        sourceUrl: video.objectUrl,
-        targetWidth,
-        targetHeight,
-        videoBitsPerSecond: bitrateBps,
-        onProgress: (pct) => {
-          setProgress(pct);
-          if (pct !== lastBgPct) {
-            lastBgPct = pct;
-            void notifyBackgroundUpdate(bgTitle, `${pct}% • Berjalan di background`, 'convert', pct);
-          }
-        },
-      });
+      if (isNativeBridgeAvailable()) {
+        const outName = `${baseName}_compressed.mp4`;
+        const res = await runNativeVideoTransform({
+          clips: [
+            {
+              name: video.name,
+              file: video.file,
+              nativePath: video.nativePath,
+            },
+          ],
+          targetHeight,
+          bitrate: bitrateBps,
+          filename: outName,
+          targetDir: settings.videoOutputDir,
+          title: `Mengonversi ${video.name}`,
+          onProgress: (pct) => setProgress(pct),
+          onTaskId: (tid) => {
+            activeTaskIdRef.current = tid;
+          },
+          onClipStaged: (_idx, nativePath) => {
+            setVideo((prev) => (prev ? { ...prev, nativePath } : prev));
+          },
+        });
 
-      const ext = mimeType.includes('mp4') ? 'mp4' : 'webm';
-      const baseName = video.name.replace(/\.[^.]+$/, '');
-      const outName = `${baseName}_hevc.${ext}`;
+        activeTaskIdRef.current = null;
+        setProgress(100);
+        setOutputFilename(res.filename);
+        setOutputSizeBytes(res.sizeBytes);
+        setSavedPublicPath(res.publicPath);
+        const sizeStr = formatBytes(res.sizeBytes);
 
-      setOutputUrl(URL.createObjectURL(blob));
-      setOutputFilename(outName);
-      setOutputSizeBytes(blob.size);
-      const sizeStr = formatBytes(blob.size);
+        onAddLog('Compressor', `Compressed ${video.name} -> ${sizeStr} (${res.publicPath})`, 'success');
+        onUpdateRecentTask({
+          label: 'Video compressed (MP4)',
+          sizeLabel: sizeStr,
+          status: 'success',
+        });
+      } else {
+        const targetWidth = qualityPreserving ? video.width : Math.max(2, Math.round((video.width * 0.75) / 2) * 2);
+        const targetWebHeight = qualityPreserving ? video.height : Math.max(2, Math.round((video.height * 0.75) / 2) * 2);
+        const { blob, mimeType } = await transcodeVideoInBrowser({
+          sourceUrl: video.objectUrl,
+          targetWidth,
+          targetHeight: targetWebHeight,
+          videoBitsPerSecond: bitrateBps,
+          onProgress: (pct) => setProgress(pct),
+        });
 
-      void notifyBackgroundUpdate(bgTitle, 'Menyimpan hasil ke folder output...', 'convert', 99);
-      const nativeSaved = await saveBlobToNativeDirectory(
-        blob,
-        outName,
-        mimeType,
-        settings.videoOutputDir
-      );
-      if (nativeSaved) {
-        setSavedPublicPath(nativeSaved);
+        const ext = mimeType.includes('mp4') ? 'mp4' : 'webm';
+        const outName = `${baseName}_compressed.${ext}`;
+        setOutputUrl(URL.createObjectURL(blob));
+        setOutputFilename(outName);
+        setOutputSizeBytes(blob.size);
+        const sizeStr = formatBytes(blob.size);
+
+        onAddLog('Compressor', `Compressed ${video.name} -> ${sizeStr} (${settings.videoOutputDir})`, 'success');
+        onUpdateRecentTask({
+          label: 'Video compressed',
+          sizeLabel: sizeStr,
+          status: 'success',
+        });
       }
-
-      const logTarget = nativeSaved || settings.videoOutputDir;
-      void notifyBackgroundFinish('Konversi Video Selesai', nativeSaved || outName, true);
-      onAddLog('Compressor', `Compressed ${video.name} -> ${sizeStr} (${logTarget})`, 'success');
-      onUpdateRecentTask({
-        label: `Video compressed`,
-        sizeLabel: sizeStr,
-        status: 'success',
-      });
     } catch (err) {
+      activeTaskIdRef.current = null;
       const msg = err instanceof Error ? err.message : 'Compression failed';
-      void notifyBackgroundFinish('Konversi Video Gagal', msg, false);
       setErrorMsg(msg);
       onAddLog('Compressor', msg, 'error');
       onUpdateRecentTask({ label: 'Compression failed', status: 'error' });
     } finally {
+      activeTaskIdRef.current = null;
       setProcessing(false);
       onTaskStateChange(false);
     }
@@ -162,7 +232,7 @@ export const CompressorView: React.FC<CompressorViewProps> = ({
         onBack={onBack}
         rightSlot={
           <span className="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-            HEVC
+            MP4
           </span>
         }
       />
@@ -289,7 +359,7 @@ export const CompressorView: React.FC<CompressorViewProps> = ({
               </button>
             </div>
             <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant text-pretty">
-              Uses hardware H.265 (HEVC) encoding to keep visual clarity sharp while significantly reducing file size.
+              Uses hardware H.264 + AAC encoding to produce standard seekable MP4 files while preserving audio and reducing file size.
             </p>
           </article>
 
@@ -304,7 +374,7 @@ export const CompressorView: React.FC<CompressorViewProps> = ({
                   ? `Done: ${formatBytes(outputSizeBytes)}`
                   : estimatedBytes !== null
                     ? `Est. ~${formatBytes(estimatedBytes)} • Save ~${savedPct}%`
-                    : `Save ~${savedPct}% with HEVC`}
+                    : `Save ~${savedPct}% as MP4`}
               </span>
             </div>
             <span
