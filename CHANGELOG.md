@@ -11,7 +11,7 @@ All notable changes to **WorkKit / WorkBench** are documented in this file.
 - **Video Editor**: `16:9` video preview player with `Trim` and `Merge Clips` modes, interactive timeline with draggable start/end handles, frame thumbnails, and multi-clip merge export.
 - **API Explorer (BPJS & SATUSEHAT)**: `Sandbox` / `Production` environment switcher, provider tabs (`BPJS`, `SATUSEHAT`, `Custom Endpoint`), automatic UTC timestamp + HMAC-SHA256 signature generation, AES-256-CBC & LZ-String response decryption, and JSON viewer with one-tap copy.
 - **Settings Modal**: Persistent `localStorage` configuration for output directory labels and BPJS / SatuSehat credentials.
-- **Android APK CI Workflow**: Added `.github/workflows/build-apk.yml` and `capacitor.config.json` to automatically build `dist/`, wrap it with Capacitor Android, compile `WorkBench-debug.apk` via Gradle, upload it as a GitHub Actions artifact, and attach it to tagged releases (`v*`).
+- **Android APK CI Workflow**: Added `.github/workflows/build-apk.yml`, `capacitor.config.json`, and `.gitignore` to automatically build `dist/`, wrap it with Capacitor Android, compile `releases/WorkBench-debug.apk` via Gradle, upload it as an Actions artifact, commit the APK to `releases/WorkBench-debug.apk` (`[skip ci]`), and publish it directly to **GitHub Releases** (`latest` on branch push/manual run, or versioned release on `v*` tag push).
 
 ### Changed
 - **Google Stitch Design System**: Migrated all 5 screens to the Google Stitch WorkBench layout, spacing tokens, `Inter` + `JetBrains Mono` typography, and `Material Symbols Outlined` icons.
