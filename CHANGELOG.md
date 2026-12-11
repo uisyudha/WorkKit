@@ -2,6 +2,14 @@
 
 All notable changes to **WorkKit / WorkBench** are documented in this file.
 
+## [1.0.1] - 2026-12-11
+
+### Fixed
+- **APK In-Place Update Conflict & Versioning Control**:
+  - Added automatic monotonic Android `versionCode` (calculated from semantic version + GitHub Actions `run_number`) and `versionName` (`<version>+<run_number>`) patching on `android/app/build.gradle` during every CI build.
+  - Added persistent APK signing across GitHub Actions runs (restoring/persisting `.github/signing/debug.keystore`, or using optional `ANDROID_KEYSTORE_BASE64` secret), eliminating signing certificate mismatches that previously forced uninstalling the previous APK before installing an update.
+- **In-App Version Display**: Injected `VITE_APP_VERSION` and `VITE_APP_BUILD` at build time and surfaced the current version/build in the Settings modal.
+
 ## [1.0.0] - 2026-12-11
 
 ### Added

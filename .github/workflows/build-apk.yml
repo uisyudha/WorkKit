@@ -41,6 +41,61 @@ jobs:
       - name: Setup Android SDK
         uses: android-actions/setup-android@v4
 
+      - name: Compute app version & build number
+        run: |
+          node -e '
+            const fs = require("fs");
+            const pkgVersion = require("./package.json").version || "1.0.0";
+            const ref = process.env.GITHUB_REF || "";
+            const refName = process.env.GITHUB_REF_NAME || "";
+            const baseVersion = ref.startsWith("refs/tags/v") ? refName.slice(1) : pkgVersion;
+            const [maj = 1, min = 0, pat = 0] = baseVersion
+              .split("-")[0]
+              .split(".")
+              .map((n) => parseInt(n, 10) || 0);
+            const runNum = parseInt(process.env.GITHUB_RUN_NUMBER || "1", 10) || 1;
+            const versionCode = maj * 10000000 + min * 100000 + pat * 1000 + runNum;
+            const versionName = `${baseVersion}+${runNum}`;
+            fs.appendFileSync(
+              process.env.GITHUB_ENV,
+              [
+                `APP_VERSION_CODE=${versionCode}`,
+                `APP_VERSION_NAME=${versionName}`,
+                `VITE_APP_VERSION=${versionName}`,
+                `VITE_APP_BUILD=${versionCode}`,
+              ].join("\n") + "\n"
+            );
+            console.log(`Computed Android version: versionName=${versionName}, versionCode=${versionCode}`);
+          '
+
+      - name: Setup consistent Android signing keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          mkdir -p ~/.android .github/signing
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > android_ci_release.keystore
+            echo "USE_CUSTOM_KEYSTORE=true" >> "$GITHUB_ENV"
+            echo "Using custom keystore from ANDROID_KEYSTORE_BASE64 secret."
+          elif [ -f ".github/signing/debug.keystore" ]; then
+            cp .github/signing/debug.keystore ~/.android/debug.keystore
+            echo "USE_CUSTOM_KEYSTORE=false" >> "$GITHUB_ENV"
+            echo "Restored persistent debug keystore from .github/signing/debug.keystore."
+          else
+            keytool -genkeypair -v \
+              -keystore ~/.android/debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=WorkBench Debug,OU=Mobile,O=WorkKit,C=ID"
+            cp ~/.android/debug.keystore .github/signing/debug.keystore
+            echo "USE_CUSTOM_KEYSTORE=false" >> "$GITHUB_ENV"
+            echo "Generated new persistent debug keystore at .github/signing/debug.keystore."
+          fi
+
       - name: Install dependencies
         run: npm install
 
@@ -55,16 +110,77 @@ jobs:
           fi
           npx cap sync android
 
+      - name: Apply Android versioning and signing config
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const gradlePath = "android/app/build.gradle";
+            let gradle = fs.readFileSync(gradlePath, "utf8");
+
+            const versionCode = Number(process.env.APP_VERSION_CODE);
+            const versionName = process.env.APP_VERSION_NAME;
+            if (!Number.isInteger(versionCode) || versionCode <= 0) {
+              throw new Error("Invalid APP_VERSION_CODE: " + process.env.APP_VERSION_CODE);
+            }
+
+            const vcRegex = /(versionCode(?:\s*=)?\s+)\d+/;
+            const vnRegex = /(versionName(?:\s*=)?\s+)["\x27][^"\x27]+["\x27]/;
+            if (!vcRegex.test(gradle) || !vnRegex.test(gradle)) {
+              throw new Error("Could not locate versionCode/versionName in " + gradlePath);
+            }
+
+            gradle = gradle.replace(vcRegex, `$1${versionCode}`);
+            gradle = gradle.replace(vnRegex, `$1"${versionName}"`);
+
+            if (process.env.USE_CUSTOM_KEYSTORE === "true") {
+              const signingBlock = `
+    signingConfigs {
+        ciSigning {
+            storeFile rootProject.file("../android_ci_release.keystore")
+            storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")
+            keyAlias System.getenv("ANDROID_KEY_ALIAS")
+            keyPassword System.getenv("ANDROID_KEY_PASSWORD")
+        }
+    }
+`;
+              gradle = gradle.replace(/android\s*\{/, `android {\n${signingBlock}`);
+              if (/buildTypes\s*\{[\s\S]*?debug\s*\{/.test(gradle)) {
+                gradle = gradle.replace(
+                  /(buildTypes\s*\{[\s\S]*?debug\s*\{)/,
+                  `$1\n            signingConfig signingConfigs.ciSigning`
+                );
+              } else {
+                gradle = gradle.replace(
+                  /buildTypes\s*\{/,
+                  `buildTypes {\n        debug {\n            signingConfig signingConfigs.ciSigning\n        }`
+                );
+              }
+            }
+
+            fs.writeFileSync(gradlePath, gradle, "utf8");
+            console.log(`Updated ${gradlePath} -> versionCode=${versionCode}, versionName="${versionName}"`);
+          '
+
       - name: Build Debug APK
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           cd android
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon
 
-      - name: Prepare APK output
+      - name: Prepare APK output & verify signature
         run: |
           mkdir -p releases
           cp android/app/build/outputs/apk/debug/app-debug.apk releases/WorkBench-debug.apk
+          rm -f android_ci_release.keystore
+          keytool -printcert -jarfile releases/WorkBench-debug.apk | head -n 15 || true
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v6
@@ -73,15 +189,18 @@ jobs:
           path: releases/WorkBench-debug.apk
           retention-days: 30
 
-      - name: Commit APK into releases/ folder in repo
+      - name: Commit APK and persistent keystore into repo
         if: github.event_name != 'pull_request' && !startsWith(github.ref, 'refs/tags/')
         continue-on-error: true
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -f releases/WorkBench-debug.apk
+          if [ -f ".github/signing/debug.keystore" ]; then
+            git add -f .github/signing/debug.keystore
+          fi
           if ! git diff --cached --quiet; then
-            git commit -m "chore(release): update WorkBench-debug.apk [skip ci]"
+            git commit -m "chore(release): update WorkBench-debug.apk v${{ env.APP_VERSION_NAME }} [skip ci]"
             git push
           fi
 
@@ -90,11 +209,13 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           tag_name: latest
-          name: WorkBench Latest Build
+          name: WorkBench v${{ env.APP_VERSION_NAME }} (Latest Build)
           files: releases/WorkBench-debug.apk
           make_latest: true
           body: |
             Automated WorkBench Android APK build from `${{ github.ref_name }}` (commit `${{ github.sha }}`).
+            - **Version Name**: `${{ env.APP_VERSION_NAME }}`
+            - **Version Code**: `${{ env.APP_VERSION_CODE }}`
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 

@@ -28,7 +28,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           <div>
             <h2 className="font-headline text-headline-md">Settings</h2>
             <p className="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-              Output paths &amp; API keys
+              v{__APP_VERSION__} ({__APP_BUILD__}) · Output paths &amp; API keys
             </p>
           </div>
           <button
