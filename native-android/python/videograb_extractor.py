@@ -15,21 +15,38 @@ def _safe_filename(title: str) -> str:
 
 def _max_height_from_quality(quality: str) -> int:
     q = (quality or "").lower()
+    if "2160" in q or "4k" in q:
+        return 2160
+    if "1440" in q:
+        return 1440
     if "720" in q:
         return 720
     if "480" in q:
         return 480
     if "360" in q:
         return 360
-    if "1080" in q:
-        return 1080
+    if "240" in q:
+        return 240
+    if "144" in q:
+        return 144
     return 1080
 
 
-def _format_selector(mode: str, quality: str) -> str:
+def _format_selector(mode: str, quality: str, preferred_format_id: str = "") -> str:
     if mode == "mp3":
+        if preferred_format_id:
+            return f"{preferred_format_id}/bestaudio[ext=m4a]/bestaudio[ext=mp3]/bestaudio/best"
         return "bestaudio[ext=m4a]/bestaudio[ext=mp3]/bestaudio/best"
     max_h = _max_height_from_quality(quality)
+    if preferred_format_id:
+        return (
+            f"{preferred_format_id}/"
+            f"best[height<={max_h}][ext=mp4][acodec!=none][vcodec!=none]/"
+            f"best[ext=mp4][acodec!=none][vcodec!=none]/"
+            f"best[height<={max_h}][ext=mp4]/"
+            f"best[ext=mp4]/"
+            f"best[height<={max_h}]/best"
+        )
     return (
         f"best[height<={max_h}][ext=mp4][acodec!=none][vcodec!=none]/"
         f"best[ext=mp4][acodec!=none][vcodec!=none]/"
@@ -50,6 +67,19 @@ def _guess_mime(filename: str, mode: str) -> str:
     return mimetypes.guess_type(filename)[0] or ("audio/mp4" if mode == "mp3" else "video/mp4")
 
 
+def _estimate_size_bytes(fmt: dict, duration_sec) -> tuple:
+    exact = fmt.get("filesize")
+    if isinstance(exact, (int, float)) and exact > 0:
+        return int(exact), False
+    approx = fmt.get("filesize_approx")
+    if isinstance(approx, (int, float)) and approx > 0:
+        return int(approx), True
+    tbr = fmt.get("tbr") or fmt.get("abr") or fmt.get("vbr")
+    if isinstance(tbr, (int, float)) and tbr > 0 and isinstance(duration_sec, (int, float)) and duration_sec > 0:
+        return int((tbr * 1000.0 / 8.0) * duration_sec), True
+    return None, False
+
+
 def _is_direct_https_format(fmt: dict) -> bool:
     url = fmt.get("url") or ""
     proto = (fmt.get("protocol") or "").lower()
@@ -60,10 +90,11 @@ def _is_direct_https_format(fmt: dict) -> bool:
     return True
 
 
-def _pick_dash_pair(formats: list, max_h: int):
+def _pick_dash_pair(formats: list, max_h: int, preferred_v_id: str = ""):
     avc_videos = []
     other_mp4_videos = []
     m4a_audios = []
+    preferred_match = None
 
     for f in formats or []:
         if not _is_direct_https_format(f):
@@ -72,6 +103,9 @@ def _pick_dash_pair(formats: list, max_h: int):
         vcodec = (f.get("vcodec") or "none").lower()
         acodec = (f.get("acodec") or "none").lower()
         h = f.get("height") or 0
+
+        if preferred_v_id and str(f.get("format_id") or "") == str(preferred_v_id) and vcodec != "none" and acodec == "none":
+            preferred_match = f
 
         if vcodec != "none" and acodec == "none" and ext == "mp4":
             if h <= max_h or max_h >= 1080:
@@ -83,15 +117,157 @@ def _pick_dash_pair(formats: list, max_h: int):
             m4a_audios.append(f)
 
     video_pool = avc_videos if avc_videos else other_mp4_videos
-    if not video_pool or not m4a_audios:
+    if not m4a_audios:
+        return None
+    m4a_audios.sort(key=lambda x: (x.get("abr") or x.get("tbr") or 0), reverse=True)
+
+    if preferred_match is not None:
+        return preferred_match, m4a_audios[0]
+    if not video_pool:
         return None
 
     video_pool.sort(key=lambda x: (x.get("height") or 0, x.get("tbr") or 0), reverse=True)
-    m4a_audios.sort(key=lambda x: (x.get("abr") or x.get("tbr") or 0), reverse=True)
     return video_pool[0], m4a_audios[0]
 
 
-def _collect_direct_candidates(url: str, mode: str, quality: str) -> list:
+def _build_format_options(all_formats: list, duration_sec) -> list:
+    best_audio_size = 0
+    audio_options_map = {}
+
+    for f in all_formats:
+        acodec = (f.get("acodec") or "none").lower()
+        vcodec = (f.get("vcodec") or "none").lower()
+        if acodec == "none" or vcodec != "none":
+            continue
+        ext = (f.get("ext") or "m4a").lower()
+        if ext not in ("m4a", "mp3", "webm", "mp4", "ogg", "opus"):
+            continue
+        size_bytes, is_est = _estimate_size_bytes(f, duration_sec)
+        abr = int(round(f.get("abr") or f.get("tbr") or 0))
+        if ext in ("m4a", "mp4") and size_bytes and size_bytes > best_audio_size:
+            best_audio_size = size_bytes
+
+        # Present audio neatly in kbps buckets
+        bucket_abr = abr if abr > 0 else 128
+        key = (ext, bucket_abr)
+        prev = audio_options_map.get(key)
+        score = (1 if ext == "m4a" else 0, 1 if size_bytes else 0, bucket_abr)
+        if prev is None or score > prev["_score"]:
+            codec_short = "AAC" if "mp4a" in acodec or ext == "m4a" else ("MP3" if ext == "mp3" else acodec.split(".")[0].upper())
+            audio_options_map[key] = {
+                "_score": score,
+                "id": f"audio_{ext}_{bucket_abr}",
+                "mode": "mp3",
+                "label": f"{bucket_abr} kbps • {ext.upper()}",
+                "quality": f"{bucket_abr}kbps {ext.upper()}",
+                "detail": f"Audio • {codec_short}",
+                "ext": ext,
+                "height": None,
+                "abr": bucket_abr,
+                "sizeBytes": size_bytes,
+                "sizeEstimated": is_est,
+                "formatId": str(f.get("format_id") or ""),
+            }
+
+    video_options_map = {}
+    for f in all_formats:
+        vcodec = (f.get("vcodec") or "none").lower()
+        acodec = (f.get("acodec") or "none").lower()
+        if vcodec == "none":
+            continue
+        ext = (f.get("ext") or "mp4").lower()
+        h = int(f.get("height") or 0)
+        if h <= 0:
+            continue
+        if ext not in ("mp4", "webm", "mov"):
+            continue
+
+        is_muxed = acodec != "none"
+        is_avc = vcodec.startswith("avc1") or vcodec.startswith("h264") or ext == "mp4"
+        size_bytes, is_est = _estimate_size_bytes(f, duration_sec)
+        if not is_muxed and size_bytes and best_audio_size:
+            size_bytes = int(size_bytes + best_audio_size)
+            is_est = True
+
+        fps = int(round(f.get("fps") or 0))
+        codec_name = "H.264" if ("avc" in vcodec or "h264" in vcodec) else ("HEVC" if ("hvc" in vcodec or "hev" in vcodec) else vcodec.split(".")[0].upper())
+        detail_parts = ["MP4" if is_avc else ext.upper(), codec_name]
+        if fps >= 50:
+            detail_parts.append(f"{fps}fps")
+
+        # Prefer muxed progressive/HLS MP4 or AVC1 MP4 with known size
+        score = (
+            1 if ext == "mp4" else 0,
+            1 if is_avc else 0,
+            1 if is_muxed else 0,
+            1 if size_bytes else 0,
+            fps,
+        )
+        prev = video_options_map.get(h)
+        if prev is None or score > prev["_score"]:
+            hd_badge = " 4K" if h >= 2160 else (" QHD" if h >= 1440 else (" FHD" if h >= 1080 else (" HD" if h >= 720 else "")))
+            video_options_map[h] = {
+                "_score": score,
+                "id": f"mp4_{h}",
+                "mode": "mp4",
+                "label": f"{h}p{hd_badge}",
+                "quality": f"{h}p",
+                "detail": " • ".join(detail_parts),
+                "ext": "mp4" if is_avc else ext,
+                "height": h,
+                "abr": None,
+                "sizeBytes": size_bytes,
+                "sizeEstimated": is_est,
+                "formatId": str(f.get("format_id") or ""),
+            }
+
+    video_list = sorted(video_options_map.values(), key=lambda x: x["height"], reverse=True)
+    audio_list = sorted(
+        audio_options_map.values(),
+        key=lambda x: (1 if x["ext"] in ("m4a", "mp3") else 0, x["abr"] or 0),
+        reverse=True,
+    )
+
+    # Fallback defaults if extractor returned generic single URL without detailed height metadata
+    if not video_list:
+        video_list.append({
+            "_score": (0,),
+            "id": "mp4_best",
+            "mode": "mp4",
+            "label": "Best Video (MP4)",
+            "quality": "1080p",
+            "detail": "MP4 • Auto",
+            "ext": "mp4",
+            "height": 1080,
+            "abr": None,
+            "sizeBytes": None,
+            "sizeEstimated": True,
+            "formatId": "",
+        })
+    if not audio_list:
+        audio_list.append({
+            "_score": (0,),
+            "id": "audio_best",
+            "mode": "mp3",
+            "label": "Best Audio (M4A)",
+            "quality": "128kbps M4A",
+            "detail": "Audio • AAC",
+            "ext": "m4a",
+            "height": None,
+            "abr": 128,
+            "sizeBytes": None,
+            "sizeEstimated": True,
+            "formatId": "",
+        })
+
+    cleaned = []
+    for item in video_list[:6] + audio_list[:5]:
+        item.pop("_score", None)
+        cleaned.append(item)
+    return cleaned
+
+
+def _collect_direct_candidates(url: str, mode: str, quality: str, preferred_format_id: str = "") -> list:
     """Collect distinct direct HTTPS progressive & DASH pairs across multiple YouTube clients."""
     max_h = _max_height_from_quality(quality)
     client_profiles = [
@@ -140,7 +316,11 @@ def _collect_direct_candidates(url: str, mode: str, quality: str) -> list:
                         and (f.get("vcodec") or "none") == "none"
                     ]
                     audio_fmts.sort(
-                        key=lambda x: (1 if x.get("ext") == "m4a" else 0, x.get("abr") or x.get("tbr") or 0),
+                        key=lambda x: (
+                            1 if preferred_format_id and str(x.get("format_id") or "") == preferred_format_id else 0,
+                            1 if x.get("ext") == "m4a" else 0,
+                            x.get("abr") or x.get("tbr") or 0,
+                        ),
                         reverse=True,
                     )
                     for af in audio_fmts[:2]:
@@ -159,7 +339,6 @@ def _collect_direct_candidates(url: str, mode: str, quality: str) -> list:
                             })
                     continue
 
-                # Video mode: 1) Progressive muxed MP4 formats (360p/720p)
                 prog_fmts = [
                     f for f in formats
                     if _is_direct_https_format(f)
@@ -167,7 +346,13 @@ def _collect_direct_candidates(url: str, mode: str, quality: str) -> list:
                     and (f.get("acodec") or "none") != "none"
                 ]
                 prog_fmts.sort(
-                    key=lambda x: (1 if x.get("ext") == "mp4" else 0, x.get("height") or 0, x.get("tbr") or 0),
+                    key=lambda x: (
+                        1 if preferred_format_id and str(x.get("format_id") or "") == preferred_format_id else 0,
+                        1 if (x.get("height") or 0) <= max_h else 0,
+                        1 if x.get("ext") == "mp4" else 0,
+                        x.get("height") or 0,
+                        x.get("tbr") or 0,
+                    ),
                     reverse=True,
                 )
                 for pf in prog_fmts[:2]:
@@ -185,8 +370,7 @@ def _collect_direct_candidates(url: str, mode: str, quality: str) -> list:
                             "mimeType": _guess_mime(filename, mode),
                         })
 
-                # 2) Separate H.264 MP4 video + M4A audio pair for native Android MediaMuxer
-                pair = _pick_dash_pair(formats, max_h)
+                pair = _pick_dash_pair(formats, max_h, preferred_format_id)
                 if pair:
                     vf, af = pair
                     vu = vf.get("url")
@@ -216,12 +400,15 @@ def _collect_direct_candidates(url: str, mode: str, quality: str) -> list:
 
 def inspect_url(url: str) -> str:
     client_profiles = [
-        {"youtube": {"player_client": ["android_vr"]}},
         {"youtube": {"player_client": ["web_safari"]}},
+        {"youtube": {"player_client": ["android_vr"]}},
         {"youtube": {"player_client": ["tv_simply"]}},
         {},
     ]
     last_err = "No media metadata found"
+    merged_info = None
+    all_formats = []
+
     for ex_args in client_profiles:
         opts = {
             "quiet": True,
@@ -237,24 +424,44 @@ def inspect_url(url: str) -> str:
                 info = ydl.extract_info(url, download=False)
                 if not info:
                     continue
-                title = info.get("title") or "WorkKit Media"
-                uploader = info.get("uploader") or info.get("channel") or info.get("extractor_key") or "Media"
-                ext = info.get("ext") or "mp4"
-                filesize = info.get("filesize") or info.get("filesize_approx")
-                return json.dumps(
-                    {
-                        "ok": True,
-                        "title": title,
-                        "author": uploader,
-                        "duration": info.get("duration"),
-                        "ext": ext,
-                        "contentLength": int(filesize) if filesize else None,
-                        "extractor": info.get("extractor_key") or "generic",
-                        "filename": _safe_filename(title),
-                    }
-                )
+                if merged_info is None:
+                    merged_info = info
+                fmts = info.get("formats") or []
+                if fmts:
+                    all_formats.extend(fmts)
+                elif info.get("url"):
+                    all_formats.append(info)
+
+                # Stop early once we have at least 2 video resolutions and 1 audio stream
+                vid_heights = {int(f.get("height") or 0) for f in all_formats if (f.get("vcodec") or "none") != "none" and (f.get("height") or 0) > 0}
+                has_audio = any((f.get("acodec") or "none") != "none" and (f.get("vcodec") or "none") == "none" for f in all_formats)
+                if len(vid_heights) >= 2 and has_audio:
+                    break
         except Exception as exc:
             last_err = str(exc)
+
+    if merged_info is not None:
+        title = merged_info.get("title") or "WorkKit Media"
+        uploader = merged_info.get("uploader") or merged_info.get("channel") or merged_info.get("extractor_key") or "Media"
+        ext = merged_info.get("ext") or "mp4"
+        duration = merged_info.get("duration")
+        filesize = merged_info.get("filesize") or merged_info.get("filesize_approx")
+        options = _build_format_options(all_formats, duration)
+
+        return json.dumps(
+            {
+                "ok": True,
+                "title": title,
+                "author": uploader,
+                "duration": duration,
+                "ext": ext,
+                "contentLength": int(filesize) if filesize else None,
+                "extractor": merged_info.get("extractor_key") or "generic",
+                "filename": _safe_filename(title),
+                "formats": options,
+            }
+        )
+
     return json.dumps({"ok": False, "error": last_err})
 
 
@@ -281,6 +488,7 @@ def download_media(
     quality: str = "1080p",
     callback=None,
     task_id: str = "",
+    preferred_format_id: str = "",
 ) -> str:
     os.makedirs(output_dir, exist_ok=True)
     last_pct = [-1]
@@ -336,12 +544,11 @@ def download_media(
             {},
         ]
 
-    single_fmt = _format_selector(mode, quality)
+    single_fmt = _format_selector(mode, quality, preferred_format_id)
     max_h = _max_height_from_quality(quality)
     last_error = "Extraction failed"
 
     for ex_args in client_profiles:
-        # Step A: Try single-file muxed / HLS download (or audio-only for mp3)
         stage_offset[0] = 0
         stage_span[0] = 100
         opts = {
@@ -378,7 +585,6 @@ def download_media(
         except Exception as exc:
             last_error = str(exc)
 
-        # Step B (Video only): Download separate avc1 MP4 video + m4a audio for native MediaMuxer
         if mode != "mp3":
             try:
                 probe_opts = {
@@ -393,7 +599,7 @@ def download_media(
 
                 with yt_dlp.YoutubeDL(probe_opts) as ydl:
                     info = ydl.extract_info(url, download=False)
-                pair = _pick_dash_pair((info or {}).get("formats") or [], max_h) if info else None
+                pair = _pick_dash_pair((info or {}).get("formats") or [], max_h, preferred_format_id) if info else None
                 if pair:
                     vf, af = pair
                     v_id = vf.get("format_id")
@@ -456,7 +662,7 @@ def download_media(
             except Exception as exc:
                 last_error = str(exc)
 
-    candidates = _collect_direct_candidates(url, mode, quality)
+    candidates = _collect_direct_candidates(url, mode, quality, preferred_format_id)
     payload = {"ok": False, "error": last_error}
     if candidates:
         payload["fallbackCandidates"] = candidates

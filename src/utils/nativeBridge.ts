@@ -1,5 +1,19 @@
 import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 
+export interface NativeFormatOption {
+  id: string;
+  mode: 'mp4' | 'mp3';
+  label: string;
+  quality: string;
+  detail: string;
+  ext: string;
+  height?: number | null;
+  abr?: number | null;
+  sizeBytes?: number | null;
+  sizeEstimated?: boolean;
+  formatId?: string;
+}
+
 export interface NativeInspectResult {
   ok: boolean;
   title: string;
@@ -9,6 +23,7 @@ export interface NativeInspectResult {
   contentLength?: number | null;
   extractor?: string;
   filename: string;
+  formats?: NativeFormatOption[];
 }
 
 export interface NativeDownloadResult {
@@ -19,6 +34,20 @@ export interface NativeDownloadResult {
   title: string;
   sizeBytes: number;
   mimeType: string;
+}
+
+export interface NativeDownloadTaskState {
+  found: boolean;
+  status?: 'downloading' | 'success' | 'failed';
+  progress?: number;
+  downloadedBytes?: number;
+  totalBytes?: number;
+  filePath?: string;
+  publicPath?: string;
+  filename?: string;
+  title?: string;
+  mimeType?: string;
+  error?: string;
 }
 
 export interface NativePickedFile {
@@ -38,7 +67,9 @@ export interface WorkKitNativePlugin {
     taskId: string;
     targetDir?: string;
     title?: string;
+    formatId?: string;
   }): Promise<NativeDownloadResult>;
+  getDownloadTaskState(options: { taskId: string }): Promise<NativeDownloadTaskState>;
   startBackgroundTask(options: {
     title: string;
     detail: string;

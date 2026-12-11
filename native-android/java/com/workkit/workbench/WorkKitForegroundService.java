@@ -5,44 +5,181 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.ContentResolver;
+import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
+import android.media.MediaCodec;
+import android.media.MediaExtractor;
+import android.media.MediaFormat;
+import android.media.MediaMuxer;
+import android.net.Uri;
+import android.net.wifi.WifiManager;
 import android.os.Build;
+import android.os.Environment;
 import android.os.IBinder;
 import android.os.PowerManager;
+import android.provider.MediaStore;
 import androidx.core.app.NotificationCompat;
+import com.chaquo.python.PyObject;
+import com.chaquo.python.Python;
+import com.chaquo.python.android.AndroidPlatform;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.ByteBuffer;
+import java.util.Iterator;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 public class WorkKitForegroundService extends Service {
 
     public static final String ACTION_START_OR_UPDATE = "com.workkit.workbench.action.START_OR_UPDATE";
+    public static final String ACTION_RUN_DOWNLOAD = "com.workkit.workbench.action.RUN_DOWNLOAD";
     public static final String ACTION_FINISH = "com.workkit.workbench.action.FINISH";
 
     public static final String EXTRA_TITLE = "title";
     public static final String EXTRA_DETAIL = "detail";
-    public static final String EXTRA_KIND = "kind"; // "download" | "convert"
-    public static final String EXTRA_PROGRESS = "progress"; // -1 = indeterminate, 0..100
+    public static final String EXTRA_KIND = "kind";
+    public static final String EXTRA_PROGRESS = "progress";
     public static final String EXTRA_SUCCESS = "success";
+
+    public static final String EXTRA_URL = "url";
+    public static final String EXTRA_MODE = "mode";
+    public static final String EXTRA_QUALITY = "quality";
+    public static final String EXTRA_TASK_ID = "taskId";
+    public static final String EXTRA_TARGET_DIR = "targetDir";
+    public static final String EXTRA_FORMAT_ID = "formatId";
 
     private static final String CHANNEL_ONGOING_ID = "workkit_background_tasks";
     private static final String CHANNEL_DONE_ID = "workkit_task_results";
     private static final int NOTIFICATION_ONGOING_ID = 4101;
     private static final int NOTIFICATION_DONE_ID = 4102;
 
+    public static class DownloadTaskSnapshot {
+        public volatile String taskId;
+        public volatile String status = "downloading";
+        public volatile int progress = 0;
+        public volatile long downloadedBytes = 0L;
+        public volatile long totalBytes = 0L;
+        public volatile String filePath = "";
+        public volatile String publicPath = "";
+        public volatile String filename = "";
+        public volatile String title = "";
+        public volatile String mimeType = "";
+        public volatile String error = "";
+    }
+
+    public interface DownloadCallback {
+        void onProgress(String taskId, int progress, long downloadedBytes, long totalBytes);
+        void onComplete(DownloadTaskSnapshot snapshot);
+        void onError(DownloadTaskSnapshot snapshot);
+    }
+
     private static volatile WorkKitForegroundService activeInstance = null;
+    private static final Map<String, DownloadTaskSnapshot> taskSnapshots = new ConcurrentHashMap<>();
+    private static final Map<String, DownloadCallback> taskCallbacks = new ConcurrentHashMap<>();
+    private static final AtomicInteger activeJobs = new AtomicInteger(0);
+    private static volatile long lastNotifyMs = 0L;
+
+    private final ExecutorService downloadExecutor = Executors.newCachedThreadPool();
     private PowerManager.WakeLock wakeLock;
+    private WifiManager.WifiLock wifiLock;
+
+    public static void setDownloadCallback(String taskId, DownloadCallback callback) {
+        if (taskId == null) return;
+        if (callback == null) {
+            taskCallbacks.remove(taskId);
+        } else {
+            taskCallbacks.put(taskId, callback);
+        }
+    }
+
+    public static DownloadTaskSnapshot getTaskSnapshot(String taskId) {
+        return taskId != null ? taskSnapshots.get(taskId) : null;
+    }
+
+    public static synchronized Python ensurePython(Context ctx) {
+        if (!Python.isStarted()) {
+            Python.start(new AndroidPlatform(ctx.getApplicationContext()));
+        }
+        return Python.getInstance();
+    }
+
+    public static void updateNotificationDirectly(
+        Context ctx,
+        String title,
+        String detail,
+        String kind,
+        int progress
+    ) {
+        long now = System.currentTimeMillis();
+        if (progress < 98 && (now - lastNotifyMs) < 350) {
+            return;
+        }
+        lastNotifyMs = now;
+        try {
+            ensureChannelsStatic(ctx);
+            NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm == null) return;
+            Notification n = buildOngoingNotificationStatic(
+                ctx,
+                title != null && !title.isEmpty() ? title : "WorkBench berjalan di background",
+                detail != null ? detail : "",
+                kind,
+                progress
+            );
+            nm.notify(NOTIFICATION_ONGOING_ID, n);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    public static void finishActive(Context context, String title, String detail, boolean success) {
+        int remaining = activeJobs.get();
+        if (remaining > 0) {
+            // Another background download is still active; don't kill the foreground service yet.
+            if (title != null && !title.isEmpty()) {
+                postCompletionNotificationStatic(context, title, detail != null ? detail : "", success);
+            }
+            return;
+        }
+        MainActivity.keepWebViewActiveInBackground = false;
+        WorkKitForegroundService instance = activeInstance;
+        if (instance != null) {
+            instance.releaseLocks();
+            instance.stopForegroundCompat();
+            if (title != null && !title.isEmpty()) {
+                postCompletionNotificationStatic(instance, title, detail != null ? detail : "", success);
+            }
+            instance.stopSelf();
+            return;
+        }
+        if (title != null && !title.isEmpty()) {
+            postCompletionNotificationStatic(context, title, detail != null ? detail : "", success);
+        }
+    }
 
     @Override
     public void onCreate() {
         super.onCreate();
         activeInstance = this;
-        ensureChannels();
+        ensureChannelsStatic(this);
     }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent == null) {
-            cleanupWakeLock();
+            releaseLocks();
             MainActivity.keepWebViewActiveInBackground = false;
             stopForegroundCompat();
             stopSelf();
@@ -54,15 +191,7 @@ public class WorkKitForegroundService extends Service {
             String title = intent.getStringExtra(EXTRA_TITLE);
             String detail = intent.getStringExtra(EXTRA_DETAIL);
             boolean success = intent.getBooleanExtra(EXTRA_SUCCESS, true);
-
-            MainActivity.keepWebViewActiveInBackground = false;
-            cleanupWakeLock();
-            stopForegroundCompat();
-
-            if (title != null && !title.isEmpty()) {
-                postCompletionNotification(title, detail != null ? detail : "", success);
-            }
-            stopSelf();
+            finishActive(this, title, detail, success);
             return START_NOT_STICKY;
         }
 
@@ -75,13 +204,13 @@ public class WorkKitForegroundService extends Service {
             title = "WorkBench berjalan di background";
         }
         if (detail == null) {
-            detail = "";
+            detail = "Memproses di latar belakang...";
         }
 
         MainActivity.keepWebViewActiveInBackground = true;
-        acquireWakeLock();
+        acquireLocks();
 
-        Notification notification = buildOngoingNotification(title, detail, kind, progress);
+        Notification notification = buildOngoingNotificationStatic(this, title, detail, kind, progress);
         try {
             if (Build.VERSION.SDK_INT >= 34) {
                 startForeground(
@@ -93,19 +222,538 @@ public class WorkKitForegroundService extends Service {
                 startForeground(NOTIFICATION_ONGOING_ID, notification);
             }
         } catch (Throwable err) {
-            MainActivity.keepWebViewActiveInBackground = false;
-            cleanupWakeLock();
-            stopSelf();
+            if (activeJobs.get() <= 0) {
+                MainActivity.keepWebViewActiveInBackground = false;
+                releaseLocks();
+                stopSelf();
+            }
+            return START_NOT_STICKY;
+        }
+
+        if (ACTION_RUN_DOWNLOAD.equals(action)) {
+            final String url = intent.getStringExtra(EXTRA_URL);
+            final String mode = intent.getStringExtra(EXTRA_MODE);
+            final String quality = intent.getStringExtra(EXTRA_QUALITY);
+            final String taskId = intent.getStringExtra(EXTRA_TASK_ID);
+            final String targetDir = intent.getStringExtra(EXTRA_TARGET_DIR);
+            final String formatId = intent.getStringExtra(EXTRA_FORMAT_ID);
+            final String mediaTitle = title;
+
+            DownloadTaskSnapshot snapshot = new DownloadTaskSnapshot();
+            snapshot.taskId = taskId;
+            snapshot.title = mediaTitle;
+            snapshot.status = "downloading";
+            snapshot.progress = 2;
+            if (taskId != null) {
+                taskSnapshots.put(taskId, snapshot);
+            }
+
+            activeJobs.incrementAndGet();
+            downloadExecutor.execute(() -> runDownloadJob(
+                url != null ? url : "",
+                mode != null ? mode : "mp4",
+                quality != null ? quality : "1080p",
+                taskId != null ? taskId : "",
+                targetDir != null ? targetDir : ("mp3".equals(mode) ? "Music/WorkKit" : "Movies/WorkKit"),
+                formatId != null ? formatId : "",
+                mediaTitle,
+                snapshot
+            ));
         }
 
         return START_NOT_STICKY;
     }
 
+    private void runDownloadJob(
+        String url,
+        String mode,
+        String quality,
+        String taskId,
+        String targetDir,
+        String preferredFormatId,
+        String mediaTitle,
+        DownloadTaskSnapshot snapshot
+    ) {
+        final Context appCtx = getApplicationContext();
+        final ProgressBridge bridge = new ProgressBridge(appCtx, mediaTitle, snapshot);
+
+        try {
+            Python py = ensurePython(appCtx);
+            PyObject mod = py.getModule("videograb_extractor");
+            File stagingDir = new File(appCtx.getCacheDir(), "videograb_dl");
+            if (!stagingDir.exists()) {
+                stagingDir.mkdirs();
+            }
+
+            String rawJson = mod.callAttr(
+                "download_media",
+                url.trim(),
+                stagingDir.getAbsolutePath(),
+                mode,
+                quality,
+                bridge,
+                taskId,
+                preferredFormatId
+            ).toString();
+
+            JSONObject json = new JSONObject(rawJson);
+            if (json.optBoolean("ok", false)) {
+                String filename = json.getString("filename").replaceAll("[^a-zA-Z0-9._-]", "_");
+                String mimeType = json.optString("mimeType", "video/mp4");
+                String resolvedTitle = json.optString("title", filename);
+                File finalFile;
+
+                if (json.optBoolean("needsMux", false)) {
+                    File videoPart = new File(json.getString("videoPath"));
+                    File audioPart = new File(json.getString("audioPath"));
+                    finalFile = new File(stagingDir, filename);
+                    updateNotificationDirectly(appCtx, mediaTitle, "Menggabungkan video & audio...", "download", 98);
+                    muxVideoAndAudio(videoPart, audioPart, finalFile);
+                    videoPart.delete();
+                    audioPart.delete();
+                } else {
+                    finalFile = new File(json.getString("filePath"));
+                }
+
+                String publicPath = saveToPublicMediaStore(appCtx, finalFile, filename, mimeType, targetDir);
+                long sizeBytes = finalFile.length();
+
+                snapshot.status = "success";
+                snapshot.progress = 100;
+                snapshot.downloadedBytes = sizeBytes;
+                snapshot.totalBytes = sizeBytes;
+                snapshot.filePath = finalFile.getAbsolutePath();
+                snapshot.publicPath = publicPath;
+                snapshot.filename = filename;
+                snapshot.title = resolvedTitle;
+                snapshot.mimeType = mimeType;
+
+                DownloadCallback cb = taskCallbacks.remove(taskId);
+                if (cb != null) {
+                    cb.onComplete(snapshot);
+                }
+                completeJob("Download Selesai", publicPath, true);
+                return;
+            }
+
+            JSONArray candidates = json.optJSONArray("fallbackCandidates");
+            String lastFallbackErr = null;
+            if (candidates != null) {
+                for (int i = 0; i < candidates.length(); i++) {
+                    JSONObject cand = candidates.optJSONObject(i);
+                    if (cand == null) continue;
+                    String candType = cand.optString("type", "progressive");
+                    String filename = cand.optString("filename", "workkit_media.mp4")
+                        .replaceAll("[^a-zA-Z0-9._-]", "_");
+                    String mimeType = cand.optString("mimeType", "video/mp4");
+                    String resolvedTitle = cand.optString("title", filename);
+
+                    File outFile = new File(stagingDir, filename);
+                    File tmpVid = new File(stagingDir, "fb_v_" + System.currentTimeMillis() + ".mp4");
+                    File tmpAud = new File(stagingDir, "fb_a_" + System.currentTimeMillis() + ".m4a");
+
+                    try {
+                        if ("dash_pair".equals(candType)) {
+                            String vUrl = cand.getString("videoUrl");
+                            String aUrl = cand.getString("audioUrl");
+                            JSONObject vHeaders = cand.optJSONObject("videoHeaders");
+                            JSONObject aHeaders = cand.optJSONObject("audioHeaders");
+
+                            downloadWithHttpUrlConnection(vUrl, vHeaders, tmpVid, bridge, taskId, 0, 75);
+                            downloadWithHttpUrlConnection(aUrl, aHeaders, tmpAud, bridge, taskId, 75, 23);
+                            updateNotificationDirectly(appCtx, mediaTitle, "Menggabungkan video & audio...", "download", 98);
+                            muxVideoAndAudio(tmpVid, tmpAud, outFile);
+                            tmpVid.delete();
+                            tmpAud.delete();
+                        } else {
+                            String streamUrl = cand.getString("streamUrl");
+                            JSONObject headersObj = cand.optJSONObject("headers");
+                            downloadWithHttpUrlConnection(streamUrl, headersObj, outFile, bridge, taskId, 0, 99);
+                        }
+
+                        String publicPath = saveToPublicMediaStore(appCtx, outFile, filename, mimeType, targetDir);
+                        long sizeBytes = outFile.length();
+
+                        snapshot.status = "success";
+                        snapshot.progress = 100;
+                        snapshot.downloadedBytes = sizeBytes;
+                        snapshot.totalBytes = sizeBytes;
+                        snapshot.filePath = outFile.getAbsolutePath();
+                        snapshot.publicPath = publicPath;
+                        snapshot.filename = filename;
+                        snapshot.title = resolvedTitle;
+                        snapshot.mimeType = mimeType;
+
+                        DownloadCallback cb = taskCallbacks.remove(taskId);
+                        if (cb != null) {
+                            cb.onComplete(snapshot);
+                        }
+                        completeJob("Download Selesai", publicPath, true);
+                        return;
+                    } catch (Throwable candErr) {
+                        lastFallbackErr = candErr.getMessage();
+                        if (tmpVid.exists()) tmpVid.delete();
+                        if (tmpAud.exists()) tmpAud.delete();
+                        if (outFile.exists()) outFile.delete();
+                    }
+                }
+            }
+
+            String origErr = json.optString("error", "Download failed");
+            String finalErr = lastFallbackErr != null
+                ? (origErr + " (Native HTTP fallback: " + lastFallbackErr + ")")
+                : origErr;
+            snapshot.status = "failed";
+            snapshot.progress = 0;
+            snapshot.error = finalErr;
+
+            DownloadCallback cb = taskCallbacks.remove(taskId);
+            if (cb != null) {
+                cb.onError(snapshot);
+            }
+            completeJob("Download Gagal", finalErr, false);
+        } catch (Throwable err) {
+            String msg = err.getMessage() != null ? err.getMessage() : "Native download error";
+            snapshot.status = "failed";
+            snapshot.progress = 0;
+            snapshot.error = msg;
+
+            DownloadCallback cb = taskCallbacks.remove(taskId);
+            if (cb != null) {
+                cb.onError(snapshot);
+            }
+            completeJob("Download Gagal", msg, false);
+        }
+    }
+
+    private void completeJob(String title, String detail, boolean success) {
+        int remaining = Math.max(0, activeJobs.decrementAndGet());
+        if (remaining == 0) {
+            MainActivity.keepWebViewActiveInBackground = false;
+            releaseLocks();
+            stopForegroundCompat();
+            postCompletionNotificationStatic(this, title, detail, success);
+            stopSelf();
+        } else {
+            postCompletionNotificationStatic(this, title, detail, success);
+        }
+    }
+
+    public static class ProgressBridge {
+        private final Context appCtx;
+        private final String mediaTitle;
+        private final DownloadTaskSnapshot snapshot;
+
+        ProgressBridge(Context appCtx, String mediaTitle, DownloadTaskSnapshot snapshot) {
+            this.appCtx = appCtx;
+            this.mediaTitle = mediaTitle;
+            this.snapshot = snapshot;
+        }
+
+        @SuppressWarnings("unused")
+        public void emitProgress(String taskId, int progress, long downloadedBytes, long totalBytes) {
+            snapshot.progress = progress;
+            snapshot.downloadedBytes = downloadedBytes;
+            snapshot.totalBytes = totalBytes;
+
+            updateNotificationDirectly(appCtx, mediaTitle, progress + "% • Berjalan di background", "download", progress);
+            DownloadCallback cb = taskCallbacks.get(taskId);
+            if (cb != null) {
+                cb.onProgress(taskId, progress, downloadedBytes, totalBytes);
+            }
+        }
+    }
+
+    private void muxVideoAndAudio(File videoFile, File audioFile, File outputFile) throws Exception {
+        MediaExtractor videoExtractor = new MediaExtractor();
+        MediaExtractor audioExtractor = new MediaExtractor();
+        MediaMuxer muxer = null;
+
+        try {
+            videoExtractor.setDataSource(videoFile.getAbsolutePath());
+            audioExtractor.setDataSource(audioFile.getAbsolutePath());
+
+            if (outputFile.exists()) {
+                outputFile.delete();
+            }
+            muxer = new MediaMuxer(outputFile.getAbsolutePath(), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
+
+            int videoTrackIndex = -1;
+            int maxInputSize = 2 * 1024 * 1024;
+            for (int i = 0; i < videoExtractor.getTrackCount(); i++) {
+                MediaFormat format = videoExtractor.getTrackFormat(i);
+                String mime = format.getString(MediaFormat.KEY_MIME);
+                if (mime != null && mime.startsWith("video/")) {
+                    videoExtractor.selectTrack(i);
+                    videoTrackIndex = muxer.addTrack(format);
+                    if (format.containsKey(MediaFormat.KEY_ROTATION)) {
+                        muxer.setOrientationHint(format.getInteger(MediaFormat.KEY_ROTATION));
+                    }
+                    if (format.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) {
+                        maxInputSize = Math.max(maxInputSize, format.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE));
+                    }
+                    break;
+                }
+            }
+
+            int audioTrackIndex = -1;
+            for (int i = 0; i < audioExtractor.getTrackCount(); i++) {
+                MediaFormat format = audioExtractor.getTrackFormat(i);
+                String mime = format.getString(MediaFormat.KEY_MIME);
+                if (mime != null && mime.startsWith("audio/")) {
+                    audioExtractor.selectTrack(i);
+                    audioTrackIndex = muxer.addTrack(format);
+                    if (format.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) {
+                        maxInputSize = Math.max(maxInputSize, format.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE));
+                    }
+                    break;
+                }
+            }
+
+            if (videoTrackIndex == -1 || audioTrackIndex == -1) {
+                throw new Exception("Missing video or audio track for muxing");
+            }
+
+            muxer.start();
+
+            ByteBuffer buffer = ByteBuffer.allocate(maxInputSize);
+            MediaCodec.BufferInfo bufferInfo = new MediaCodec.BufferInfo();
+
+            videoExtractor.seekTo(0, MediaExtractor.SEEK_TO_CLOSEST_SYNC);
+            while (true) {
+                bufferInfo.offset = 0;
+                int sampleSize = videoExtractor.readSampleData(buffer, 0);
+                if (sampleSize < 0) break;
+                bufferInfo.size = sampleSize;
+                bufferInfo.presentationTimeUs = videoExtractor.getSampleTime();
+                bufferInfo.flags = videoExtractor.getSampleFlags();
+                muxer.writeSampleData(videoTrackIndex, buffer, bufferInfo);
+                videoExtractor.advance();
+            }
+
+            audioExtractor.seekTo(0, MediaExtractor.SEEK_TO_CLOSEST_SYNC);
+            while (true) {
+                bufferInfo.offset = 0;
+                int sampleSize = audioExtractor.readSampleData(buffer, 0);
+                if (sampleSize < 0) break;
+                bufferInfo.size = sampleSize;
+                bufferInfo.presentationTimeUs = audioExtractor.getSampleTime();
+                bufferInfo.flags = audioExtractor.getSampleFlags();
+                muxer.writeSampleData(audioTrackIndex, buffer, bufferInfo);
+                audioExtractor.advance();
+            }
+        } finally {
+            try {
+                videoExtractor.release();
+            } catch (Throwable ignored) {
+            }
+            try {
+                audioExtractor.release();
+            } catch (Throwable ignored) {
+            }
+            if (muxer != null) {
+                try {
+                    muxer.stop();
+                } catch (Throwable ignored) {
+                }
+                try {
+                    muxer.release();
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+
+        if (!outputFile.exists() || outputFile.length() == 0) {
+            throw new Exception("Muxed MP4 file is empty");
+        }
+    }
+
+    private void downloadWithHttpUrlConnection(
+        String rawUrl,
+        JSONObject headersObj,
+        File destFile,
+        ProgressBridge bridge,
+        String taskId,
+        int pctOffset,
+        int pctSpan
+    ) throws Exception {
+        String currentUrl = rawUrl;
+        HttpURLConnection conn = null;
+        for (int redirect = 0; redirect < 5; redirect++) {
+            URL url = new URL(currentUrl);
+            conn = (HttpURLConnection) url.openConnection();
+            conn.setInstanceFollowRedirects(false);
+            conn.setConnectTimeout(15000);
+            conn.setReadTimeout(30000);
+            conn.setRequestMethod("GET");
+            conn.setRequestProperty("Accept", "*/*");
+            conn.setRequestProperty("Accept-Encoding", "identity");
+
+            boolean hasUa = false;
+            if (headersObj != null) {
+                Iterator<String> keys = headersObj.keys();
+                while (keys.hasNext()) {
+                    String k = keys.next();
+                    if ("Accept-Encoding".equalsIgnoreCase(k) || "Range".equalsIgnoreCase(k)) {
+                        continue;
+                    }
+                    String v = headersObj.optString(k, "");
+                    if (!v.isEmpty()) {
+                        conn.setRequestProperty(k, v);
+                        if ("User-Agent".equalsIgnoreCase(k)) {
+                            hasUa = true;
+                        }
+                    }
+                }
+            }
+            if (!hasUa) {
+                conn.setRequestProperty(
+                    "User-Agent",
+                    "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+                );
+            }
+
+            int code = conn.getResponseCode();
+            if (code == HttpURLConnection.HTTP_MOVED_PERM ||
+                code == HttpURLConnection.HTTP_MOVED_TEMP ||
+                code == 307 || code == 308) {
+                String loc = conn.getHeaderField("Location");
+                conn.disconnect();
+                if (loc == null || loc.isEmpty()) {
+                    throw new Exception("Redirect without Location header");
+                }
+                currentUrl = loc;
+                continue;
+            }
+            if (code < 200 || code >= 300) {
+                String msg = conn.getResponseMessage();
+                conn.disconnect();
+                throw new Exception("HTTP Error " + code + (msg != null ? (" " + msg) : ""));
+            }
+            break;
+        }
+
+        if (conn == null) {
+            throw new Exception("Connection failed");
+        }
+
+        long total = conn.getContentLengthLong();
+        long downloaded = 0;
+        int lastPct = -1;
+        try (InputStream in = conn.getInputStream();
+             OutputStream out = new FileOutputStream(destFile)) {
+            byte[] buf = new byte[32768];
+            int len;
+            while ((len = in.read(buf)) != -1) {
+                out.write(buf, 0, len);
+                downloaded += len;
+                int rawPct = total > 0 ? (int) Math.min(99, Math.max(1, (downloaded * 100) / total)) : 50;
+                int scaledPct = Math.min(99, Math.max(1, pctOffset + (rawPct * pctSpan) / 100));
+                if (scaledPct != lastPct) {
+                    lastPct = scaledPct;
+                    bridge.emitProgress(taskId, scaledPct, downloaded, Math.max(0, total));
+                }
+            }
+        } finally {
+            conn.disconnect();
+        }
+    }
+
+    public static String saveToPublicMediaStore(
+        Context ctx,
+        File sourceFile,
+        String filename,
+        String mimeType,
+        String targetDirRaw
+    ) {
+        String cleanTarget = (targetDirRaw == null ? "Movies/WorkKit" : targetDirRaw.trim())
+            .replaceAll("^/+|/+$", "");
+        String lower = cleanTarget.toLowerCase();
+
+        boolean isMovies = lower.startsWith("movies");
+        boolean isMusic = lower.startsWith("music");
+
+        String subPath = "WorkKit";
+        int slashIdx = cleanTarget.indexOf('/');
+        if (slashIdx >= 0 && slashIdx + 1 < cleanTarget.length()) {
+            subPath = cleanTarget.substring(slashIdx + 1);
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ContentResolver resolver = ctx.getContentResolver();
+            Uri collection;
+            String relativePath;
+            String displayFolder;
+
+            if (isMovies || mimeType.startsWith("video/")) {
+                collection = MediaStore.Video.Media.EXTERNAL_CONTENT_URI;
+                relativePath = Environment.DIRECTORY_MOVIES + "/" + subPath;
+                displayFolder = "Movies/" + subPath;
+            } else if (isMusic || mimeType.startsWith("audio/")) {
+                collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI;
+                relativePath = Environment.DIRECTORY_MUSIC + "/" + subPath;
+                displayFolder = "Music/" + subPath;
+            } else {
+                collection = MediaStore.Downloads.EXTERNAL_CONTENT_URI;
+                relativePath = Environment.DIRECTORY_DOWNLOADS + "/" + subPath;
+                displayFolder = "Download/" + subPath;
+            }
+
+            ContentValues values = new ContentValues();
+            values.put(MediaStore.MediaColumns.DISPLAY_NAME, filename);
+            values.put(MediaStore.MediaColumns.MIME_TYPE, mimeType);
+            values.put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath);
+            values.put(MediaStore.MediaColumns.IS_PENDING, 1);
+
+            Uri itemUri = resolver.insert(collection, values);
+            if (itemUri != null) {
+                try (InputStream in = new FileInputStream(sourceFile);
+                     OutputStream out = resolver.openOutputStream(itemUri)) {
+                    if (out != null) {
+                        byte[] buffer = new byte[16384];
+                        int len;
+                        while ((len = in.read(buffer)) != -1) {
+                            out.write(buffer, 0, len);
+                        }
+                    }
+                    values.clear();
+                    values.put(MediaStore.MediaColumns.IS_PENDING, 0);
+                    resolver.update(itemUri, values, null, null);
+                    return displayFolder + "/" + filename;
+                } catch (Throwable err) {
+                    resolver.delete(itemUri, null, null);
+                }
+            }
+        } else {
+            String baseDir = isMovies || mimeType.startsWith("video/")
+                ? Environment.DIRECTORY_MOVIES
+                : (isMusic || mimeType.startsWith("audio/") ? Environment.DIRECTORY_MUSIC : Environment.DIRECTORY_DOWNLOADS);
+            File outDir = new File(Environment.getExternalStoragePublicDirectory(baseDir), subPath);
+            if (!outDir.exists()) {
+                outDir.mkdirs();
+            }
+            File target = new File(outDir, filename);
+            try (InputStream in = new FileInputStream(sourceFile);
+                 OutputStream out = new FileOutputStream(target)) {
+                byte[] buffer = new byte[16384];
+                int len;
+                while ((len = in.read(buffer)) != -1) {
+                    out.write(buffer, 0, len);
+                }
+                return target.getAbsolutePath();
+            } catch (Throwable ignored) {
+            }
+        }
+
+        return sourceFile.getAbsolutePath();
+    }
+
     @Override
     public void onTimeout(int startId, int fgsType) {
         super.onTimeout(startId, fgsType);
+        activeJobs.set(0);
         MainActivity.keepWebViewActiveInBackground = false;
-        cleanupWakeLock();
+        releaseLocks();
         stopForegroundCompat();
         stopSelf();
     }
@@ -116,31 +764,8 @@ public class WorkKitForegroundService extends Service {
             activeInstance = null;
         }
         MainActivity.keepWebViewActiveInBackground = false;
-        cleanupWakeLock();
+        releaseLocks();
         super.onDestroy();
-    }
-
-    public static void finishActive(Context context, String title, String detail, boolean success) {
-        MainActivity.keepWebViewActiveInBackground = false;
-        WorkKitForegroundService instance = activeInstance;
-        if (instance != null) {
-            instance.cleanupWakeLock();
-            instance.stopForegroundCompat();
-            if (title != null && !title.isEmpty()) {
-                instance.postCompletionNotification(title, detail != null ? detail : "", success);
-            }
-            instance.stopSelf();
-            return;
-        }
-        try {
-            Intent intent = new Intent(context, WorkKitForegroundService.class);
-            intent.setAction(ACTION_FINISH);
-            intent.putExtra(EXTRA_TITLE, title);
-            intent.putExtra(EXTRA_DETAIL, detail);
-            intent.putExtra(EXTRA_SUCCESS, success);
-            context.startService(intent);
-        } catch (Throwable ignored) {
-        }
     }
 
     @Override
@@ -159,7 +784,7 @@ public class WorkKitForegroundService extends Service {
         }
     }
 
-    private void acquireWakeLock() {
+    private void acquireLocks() {
         try {
             if (wakeLock == null) {
                 PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
@@ -173,20 +798,43 @@ public class WorkKitForegroundService extends Service {
             }
         } catch (Throwable ignored) {
         }
+
+        try {
+            if (wifiLock == null) {
+                WifiManager wm = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+                if (wm != null) {
+                    int mode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+                        ? WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                        : WifiManager.WIFI_MODE_FULL_HIGH_PERF;
+                    wifiLock = wm.createWifiLock(mode, "WorkBench:WifiLock");
+                    wifiLock.setReferenceCounted(false);
+                }
+            }
+            if (wifiLock != null && !wifiLock.isHeld()) {
+                wifiLock.acquire();
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
-    private void cleanupWakeLock() {
+    private void releaseLocks() {
         try {
             if (wakeLock != null && wakeLock.isHeld()) {
                 wakeLock.release();
             }
         } catch (Throwable ignored) {
         }
+        try {
+            if (wifiLock != null && wifiLock.isHeld()) {
+                wifiLock.release();
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
-    private void ensureChannels() {
+    private static void ensureChannelsStatic(Context ctx) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm == null) return;
 
             NotificationChannel ongoing = new NotificationChannel(
@@ -208,28 +856,34 @@ public class WorkKitForegroundService extends Service {
         }
     }
 
-    private PendingIntent createOpenAppPendingIntent() {
-        Intent launchIntent = new Intent(this, MainActivity.class);
+    private static PendingIntent createOpenAppPendingIntent(Context ctx) {
+        Intent launchIntent = new Intent(ctx, MainActivity.class);
         launchIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         int flags = PendingIntent.FLAG_UPDATE_CURRENT;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             flags |= PendingIntent.FLAG_IMMUTABLE;
         }
-        return PendingIntent.getActivity(this, 0, launchIntent, flags);
+        return PendingIntent.getActivity(ctx, 0, launchIntent, flags);
     }
 
-    private Notification buildOngoingNotification(String title, String detail, String kind, int progress) {
+    private static Notification buildOngoingNotificationStatic(
+        Context ctx,
+        String title,
+        String detail,
+        String kind,
+        int progress
+    ) {
         int smallIcon = "convert".equals(kind)
             ? android.R.drawable.stat_notify_sync
             : android.R.drawable.stat_sys_download;
 
-        NotificationCompat.Builder builder = new NotificationCompat.Builder(this, CHANNEL_ONGOING_ID)
+        NotificationCompat.Builder builder = new NotificationCompat.Builder(ctx, CHANNEL_ONGOING_ID)
             .setContentTitle(title)
             .setContentText(detail)
             .setSmallIcon(smallIcon)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
-            .setContentIntent(createOpenAppPendingIntent())
+            .setContentIntent(createOpenAppPendingIntent(ctx))
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setCategory(NotificationCompat.CATEGORY_PROGRESS);
 
@@ -242,20 +896,20 @@ public class WorkKitForegroundService extends Service {
         return builder.build();
     }
 
-    private void postCompletionNotification(String title, String detail, boolean success) {
-        NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+    private static void postCompletionNotificationStatic(Context ctx, String title, String detail, boolean success) {
+        NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm == null) return;
 
         int smallIcon = success
             ? android.R.drawable.stat_sys_download_done
             : android.R.drawable.stat_notify_error;
 
-        Notification notification = new NotificationCompat.Builder(this, CHANNEL_DONE_ID)
+        Notification notification = new NotificationCompat.Builder(ctx, CHANNEL_DONE_ID)
             .setContentTitle(title)
             .setContentText(detail)
             .setSmallIcon(smallIcon)
             .setAutoCancel(true)
-            .setContentIntent(createOpenAppPendingIntent())
+            .setContentIntent(createOpenAppPendingIntent(ctx))
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .build();
 
