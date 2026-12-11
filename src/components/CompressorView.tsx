@@ -2,6 +2,7 @@ import React, { useRef, useState } from 'react';
 import { TopBar } from './TopBar';
 import { AppLogEntry, RecentTaskSummary, VideoMetadata, WorkKitSettings } from '../types';
 import { formatBytes, readVideoMetadata, transcodeVideoInBrowser } from '../utils/media';
+import { pickNativeFilesAsWebFiles } from '../utils/nativeBridge';
 
 interface CompressorViewProps {
   onBack: () => void;
@@ -18,7 +19,8 @@ export const CompressorView: React.FC<CompressorViewProps> = ({
   onAddLog,
   onUpdateRecentTask,
 }) => {
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const galleryInputRef = useRef<HTMLInputElement | null>(null);
+  const filesInputRef = useRef<HTMLInputElement | null>(null);
   const [video, setVideo] = useState<VideoMetadata | null>(null);
   const [qualityPreserving, setQualityPreserving] = useState(true);
   const [processing, setProcessing] = useState(false);
@@ -46,6 +48,25 @@ export const CompressorView: React.FC<CompressorViewProps> = ({
       setErrorMsg(msg);
       onAddLog('Compressor', msg, 'error');
     }
+  };
+
+  const handlePickFromFiles = async () => {
+    setErrorMsg(null);
+    try {
+      const picked = await pickNativeFilesAsWebFiles(false);
+      if (picked !== null) {
+        if (picked[0]) {
+          await handleFileSelected(picked[0]);
+        }
+        return;
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to open file manager';
+      setErrorMsg(msg);
+      onAddLog('Compressor', msg, 'error');
+      return;
+    }
+    filesInputRef.current?.click();
   };
 
   const estimatedBytes = video
@@ -113,13 +134,26 @@ export const CompressorView: React.FC<CompressorViewProps> = ({
       />
 
       <input
-        ref={fileInputRef}
+        ref={galleryInputRef}
         type="file"
         accept="video/*"
         className="hidden"
         onChange={(e) => {
           const f = e.target.files?.[0];
           if (f) void handleFileSelected(f);
+          e.target.value = '';
+        }}
+      />
+
+      <input
+        ref={filesInputRef}
+        type="file"
+        accept=".mp4,.mkv,.webm,.mov,.avi,.m4v,.3gp,application/octet-stream"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) void handleFileSelected(f);
+          e.target.value = '';
         }}
       />
 
@@ -132,7 +166,7 @@ export const CompressorView: React.FC<CompressorViewProps> = ({
           <div className="grid grid-cols-2 gap-gutter-md">
             <button
               type="button"
-              onClick={() => fileInputRef.current?.click()}
+              onClick={() => galleryInputRef.current?.click()}
               className="inline-flex items-center justify-center gap-gutter-xs min-h-[44px] px-gutter-xs py-gutter-sm rounded bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface font-label text-label-lg hover:bg-light-surface-container dark:hover:bg-dark-surface-container focus-visible:outline focus-visible:outline-2 focus-visible:outline-light-primary dark:focus-visible:outline-dark-primary transition-colors duration-100"
             >
               <span
@@ -146,7 +180,7 @@ export const CompressorView: React.FC<CompressorViewProps> = ({
 
             <button
               type="button"
-              onClick={() => fileInputRef.current?.click()}
+              onClick={() => void handlePickFromFiles()}
               className="inline-flex items-center justify-center gap-gutter-xs min-h-[44px] px-gutter-xs py-gutter-sm rounded bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface font-label text-label-lg hover:bg-light-surface-container dark:hover:bg-dark-surface-container focus-visible:outline focus-visible:outline-2 focus-visible:outline-light-primary dark:focus-visible:outline-dark-primary transition-colors duration-100"
             >
               <span

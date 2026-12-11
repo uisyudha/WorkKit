@@ -1,5 +1,50 @@
 import fs from 'node:fs';
+import path from 'node:path';
 
+function copyDirRecursive(srcDir, destDir) {
+  if (!fs.existsSync(srcDir)) return;
+  fs.mkdirSync(destDir, { recursive: true });
+  for (const entry of fs.readdirSync(srcDir, { withFileTypes: true })) {
+    const srcPath = path.join(srcDir, entry.name);
+    const destPath = path.join(destDir, entry.name);
+    if (entry.isDirectory()) {
+      copyDirRecursive(srcPath, destPath);
+    } else {
+      fs.copyFileSync(srcPath, destPath);
+    }
+  }
+}
+
+// 1. Ensure minSdkVersion >= 24 (required by Chaquopy 17)
+const varsPath = 'android/variables.gradle';
+if (fs.existsSync(varsPath)) {
+  let vars = fs.readFileSync(varsPath, 'utf8');
+  vars = vars.replace(/(minSdkVersion\s*=\s*)(\d+)/, (_, prefix, num) => {
+    const clamped = Math.max(24, Number(num) || 24);
+    return `${prefix}${clamped}`;
+  });
+  fs.writeFileSync(varsPath, vars, 'utf8');
+}
+
+// 2. Add Chaquopy Gradle plugin classpath to root android/build.gradle
+const rootGradlePath = 'android/build.gradle';
+if (fs.existsSync(rootGradlePath)) {
+  let rootGradle = fs.readFileSync(rootGradlePath, 'utf8');
+  if (!rootGradle.includes('com.chaquo.python:gradle')) {
+    if (/(classpath\s+['"]com\.android\.tools\.build:gradle:[^'"]+['"])/.test(rootGradle)) {
+      rootGradle = rootGradle.replace(
+        /(classpath\s+['"]com\.android\.tools\.build:gradle:[^'"]+['"])/,
+        `$1\n        classpath 'com.chaquo.python:gradle:17.2.0'`
+      );
+    } else {
+      throw new Error(`Could not inject Chaquopy classpath into ${rootGradlePath}`);
+    }
+  }
+  fs.writeFileSync(rootGradlePath, rootGradle, 'utf8');
+  console.log(`Updated ${rootGradlePath} -> Chaquopy 17.2.0 classpath`);
+}
+
+// 3. Patch android/app/build.gradle: versionCode, versionName, signing, NDK ABIs & Chaquopy
 const gradlePath = 'android/app/build.gradle';
 let gradle = fs.readFileSync(gradlePath, 'utf8');
 
@@ -22,6 +67,20 @@ if (!vcRegex.test(gradle) || !vnRegex.test(gradle)) {
 
 gradle = gradle.replace(vcRegex, `$1${versionCode}`);
 gradle = gradle.replace(vnRegex, `$1"${versionName}"`);
+
+if (!gradle.includes('com.chaquo.python')) {
+  gradle = gradle.replace(
+    /apply plugin:\s*['"]com\.android\.application['"]/,
+    `apply plugin: 'com.android.application'\napply plugin: 'com.chaquo.python'`
+  );
+}
+
+if (!gradle.includes('abiFilters')) {
+  gradle = gradle.replace(
+    /(defaultConfig\s*\{)/,
+    `$1\n        ndk {\n            abiFilters "arm64-v8a", "armeabi-v7a"\n        }`
+  );
+}
 
 if (process.env.USE_CUSTOM_KEYSTORE === 'true') {
   const signingBlock = [
@@ -77,10 +136,29 @@ if (process.env.USE_CUSTOM_KEYSTORE === 'true') {
   }
 }
 
-fs.writeFileSync(gradlePath, gradle, 'utf8');
-console.log(`Updated ${gradlePath} -> versionCode=${versionCode}, versionName="${versionName}"`);
+if (!gradle.includes('chaquopy {')) {
+  gradle += `
 
-// Ensure Android 14/15/16 predictive-back does not bypass Capacitor App backButton listener
+chaquopy {
+    defaultConfig {
+        version "3.11"
+        buildPython System.getenv("CHAQUOPY_BUILD_PYTHON") ?: "python3"
+        pip {
+            install "certifi"
+            install "requests"
+            install "urllib3"
+            install "websockets"
+            install "yt-dlp"
+        }
+    }
+}
+`;
+}
+
+fs.writeFileSync(gradlePath, gradle, 'utf8');
+console.log(`Updated ${gradlePath} -> versionCode=${versionCode}, versionName="${versionName}", Chaquopy yt-dlp configured`);
+
+// 4. Ensure Android 14/15/16 predictive-back does not bypass Capacitor App backButton listener
 const manifestPath = 'android/app/src/main/AndroidManifest.xml';
 if (fs.existsSync(manifestPath)) {
   let manifest = fs.readFileSync(manifestPath, 'utf8');
@@ -98,3 +176,8 @@ if (fs.existsSync(manifestPath)) {
   fs.writeFileSync(manifestPath, manifest, 'utf8');
   console.log(`Updated ${manifestPath} -> android:enableOnBackInvokedCallback="false"`);
 }
+
+// 5. Copy native Android Java plugin + Python extractor into android/app/src/main
+copyDirRecursive('native-android/python', 'android/app/src/main/python');
+copyDirRecursive('native-android/java', 'android/app/src/main/java');
+console.log('Copied native-android Java & Python modules into android/app/src/main');

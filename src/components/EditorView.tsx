@@ -9,6 +9,7 @@ import {
   readVideoMetadata,
   transcodeVideoInBrowser,
 } from '../utils/media';
+import { pickNativeFilesAsWebFiles } from '../utils/nativeBridge';
 
 interface EditorViewProps {
   onBack: () => void;
@@ -31,7 +32,8 @@ export const EditorView: React.FC<EditorViewProps> = ({
   onAddLog,
   onUpdateRecentTask,
 }) => {
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const galleryInputRef = useRef<HTMLInputElement | null>(null);
+  const filesInputRef = useRef<HTMLInputElement | null>(null);
   const videoElRef = useRef<HTMLVideoElement | null>(null);
   const timelineRef = useRef<HTMLDivElement | null>(null);
 
@@ -77,6 +79,25 @@ export const EditorView: React.FC<EditorViewProps> = ({
       const thumbs = await extractTimelineFrames(loaded[0].objectUrl, loaded[0].durationSec, 8);
       setFrames(thumbs);
     }
+  };
+
+  const handlePickFromFiles = async () => {
+    setErrorMsg(null);
+    try {
+      const picked = await pickNativeFilesAsWebFiles(true);
+      if (picked !== null) {
+        if (picked.length > 0) {
+          await handleAddFiles(picked as unknown as FileList);
+        }
+        return;
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to open file manager';
+      setErrorMsg(msg);
+      onAddLog('Editor', msg, 'error');
+      return;
+    }
+    filesInputRef.current?.click();
   };
 
   const handleTimelinePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -184,13 +205,26 @@ export const EditorView: React.FC<EditorViewProps> = ({
       />
 
       <input
-        ref={fileInputRef}
+        ref={galleryInputRef}
         type="file"
         accept="video/*"
         multiple
         className="hidden"
         onChange={(e) => {
           if (e.target.files) void handleAddFiles(e.target.files);
+          e.target.value = '';
+        }}
+      />
+
+      <input
+        ref={filesInputRef}
+        type="file"
+        accept=".mp4,.mkv,.webm,.mov,.avi,.m4v,.3gp,application/octet-stream"
+        multiple
+        className="hidden"
+        onChange={(e) => {
+          if (e.target.files) void handleAddFiles(e.target.files);
+          e.target.value = '';
         }}
       />
 
@@ -399,20 +433,36 @@ export const EditorView: React.FC<EditorViewProps> = ({
               )}
             </div>
 
-            {/* + Add Clip Button */}
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              className="w-full inline-flex items-center justify-center gap-gutter-xs min-h-[44px] px-gutter-lg py-gutter-sm rounded bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface font-label text-label-lg hover:bg-light-surface-container dark:hover:bg-dark-surface-container focus-visible:outline focus-visible:outline-2 focus-visible:outline-light-primary dark:focus-visible:outline-dark-primary transition-colors duration-100"
-            >
-              <span
-                className="material-symbols-outlined text-[18px] text-light-primary dark:text-dark-primary"
-                aria-hidden="true"
+            {/* Add Clip from Gallery / File Manager */}
+            <div className="grid grid-cols-2 gap-gutter-md">
+              <button
+                type="button"
+                onClick={() => galleryInputRef.current?.click()}
+                className="inline-flex items-center justify-center gap-gutter-xs min-h-[44px] px-gutter-xs py-gutter-sm rounded bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface font-label text-label-lg hover:bg-light-surface-container dark:hover:bg-dark-surface-container focus-visible:outline focus-visible:outline-2 focus-visible:outline-light-primary dark:focus-visible:outline-dark-primary transition-colors duration-100"
               >
-                add
-              </span>
-              <span>Add Clip</span>
-            </button>
+                <span
+                  className="material-symbols-outlined text-[18px] text-light-primary dark:text-dark-primary shrink-0"
+                  aria-hidden="true"
+                >
+                  photo_library
+                </span>
+                <span className="truncate">Add Gallery</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void handlePickFromFiles()}
+                className="inline-flex items-center justify-center gap-gutter-xs min-h-[44px] px-gutter-xs py-gutter-sm rounded bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface font-label text-label-lg hover:bg-light-surface-container dark:hover:bg-dark-surface-container focus-visible:outline focus-visible:outline-2 focus-visible:outline-light-primary dark:focus-visible:outline-dark-primary transition-colors duration-100"
+              >
+                <span
+                  className="material-symbols-outlined text-[18px] text-light-primary dark:text-dark-primary shrink-0"
+                  aria-hidden="true"
+                >
+                  folder_open
+                </span>
+                <span className="truncate">Add from Files</span>
+              </button>
+            </div>
           </div>
 
           {processing && (

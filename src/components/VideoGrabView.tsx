@@ -1,8 +1,10 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
 import { Clipboard } from '@capacitor/clipboard';
 import { TopBar } from './TopBar';
 import { AppLogEntry, RecentTaskSummary, VideoGrabItem, WorkKitSettings } from '../types';
 import { formatBytes } from '../utils/media';
+import { isNativeBridgeAvailable, WorkKitNative } from '../utils/nativeBridge';
 
 interface VideoGrabViewProps {
   onBack: () => void;
@@ -69,6 +71,50 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
   const [formatTab, setFormatTab] = useState<'mp4' | 'mp3'>('mp3');
   const [quality, setQuality] = useState<string>('320kbps MP3');
   const [busy, setBusy] = useState(false);
+  const [nativeYtDlpReady, setNativeYtDlpReady] = useState(false);
+
+  useEffect(() => {
+    if (!isNativeBridgeAvailable()) return;
+
+    let mounted = true;
+    void WorkKitNative.hasNativeExtractor()
+      .then((res) => {
+        if (mounted && res.available) {
+          setNativeYtDlpReady(true);
+        }
+      })
+      .catch(() => {
+        // Ignore if native extractor check fails
+      });
+
+    let progressHandle: { remove: () => Promise<void> } | null = null;
+    void WorkKitNative.addListener('videograbProgress', ({ taskId, progress, downloadedBytes }) => {
+      setQueue((prev) =>
+        prev.map((q) =>
+          q.id === taskId
+            ? {
+                ...q,
+                progress,
+                sizeLabel: downloadedBytes > 0 ? formatBytes(downloadedBytes) : q.sizeLabel,
+              }
+            : q
+        )
+      );
+    }).then((handle) => {
+      if (mounted) {
+        progressHandle = handle;
+      } else {
+        void handle.remove();
+      }
+    });
+
+    return () => {
+      mounted = false;
+      if (progressHandle) {
+        void progressHandle.remove();
+      }
+    };
+  }, [setQueue]);
 
   const qualityOptions =
     formatTab === 'mp4'
@@ -83,7 +129,6 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
   const handlePaste = async () => {
     setPasteNotice(null);
 
-    // 1. Try Capacitor native Clipboard (Android/iOS) or Web fallback
     try {
       const result = await Clipboard.read();
       if (result.value && result.value.trim()) {
@@ -95,7 +140,6 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
       // Fallback to browser navigator.clipboard
     }
 
-    // 2. Try standard browser navigator.clipboard
     try {
       if (navigator.clipboard && typeof navigator.clipboard.readText === 'function') {
         const text = await navigator.clipboard.readText();
@@ -109,7 +153,6 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
       // Blocked in restricted iframe/WebView
     }
 
-    // 3. Never overwrite input with fake sample URL; focus input and guide user
     inputRef.current?.focus();
     setPasteNotice(
       'Clipboard kosong atau diblokir oleh browser/WebView. Tempel manual (tekan lama / Ctrl+V) di kolom URL.'
@@ -130,7 +173,6 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
 
     const apiBase = settings.apiBaseUrl ? settings.apiBaseUrl.replace(/\/$/, '') : '';
 
-    // Try backend /api/videograb/inspect when available; safely ignore HTML SPA fallbacks in standalone APK
     try {
       const inspectResp = await fetch(`${apiBase}/api/videograb/inspect`, {
         method: 'POST',
@@ -151,13 +193,11 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
         };
       }
     } catch (err) {
-      // Re-throw explicit API validation errors, otherwise fall back to standalone client inspection
       if (err instanceof Error && err.message.startsWith('Invalid or restricted URL')) {
         throw err;
       }
     }
 
-    // Client-side standalone inspection (used inside Capacitor Android APK or static builds)
     const sourceType = detectClientSourceType(parsed);
     const segment = parsed.pathname.split('/').filter(Boolean).pop() || 'workkit_media';
 
@@ -225,10 +265,22 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
     const cleaned = urlInput.trim();
     if (!cleaned || busy) return;
 
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(cleaned);
+      if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
+        throw new Error('Invalid protocol');
+      }
+    } catch {
+      onAddLog('VideoGrab', 'Invalid URL format. Include http:// or https://', 'error');
+      setPasteNotice('URL tidak valid. Pastikan diawali dengan http:// atau https://');
+      return;
+    }
+
     setPasteNotice(null);
     setBusy(true);
     onTaskStateChange(true);
-    onUpdateRecentTask({ label: 'Inspecting media stream', status: 'running' });
+    onUpdateRecentTask({ label: 'Extracting media with yt-dlp', status: 'running' });
 
     const id = `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     const selectedFmt =
@@ -238,6 +290,103 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
           : 'mp3-320'
         : 'mp4';
 
+    // 1. On-device Chaquopy Python yt-dlp extractor (Android APK)
+    if (isNativeBridgeAvailable()) {
+      const sourceType = detectClientSourceType(parsedUrl);
+      try {
+        const nativeInfo = await WorkKitNative.inspectMedia({ url: cleaned });
+        const ext = formatTab === 'mp3' ? (nativeInfo.ext === 'mp3' ? 'mp3' : 'm4a') : nativeInfo.ext || 'mp4';
+        const initialName = `${(nativeInfo.filename || 'workkit_media').replace(/\.[^.]+$/, '')}.${ext}`;
+
+        const item: VideoGrabItem = {
+          id,
+          url: cleaned,
+          title: nativeInfo.title || initialName,
+          sourceType,
+          format: selectedFmt,
+          quality,
+          progress: 6,
+          sizeLabel: nativeInfo.contentLength ? formatBytes(nativeInfo.contentLength) : 'Downloading...',
+          status: 'downloading',
+          filename: initialName,
+          createdAt: new Date().toLocaleTimeString('en-US', { hour12: false }),
+        };
+
+        setQueue((prev) => [item, ...prev]);
+        onAddLog('VideoGrab', `Chaquopy yt-dlp inspecting: ${nativeInfo.title}`, 'info');
+
+        const dlResult = await WorkKitNative.downloadMedia({
+          url: cleaned,
+          mode: formatTab,
+          quality,
+          taskId: id,
+        });
+
+        const finalSize = formatBytes(dlResult.sizeBytes);
+        const localWebUrl = Capacitor.convertFileSrc(dlResult.filePath);
+
+        setQueue((prev) =>
+          prev.map((q) =>
+            q.id === id
+              ? {
+                  ...q,
+                  title: dlResult.title || q.title,
+                  filename: dlResult.filename,
+                  progress: 100,
+                  status: 'success',
+                  sizeLabel: `${finalSize} • ${dlResult.publicPath}`,
+                  downloadUrl: localWebUrl,
+                }
+              : q
+          )
+        );
+        onAddLog('VideoGrab', `Saved to ${dlResult.publicPath} (${finalSize})`, 'success');
+        onUpdateRecentTask({
+          label: `${dlResult.filename}`,
+          sizeLabel: finalSize,
+          status: 'success',
+        });
+        setBusy(false);
+        onTaskStateChange(false);
+        return;
+      } catch (nativeErr) {
+        const msg = nativeErr instanceof Error ? nativeErr.message : 'On-device yt-dlp extraction failed';
+        setQueue((prev) => {
+          const exists = prev.some((q) => q.id === id);
+          if (exists) {
+            return prev.map((q) =>
+              q.id === id
+                ? { ...q, progress: 0, status: 'failed', sizeLabel: 'Failed', errorMessage: msg }
+                : q
+            );
+          }
+          return [
+            {
+              id,
+              url: cleaned,
+              title: parsedUrl.hostname,
+              sourceType,
+              format: selectedFmt,
+              quality,
+              progress: 0,
+              sizeLabel: '0 B',
+              status: 'failed',
+              errorMessage: msg,
+              filename: 'ytdlp_error.log',
+              createdAt: new Date().toLocaleTimeString('en-US', { hour12: false }),
+            },
+            ...prev,
+          ];
+        });
+        onAddLog('VideoGrab', `yt-dlp error: ${msg}`, 'error');
+        onUpdateRecentTask({ label: 'Extraction failed', status: 'error' });
+        setBusy(false);
+        onTaskStateChange(false);
+        return;
+      }
+    }
+
+    // 2. Web / Backend Proxy fallback
     try {
       const inspectData = await inspectSafely(cleaned);
 
@@ -327,7 +476,6 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
             status: 'success',
           });
         } catch (directErr) {
-          // If CORS blocks direct fetch in standalone APK/browser, offer direct link handoff
           if (!inspectData.backendAvailable) {
             setQueue((prev) =>
               prev.map((q) =>
@@ -356,9 +504,8 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
           }
         }
       } else {
-        const errMsg = inspectData.backendAvailable
-          ? 'Protected YouTube/social stream requires native yt-dlp binary; direct .mp4/.webm/.mp3 links download live.'
-          : 'YouTube/social URLs cannot be extracted directly in standalone APK mode without a Backend Proxy URL (see Settings) with yt-dlp. Direct .mp4/.mp3 links work standalone.';
+        const errMsg =
+          'Protected YouTube/social URL requires the Android APK build (Chaquopy yt-dlp on-device) or a direct .mp4/.mp3 file URL.';
         setQueue((prev) =>
           prev.map((q) =>
             q.id === id
@@ -405,7 +552,7 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
         onBack={onBack}
         rightSlot={
           <span className="font-mono text-mono-sm text-light-primary dark:text-dark-primary">
-            YT / MP4
+            {nativeYtDlpReady ? 'YT-DLP ON-DEVICE' : 'YT / MP4'}
           </span>
         }
       />
@@ -478,7 +625,6 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
 
         {/* Zone 2: Format & Quality Configuration */}
         <section aria-label="Output format and quality" className="flex flex-col gap-gutter-lg">
-          {/* Segmented Format Selector */}
           <div className="flex flex-col gap-gutter-sm">
             <span className="font-label text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">
               Format
@@ -512,12 +658,11 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
                     : 'bg-transparent text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface'
                 }`}
               >
-                Audio Only (MP3)
+                Audio Only
               </button>
             </div>
           </div>
 
-          {/* Quality Selector */}
           <div className="flex flex-col gap-gutter-sm">
             <span className="font-label text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">
               Quality
@@ -560,7 +705,6 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
             <span>{busy ? 'Downloading...' : 'Download to Device'}</span>
           </button>
 
-          {/* Active Progress Card */}
           <article className="bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-md p-gutter-lg flex flex-col gap-gutter-md">
             <header className="flex items-center justify-between gap-gutter-sm">
               <div className="flex items-center gap-gutter-sm min-w-0">
@@ -586,7 +730,7 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
                       ? `Ready: ${latestItem.filename}`
                       : latestItem.status === 'failed'
                         ? 'Extraction failed'
-                        : 'Downloading media stream...'
+                        : latestItem.title || 'Downloading media stream...'
                     : 'Ready to queue media URL'}
                 </span>
               </div>
@@ -595,7 +739,6 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
               </span>
             </header>
 
-            {/* Progress Track */}
             <div
               className="w-full h-2 rounded-full bg-light-surface-container-high dark:bg-dark-surface-container-high overflow-hidden"
               role="progressbar"
@@ -621,9 +764,8 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
               </p>
             )}
 
-            {/* Metadata Row */}
             <div className="flex items-center justify-between gap-gutter-sm pt-gutter-xs border-t border-light-outline-variant dark:border-dark-outline-variant">
-              <span className="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">
+              <span className="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums truncate">
                 {latestItem ? latestItem.sizeLabel : 'Est. 0 MB'}
               </span>
               {latestItem?.status === 'success' && latestItem.downloadUrl ? (
@@ -632,7 +774,7 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
                   download={latestItem.filename}
                   target={latestItem.downloadUrl.startsWith('http') ? '_blank' : undefined}
                   rel="noopener noreferrer"
-                  className="font-label text-label-sm text-light-primary dark:text-dark-primary hover:underline"
+                  className="font-label text-label-sm text-light-primary dark:text-dark-primary hover:underline shrink-0"
                 >
                   Save File
                 </a>

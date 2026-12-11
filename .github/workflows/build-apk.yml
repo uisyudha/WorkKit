@@ -41,6 +41,14 @@ jobs:
       - name: Setup Android SDK
         uses: android-actions/setup-android@v4
 
+      - name: Setup Python 3.11 for Chaquopy
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Export Python path for Chaquopy
+        run: echo "CHAQUOPY_BUILD_PYTHON=$(which python3)" >> "$GITHUB_ENV"
+
       - name: Compute app version & build number
         run: node .github/scripts/compute-version.mjs
 
