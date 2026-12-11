@@ -1,0 +1,353 @@
+import { VideoMetadata } from '../types';
+
+export function formatBytes(bytes: number | null | undefined): string {
+  if (!bytes || bytes <= 0) return '0 B';
+  const units = ['B', 'KB', 'MB', 'GB'];
+  let idx = 0;
+  let value = bytes;
+  while (value >= 1024 && idx < units.length - 1) {
+    value /= 1024;
+    idx++;
+  }
+  return `${value.toFixed(idx === 0 ? 0 : 1)} ${units[idx]}`;
+}
+
+export function formatTimestamp(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) return '00:00:00.00';
+  const hrs = Math.floor(seconds / 3600);
+  const mins = Math.floor((seconds % 3600) / 60);
+  const secs = Math.floor(seconds % 60);
+  const cs = Math.floor((seconds % 1) * 100);
+  return `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${String(cs).padStart(2, '0')}`;
+}
+
+export function inferCodecLabel(file: File): string {
+  const mime = file.type.toLowerCase();
+  if (mime.includes('webm')) return 'VP8 / VP9';
+  if (mime.includes('quicktime') || file.name.toLowerCase().endsWith('.mov')) return 'H.264 / MOV';
+  if (mime.includes('x-matroska') || file.name.toLowerCase().endsWith('.mkv')) return 'H.264 / MKV';
+  return 'H.264 (MP4)';
+}
+
+export async function readVideoMetadata(file: File): Promise<VideoMetadata> {
+  const objectUrl = URL.createObjectURL(file);
+  return new Promise((resolve, reject) => {
+    const video = document.createElement('video');
+    video.preload = 'metadata';
+    video.muted = true;
+    video.src = objectUrl;
+
+    video.onloadedmetadata = () => {
+      resolve({
+        file,
+        objectUrl,
+        name: file.name,
+        sizeBytes: file.size,
+        width: video.videoWidth || 1280,
+        height: video.videoHeight || 720,
+        durationSec: Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 10,
+        codecLabel: inferCodecLabel(file),
+      });
+    };
+
+    video.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      reject(new Error('Could not read video metadata. Ensure the file is a valid browser-playable video.'));
+    };
+  });
+}
+
+export async function extractTimelineFrames(
+  objectUrl: string,
+  durationSec: number,
+  frameCount = 10
+): Promise<string[]> {
+  return new Promise((resolve) => {
+    const video = document.createElement('video');
+    video.muted = true;
+    video.preload = 'auto';
+    video.src = objectUrl;
+
+    const frames: string[] = [];
+    const canvas = document.createElement('canvas');
+    canvas.width = 96;
+    canvas.height = 56;
+    const ctx = canvas.getContext('2d');
+
+    if (!ctx) {
+      resolve([]);
+      return;
+    }
+
+    let index = 0;
+    const step = Math.max(durationSec / frameCount, 0.1);
+
+    const captureNext = () => {
+      if (index >= frameCount) {
+        resolve(frames);
+        return;
+      }
+      const targetTime = Math.min(index * step, Math.max(durationSec - 0.05, 0));
+      video.currentTime = targetTime;
+    };
+
+    video.onloadeddata = () => {
+      captureNext();
+    };
+
+    video.onseeked = () => {
+      try {
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        frames.push(canvas.toDataURL('image/jpeg', 0.6));
+      } catch {
+        // Ignore frame capture errors
+      }
+      index += 1;
+      captureNext();
+    };
+
+    video.onerror = () => resolve(frames);
+  });
+}
+
+export function getSupportedRecorderMimeType(): string {
+  const candidates = [
+    'video/webm;codecs=vp9,opus',
+    'video/webm;codecs=vp8,opus',
+    'video/webm',
+    'video/mp4',
+  ];
+  for (const mime of candidates) {
+    if (typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(mime)) {
+      return mime;
+    }
+  }
+  return 'video/webm';
+}
+
+export async function transcodeVideoInBrowser(options: {
+  sourceUrl: string;
+  startSec?: number;
+  endSec?: number;
+  targetWidth: number;
+  targetHeight: number;
+  videoBitsPerSecond: number;
+  onProgress: (pct: number) => void;
+  signal?: AbortSignal;
+}): Promise<{ blob: Blob; mimeType: string }> {
+  const {
+    sourceUrl,
+    startSec = 0,
+    endSec,
+    targetWidth,
+    targetHeight,
+    videoBitsPerSecond,
+    onProgress,
+    signal,
+  } = options;
+
+  return new Promise((resolve, reject) => {
+    const video = document.createElement('video');
+    video.src = sourceUrl;
+    video.muted = false;
+    video.playsInline = true;
+    video.crossOrigin = 'anonymous';
+
+    const cleanup = () => {
+      video.pause();
+      video.removeAttribute('src');
+      video.load();
+    };
+
+    if (signal) {
+      signal.addEventListener('abort', () => {
+        cleanup();
+        reject(new Error('Operation cancelled by user.'));
+      });
+    }
+
+    video.onloadedmetadata = async () => {
+      const totalDuration = video.duration || 10;
+      const clipStart = Math.max(0, Math.min(startSec, totalDuration - 0.1));
+      const clipEnd = endSec !== undefined ? Math.min(endSec, totalDuration) : totalDuration;
+      const clipDuration = Math.max(clipEnd - clipStart, 0.2);
+
+      const canvas = document.createElement('canvas');
+      canvas.width = targetWidth;
+      canvas.height = targetHeight;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        cleanup();
+        reject(new Error('2D Canvas context unavailable.'));
+        return;
+      }
+
+      const canvasStream = canvas.captureStream(30);
+      const mimeType = getSupportedRecorderMimeType();
+      const chunks: BlobPart[] = [];
+
+      let recorder: MediaRecorder;
+      try {
+        recorder = new MediaRecorder(canvasStream, {
+          mimeType,
+          videoBitsPerSecond,
+        });
+      } catch {
+        recorder = new MediaRecorder(canvasStream);
+      }
+
+      recorder.ondataavailable = (e) => {
+        if (e.data && e.data.size > 0) chunks.push(e.data);
+      };
+
+      recorder.onstop = () => {
+        cleanup();
+        resolve({ blob: new Blob(chunks, { type: mimeType }), mimeType });
+      };
+
+      recorder.onerror = () => {
+        cleanup();
+        reject(new Error('MediaRecorder failed during encoding.'));
+      };
+
+      video.currentTime = clipStart;
+
+      video.onseeked = async () => {
+        video.onseeked = null;
+        recorder.start(250);
+        try {
+          video.muted = true;
+          await video.play();
+        } catch (err) {
+          recorder.stop();
+          cleanup();
+          reject(err instanceof Error ? err : new Error('Playback failed during transcode.'));
+          return;
+        }
+
+        const drawLoop = () => {
+          if (signal?.aborted) {
+            if (recorder.state !== 'inactive') recorder.stop();
+            return;
+          }
+
+          ctx.drawImage(video, 0, 0, targetWidth, targetHeight);
+          const elapsed = Math.max(0, video.currentTime - clipStart);
+          const pct = Math.min(99, Math.round((elapsed / clipDuration) * 100));
+          onProgress(pct);
+
+          if (video.currentTime >= clipEnd || video.ended) {
+            video.pause();
+            onProgress(100);
+            if (recorder.state !== 'inactive') recorder.stop();
+            return;
+          }
+          requestAnimationFrame(drawLoop);
+        };
+
+        requestAnimationFrame(drawLoop);
+      };
+    };
+
+    video.onerror = () => {
+      cleanup();
+      reject(new Error('Failed to load video stream for processing.'));
+    };
+  });
+}
+
+export async function mergeVideosInBrowser(options: {
+  clips: VideoMetadata[];
+  targetWidth: number;
+  targetHeight: number;
+  onProgress: (pct: number, clipIdx: number) => void;
+}): Promise<{ blob: Blob; mimeType: string }> {
+  const { clips, targetWidth, targetHeight, onProgress } = options;
+  if (clips.length < 2) {
+    throw new Error('Select at least 2 video clips to merge.');
+  }
+
+  const canvas = document.createElement('canvas');
+  canvas.width = targetWidth;
+  canvas.height = targetHeight;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('2D Canvas context unavailable.');
+
+  const totalDuration = clips.reduce((acc, c) => acc + c.durationSec, 0) || 1;
+  const stream = canvas.captureStream(30);
+  const mimeType = getSupportedRecorderMimeType();
+  const chunks: BlobPart[] = [];
+
+  const recorder = new MediaRecorder(stream, {
+    mimeType,
+    videoBitsPerSecond: 2_500_000,
+  });
+
+  recorder.ondataavailable = (e) => {
+    if (e.data && e.data.size > 0) chunks.push(e.data);
+  };
+
+  const completionPromise = new Promise<{ blob: Blob; mimeType: string }>((resolve) => {
+    recorder.onstop = () => resolve({ blob: new Blob(chunks, { type: mimeType }), mimeType });
+  });
+
+  recorder.start(250);
+
+  let accumulatedTime = 0;
+
+  for (let i = 0; i < clips.length; i++) {
+    const clip = clips[i];
+    await new Promise<void>((resolveClip, rejectClip) => {
+      const video = document.createElement('video');
+      video.src = clip.objectUrl;
+      video.muted = true;
+      video.playsInline = true;
+
+      video.onloadeddata = async () => {
+        try {
+          await video.play();
+        } catch (err) {
+          rejectClip(err);
+          return;
+        }
+
+        const drawFrame = () => {
+          // Letterbox / aspect-ratio fit to prevent distortion
+          ctx.fillStyle = '#0F1115';
+          ctx.fillRect(0, 0, targetWidth, targetHeight);
+          const scale = Math.min(targetWidth / (video.videoWidth || targetWidth), targetHeight / (video.videoHeight || targetHeight));
+          const drawW = (video.videoWidth || targetWidth) * scale;
+          const drawH = (video.videoHeight || targetHeight) * scale;
+          const offsetX = (targetWidth - drawW) / 2;
+          const offsetY = (targetHeight - drawH) / 2;
+          ctx.drawImage(video, offsetX, offsetY, drawW, drawH);
+
+          const overallPct = Math.min(
+            99,
+            Math.round(((accumulatedTime + video.currentTime) / totalDuration) * 100)
+          );
+          onProgress(overallPct, i);
+
+          if (video.ended || video.currentTime >= clip.durationSec - 0.05) {
+            video.pause();
+            accumulatedTime += clip.durationSec;
+            resolveClip();
+            return;
+          }
+          requestAnimationFrame(drawFrame);
+        };
+
+        requestAnimationFrame(drawFrame);
+      };
+
+      video.onerror = () => rejectClip(new Error(`Failed to decode clip: ${clip.name}`));
+    });
+  }
+
+  onProgress(100, clips.length - 1);
+  if (recorder.state !== 'inactive') {
+    recorder.stop();
+  }
+
+  return completionPromise;
+}

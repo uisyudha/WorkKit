@@ -1,0 +1,5 @@
+{
+  "name": "WorkKit",
+  "description": "Modular personal utility suite featuring VideoGrab media downloader, visually lossless Video Compressor, Trim & Merge Video Editor, and BPJS & SatuSehat Health API Client.",
+  "requestFramePermissions": []
+}
