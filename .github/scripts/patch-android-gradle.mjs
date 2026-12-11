@@ -53,3 +53,22 @@ if (process.env.USE_CUSTOM_KEYSTORE === 'true') {
 
 fs.writeFileSync(gradlePath, gradle, 'utf8');
 console.log(`Updated ${gradlePath} -> versionCode=${versionCode}, versionName="${versionName}"`);
+
+// Ensure Android 14/15/16 predictive-back does not bypass Capacitor App backButton listener
+const manifestPath = 'android/app/src/main/AndroidManifest.xml';
+if (fs.existsSync(manifestPath)) {
+  let manifest = fs.readFileSync(manifestPath, 'utf8');
+  if (/android:enableOnBackInvokedCallback\s*=/.test(manifest)) {
+    manifest = manifest.replace(
+      /android:enableOnBackInvokedCallback\s*=\s*["'][^"']*["']/,
+      'android:enableOnBackInvokedCallback="false"'
+    );
+  } else {
+    manifest = manifest.replace(
+      /<application\b/,
+      '<application\n        android:enableOnBackInvokedCallback="false"'
+    );
+  }
+  fs.writeFileSync(manifestPath, manifest, 'utf8');
+  console.log(`Updated ${manifestPath} -> android:enableOnBackInvokedCallback="false"`);
+}

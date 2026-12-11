@@ -236,7 +236,7 @@ export function App() {
     if (target?.closest('[data-no-swipe-back="true"], input, textarea, select')) return;
 
     const touch = e.touches[0];
-    if (touch.clientX <= 36) {
+    if (touch.clientX <= 44) {
       touchSwipeRef.current = {
         startX: touch.clientX,
         startY: touch.clientY,
@@ -275,6 +275,11 @@ export function App() {
     setSwipeOffset(0);
   };
 
+  const handleTouchCancel = () => {
+    touchSwipeRef.current = null;
+    setSwipeOffset(0);
+  };
+
   const setTaskRunning = (tool: ToolId, running: boolean) => {
     setActiveTasks((prev) => ({ ...prev, [tool]: running }));
   };
@@ -309,7 +314,7 @@ export function App() {
       onTouchStart={handleTouchStart}
       onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}
-      onTouchCancel={handleTouchEnd}
+      onTouchCancel={handleTouchCancel}
       className="relative min-h-screen bg-light-surface dark:bg-dark-surface text-light-on-surface dark:text-dark-on-surface"
     >
       {swipeOffset > 12 && canNavigateBack && (

@@ -25,7 +25,17 @@ interface InspectInfo {
   backendAvailable: boolean;
 }
 
-const SAMPLE_DIRECT_URL = 'https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4';
+async function readJsonSafely<T>(resp: Response): Promise<T | null> {
+  const ct = (resp.headers.get('content-type') || '').toLowerCase();
+  if (!ct.includes('application/json')) return null;
+  const raw = await resp.text();
+  if (!raw || raw.trimStart().startsWith('<')) return null;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return null;
+  }
+}
 
 function detectClientSourceType(parsed: URL): 'youtube' | 'social' | 'direct' {
   const host = parsed.hostname.toLowerCase();
@@ -128,14 +138,15 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
         body: JSON.stringify({ url: cleaned }),
       });
 
-      const contentType = inspectResp.headers.get('content-type') || '';
-      if (contentType.includes('application/json')) {
-        const data = await inspectResp.json();
+      const data = await readJsonSafely<Omit<InspectInfo, 'backendAvailable'> & { error?: string }>(
+        inspectResp
+      );
+      if (data) {
         if (!inspectResp.ok) {
           throw new Error(data.error || `HTTP ${inspectResp.status}`);
         }
         return {
-          ...(data as Omit<InspectInfo, 'backendAvailable'>),
+          ...data,
           backendAvailable: true,
         };
       }
@@ -155,19 +166,20 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
         const oembed = await fetch(
           `https://www.youtube.com/oembed?url=${encodeURIComponent(cleaned)}&format=json`
         );
-        const ct = oembed.headers.get('content-type') || '';
-        if (oembed.ok && ct.includes('application/json')) {
-          const yt = (await oembed.json()) as { title?: string; author_name?: string };
-          return {
-            sourceType: 'youtube',
-            title: yt.title || 'YouTube Media',
-            author: yt.author_name || 'YouTube',
-            contentType: 'video/mp4',
-            contentLength: null,
-            directDownloadable: false,
-            filename: (yt.title || 'youtube_media').replace(/[^\w.-]+/g, '_').slice(0, 60),
-            backendAvailable: false,
-          };
+        if (oembed.ok) {
+          const yt = await readJsonSafely<{ title?: string; author_name?: string }>(oembed);
+          if (yt) {
+            return {
+              sourceType: 'youtube',
+              title: yt.title || 'YouTube Media',
+              author: yt.author_name || 'YouTube',
+              contentType: 'video/mp4',
+              contentLength: null,
+              directDownloadable: false,
+              filename: (yt.title || 'youtube_media').replace(/[^\w.-]+/g, '_').slice(0, 60),
+              backendAvailable: false,
+            };
+          }
         }
       } catch {
         // Ignore oEmbed errors
@@ -408,16 +420,6 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
             >
               Media URL
             </label>
-            <button
-              type="button"
-              onClick={() => {
-                setPasteNotice(null);
-                setUrlInput(SAMPLE_DIRECT_URL);
-              }}
-              className="font-mono text-mono-sm text-light-primary dark:text-dark-primary hover:underline"
-            >
-              Sample .MP4
-            </button>
           </div>
 
           <div className="flex items-center gap-gutter-xs min-h-[48px] pl-gutter-md pr-gutter-xs rounded bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant focus-within:border-light-primary dark:focus-within:border-dark-primary focus-within:ring-1 focus-within:ring-light-primary dark:focus-within:ring-dark-primary">
