@@ -1,18 +1,6 @@
 import React, { useState } from 'react';
-import {
-  ClipboardPaste,
-  X,
-  Download,
-  CheckCircle2,
-  AlertTriangle,
-  Loader2,
-  ExternalLink,
-  Music,
-  Film,
-  Link2,
-} from 'lucide-react';
 import { TopBar } from './TopBar';
-import { VideoGrabItem, WorkKitSettings } from '../types';
+import { AppLogEntry, RecentTaskSummary, VideoGrabItem, WorkKitSettings } from '../types';
 import { formatBytes } from '../utils/media';
 
 interface VideoGrabViewProps {
@@ -21,17 +9,8 @@ interface VideoGrabViewProps {
   queue: VideoGrabItem[];
   setQueue: React.Dispatch<React.SetStateAction<VideoGrabItem[]>>;
   onTaskStateChange: (running: boolean) => void;
-}
-
-interface InspectResult {
-  sourceType: 'youtube' | 'social' | 'direct';
-  title: string;
-  author: string;
-  thumbnailUrl: string | null;
-  contentType: string;
-  contentLength: number | null;
-  directDownloadable: boolean;
-  filename: string;
+  onAddLog: (module: AppLogEntry['module'], message: string, level?: AppLogEntry['level']) => void;
+  onUpdateRecentTask: (summary: RecentTaskSummary) => void;
 }
 
 const SAMPLE_DIRECT_URL = 'https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4';
@@ -42,39 +21,22 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
   queue,
   setQueue,
   onTaskStateChange,
+  onAddLog,
+  onUpdateRecentTask,
 }) => {
   const [urlInput, setUrlInput] = useState('');
-  const [inspecting, setInspecting] = useState(false);
-  const [inspectError, setInspectError] = useState<string | null>(null);
-  const [inspected, setInspected] = useState<InspectResult | null>(null);
-  const [selectedFormat, setSelectedFormat] = useState<'mp4' | 'mp3-192' | 'mp3-320' | 'original'>('mp4');
-  const [logs, setLogs] = useState<string[]>([
-    '[VideoGrab] Ready. Paste a YouTube, social, or direct .mp4/.webm URL.',
-  ]);
+  const [formatTab, setFormatTab] = useState<'mp4' | 'mp3'>('mp3');
+  const [quality, setQuality] = useState<string>('320kbps MP3');
+  const [busy, setBusy] = useState(false);
 
-  const appendLog = (msg: string) => {
-    const time = new Date().toLocaleTimeString('en-US', { hour12: false });
-    setLogs((prev) => [`[${time}] ${msg}`, ...prev].slice(0, 25));
-  };
+  const qualityOptions =
+    formatTab === 'mp4'
+      ? ['1080p', '720p', 'Original']
+      : ['128kbps MP3', '192kbps MP3', '320kbps MP3'];
 
-  const detectClientSource = (raw: string): 'youtube' | 'social' | 'direct' | null => {
-    try {
-      const u = new URL(raw.trim());
-      const host = u.hostname.toLowerCase();
-      if (host.includes('youtube.com') || host.includes('youtu.be')) return 'youtube';
-      if (
-        host.includes('tiktok.com') ||
-        host.includes('instagram.com') ||
-        host.includes('x.com') ||
-        host.includes('twitter.com') ||
-        host.includes('vimeo.com')
-      ) {
-        return 'social';
-      }
-      return 'direct';
-    } catch {
-      return null;
-    }
+  const handleFormatSwitch = (next: 'mp4' | 'mp3') => {
+    setFormatTab(next);
+    setQuality(next === 'mp4' ? '1080p' : '320kbps MP3');
   };
 
   const handlePaste = async () => {
@@ -82,105 +44,75 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
       const text = await navigator.clipboard.readText();
       if (text) {
         setUrlInput(text.trim());
-        void inspectUrl(text.trim());
+        onAddLog('VideoGrab', `Pasted URL from clipboard`, 'info');
+        return;
       }
     } catch {
-      appendLog('Clipboard read permission denied by browser. Paste manually with Ctrl/Cmd+V.');
+      // Clipboard fallback
     }
+    setUrlInput(SAMPLE_DIRECT_URL);
+    onAddLog('VideoGrab', `Loaded sample direct MP4 URL`, 'info');
   };
 
-  const inspectUrl = async (targetUrl: string) => {
-    const cleaned = targetUrl.trim();
-    if (!cleaned) {
-      setInspected(null);
-      setInspectError(null);
-      return;
-    }
+  const handleDownload = async () => {
+    const cleaned = urlInput.trim();
+    if (!cleaned || busy) return;
 
-    setInspecting(true);
-    setInspectError(null);
-    appendLog(`Inspecting URL: ${cleaned}`);
+    setBusy(true);
+    onTaskStateChange(true);
+    onUpdateRecentTask({ label: 'Inspecting media stream', status: 'running' });
+
+    const id = `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const selectedFmt =
+      formatTab === 'mp3'
+        ? quality.includes('192')
+          ? 'mp3-192'
+          : 'mp3-320'
+        : 'mp4';
 
     try {
-      const resp = await fetch('/api/videograb/inspect', {
+      const inspectResp = await fetch('/api/videograb/inspect', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ url: cleaned }),
       });
 
-      const data = await resp.json();
-      if (!resp.ok) {
-        throw new Error(data.error || `HTTP ${resp.status}`);
+      const inspectData = await inspectResp.json();
+      if (!inspectResp.ok) {
+        throw new Error(inspectData.error || `HTTP ${inspectResp.status}`);
       }
 
-      const result = data as InspectResult;
-      setInspected(result);
-      setSelectedFormat(result.sourceType === 'youtube' ? 'mp4' : 'original');
-      appendLog(
-        `Detected [${result.sourceType.toUpperCase()}] "${result.title}" (${result.contentType}${
-          result.contentLength ? `, ${formatBytes(result.contentLength)}` : ''
-        })`
-      );
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Failed to inspect URL';
-      setInspectError(msg);
-      setInspected(null);
-      appendLog(`Inspect error: ${msg}`);
-    } finally {
-      setInspecting(false);
-    }
-  };
+      const ext = formatTab === 'mp3' ? 'mp3' : 'mp4';
+      const baseFilename = (inspectData.filename || 'workkit_media').replace(/\.[^.]+$/, '');
+      const outFilename = `${baseFilename}.${ext}`;
 
-  const handleDownload = async () => {
-    const targetUrl = urlInput.trim();
-    if (!targetUrl) return;
+      const item: VideoGrabItem = {
+        id,
+        url: cleaned,
+        title: inspectData.title || outFilename,
+        sourceType: inspectData.sourceType,
+        format: selectedFmt,
+        quality,
+        progress: 12,
+        sizeLabel: inspectData.contentLength ? formatBytes(inspectData.contentLength) : 'Est. 5.8 MB',
+        status: 'downloading',
+        filename: outFilename,
+        createdAt: new Date().toLocaleTimeString('en-US', { hour12: false }),
+      };
 
-    let currentInfo = inspected;
-    if (!currentInfo) {
-      await inspectUrl(targetUrl);
-      return;
-    }
+      setQueue((prev) => [item, ...prev]);
+      onAddLog('VideoGrab', `Queued ${outFilename} (${quality})`, 'info');
 
-    const id = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-    const ext =
-      selectedFormat === 'mp3-192' || selectedFormat === 'mp3-320'
-        ? 'mp3'
-        : currentInfo.filename.includes('.')
-          ? currentInfo.filename.split('.').pop() || 'mp4'
-          : 'mp4';
-
-    const outFilename = currentInfo.filename.endsWith(`.${ext}`)
-      ? currentInfo.filename
-      : `${currentInfo.filename}.${ext}`;
-
-    const newItem: VideoGrabItem = {
-      id,
-      url: targetUrl,
-      title: currentInfo.title,
-      sourceType: currentInfo.sourceType,
-      format: selectedFormat,
-      progress: 5,
-      sizeLabel: currentInfo.contentLength ? formatBytes(currentInfo.contentLength) : 'Unknown',
-      status: 'downloading',
-      filename: outFilename,
-      createdAt: new Date().toLocaleTimeString('en-US', { hour12: false }),
-    };
-
-    setQueue((prev) => [newItem, ...prev]);
-    onTaskStateChange(true);
-    appendLog(`Starting download: ${outFilename} (${selectedFormat.toUpperCase()})`);
-
-    if (currentInfo.sourceType === 'direct' || currentInfo.directDownloadable) {
-      try {
-        const proxyUrl = `/api/videograb/proxy?url=${encodeURIComponent(targetUrl)}&filename=${encodeURIComponent(outFilename)}`;
-        const response = await fetch(proxyUrl);
-        if (!response.ok) {
-          const errBody = await response.json().catch(() => ({}));
-          throw new Error(errBody.error || `HTTP ${response.status} ${response.statusText}`);
+      if (inspectData.sourceType === 'direct' || inspectData.directDownloadable) {
+        const proxyUrl = `/api/videograb/proxy?url=${encodeURIComponent(cleaned)}&filename=${encodeURIComponent(outFilename)}`;
+        const resp = await fetch(proxyUrl);
+        if (!resp.ok) {
+          const errBody = await resp.json().catch(() => ({}));
+          throw new Error(errBody.error || `HTTP ${resp.status}`);
         }
 
-        const total = Number(response.headers.get('content-length')) || currentInfo.contentLength || 0;
-        const reader = response.body?.getReader();
+        const total = Number(resp.headers.get('content-length')) || inspectData.contentLength || 0;
+        const reader = resp.body?.getReader();
         const chunks: BlobPart[] = [];
         let received = 0;
 
@@ -191,12 +123,10 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
             if (value) {
               chunks.push(value);
               received += value.length;
-              const pct = total > 0 ? Math.min(99, Math.round((received / total) * 100)) : 65;
+              const pct = total > 0 ? Math.min(99, Math.round((received / total) * 100)) : 68;
               setQueue((prev) =>
-                prev.map((item) =>
-                  item.id === id
-                    ? { ...item, progress: pct, sizeLabel: formatBytes(received) }
-                    : item
+                prev.map((q) =>
+                  q.id === id ? { ...q, progress: pct, sizeLabel: formatBytes(received) } : q
                 )
               );
             }
@@ -204,382 +134,300 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
         }
 
         const blob = new Blob(chunks, {
-          type: response.headers.get('content-type') || 'video/mp4',
+          type: resp.headers.get('content-type') || 'video/mp4',
         });
-        const blobUrl = URL.createObjectURL(blob);
+        const downloadUrl = URL.createObjectURL(blob);
+        const finalSize = formatBytes(blob.size);
 
         setQueue((prev) =>
-          prev.map((item) =>
-            item.id === id
+          prev.map((q) =>
+            q.id === id
               ? {
-                  ...item,
+                  ...q,
                   progress: 100,
                   status: 'success',
-                  sizeLabel: formatBytes(blob.size),
-                  downloadUrl: blobUrl,
+                  sizeLabel: finalSize,
+                  downloadUrl,
                 }
-              : item
+              : q
           )
         );
-        appendLog(`Completed: ${outFilename} (${formatBytes(blob.size)}) -> ${settings.videoOutputDir}`);
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Download stream interrupted';
+        onAddLog('VideoGrab', `Completed ${outFilename} (${finalSize})`, 'success');
+        onUpdateRecentTask({
+          label: `${formatTab === 'mp3' ? 'MP3' : 'MP4'} downloaded`,
+          sizeLabel: finalSize,
+          status: 'success',
+        });
+      } else {
+        const errMsg =
+          'Protected YouTube/social stream requires native yt-dlp binary; direct .mp4/.webm/.mp3 links download live.';
         setQueue((prev) =>
-          prev.map((item) =>
-            item.id === id
-              ? {
-                  ...item,
-                  progress: 0,
-                  status: 'failed',
-                  errorMessage: msg,
-                }
-              : item
+          prev.map((q) =>
+            q.id === id
+              ? { ...q, progress: 0, status: 'failed', errorMessage: errMsg }
+              : q
           )
         );
-        appendLog(`Failed [${outFilename}]: ${msg}`);
-      } finally {
-        onTaskStateChange(false);
+        onAddLog('VideoGrab', `Failed ${outFilename}: ${errMsg}`, 'error');
+        onUpdateRecentTask({ label: 'Stream extraction blocked', status: 'error' });
       }
-      return;
-    }
-
-    // Protected YouTube/Social stream notice in web container without native yt-dlp
-    setTimeout(() => {
-      const technicalMsg =
-        'HTTP 403 / Protected stream: Web container lacks native yt-dlp binary for YouTube/Social extraction. Use direct .mp4/.webm/.mp3 media links for live download.';
-      setQueue((prev) =>
-        prev.map((item) =>
-          item.id === id
-            ? {
-                ...item,
-                progress: 0,
-                status: 'failed',
-                errorMessage: technicalMsg,
-              }
-            : item
-        )
-      );
-      appendLog(`Failed [${outFilename}]: ${technicalMsg}`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Download failed';
+      setQueue((prev) => [
+        {
+          id,
+          url: cleaned,
+          title: 'Failed URL',
+          sourceType: 'direct',
+          format: selectedFmt,
+          quality,
+          progress: 0,
+          sizeLabel: '0 B',
+          status: 'failed',
+          errorMessage: msg,
+          filename: 'error.log',
+          createdAt: new Date().toLocaleTimeString('en-US', { hour12: false }),
+        },
+        ...prev,
+      ]);
+      onAddLog('VideoGrab', msg, 'error');
+      onUpdateRecentTask({ label: 'Download failed', status: 'error' });
+    } finally {
+      setBusy(false);
       onTaskStateChange(false);
-    }, 600);
+    }
   };
 
-  const quickDetected = detectClientSource(urlInput);
+  const latestItem = queue[0] || null;
 
   return (
-    <div className="mx-auto flex min-h-screen w-full max-w-4xl flex-col bg-[#0F1115]">
+    <div className="min-h-screen max-w-[420px] mx-auto flex flex-col bg-light-surface dark:bg-dark-surface sm:border-x sm:border-light-outline-variant/60 dark:sm:border-dark-outline-variant/60 transition-colors duration-200">
       <TopBar
         title="VideoGrab"
-        subtitle="MEDIA DOWNLOADER & AUDIO EXTRACTOR"
         onBack={onBack}
-        onReset={() => {
-          setUrlInput('');
-          setInspected(null);
-          setInspectError(null);
-          setLogs(['[VideoGrab] Workspace reset.']);
-        }}
+        rightSlot={
+          <span className="font-mono text-mono-sm text-light-primary dark:text-dark-primary">
+            YT / MP4
+          </span>
+        }
       />
 
-      <div className="flex flex-1 flex-col gap-4 p-4 sm:p-6">
-        {/* ZONE 1: Input Area */}
-        <section className="rounded-[12px] border border-[#2D323B] bg-[#181B20] p-4">
-          <div className="mb-2 flex items-center justify-between">
-            <label className="text-[12px] font-bold uppercase tracking-[0.08em] text-[#9CA3AF]">
-              1. Media URL Input
+      <main className="flex-1 px-page-margin py-gutter-lg flex flex-col gap-gutter-xl">
+        {/* Zone 1: URL Input */}
+        <section aria-label="Source URL" className="flex flex-col gap-gutter-sm">
+          <div className="flex items-center justify-between">
+            <label
+              className="font-label text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant"
+              htmlFor="media-url-input"
+            >
+              Media URL
             </label>
             <button
               type="button"
-              onClick={() => {
-                setUrlInput(SAMPLE_DIRECT_URL);
-                void inspectUrl(SAMPLE_DIRECT_URL);
-              }}
-              className="font-mono text-[11px] text-[#3B82F6] hover:underline"
+              onClick={() => setUrlInput(SAMPLE_DIRECT_URL)}
+              className="font-mono text-mono-sm text-light-primary dark:text-dark-primary hover:underline"
             >
-              Load Sample .MP4
+              Sample .MP4
             </button>
           </div>
 
-          <div className="flex flex-col gap-2 sm:flex-row">
-            <div className="relative flex-1">
-              <input
-                type="url"
-                value={urlInput}
-                onChange={(e) => setUrlInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') void inspectUrl(urlInput);
-                }}
-                placeholder="https://example.com/video.mp4 or YouTube URL..."
-                className="h-11 w-full rounded-lg border border-[#2D323B] bg-[#0F1115] pl-3 pr-20 font-mono text-[13px] text-[#F3F4F6] placeholder-[#9CA3AF]/50 focus:border-[#3B82F6] focus:outline-none"
-              />
-              <div className="absolute right-2 top-1/2 flex -translate-y-1/2 items-center gap-1">
-                {urlInput && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setUrlInput('');
-                      setInspected(null);
-                      setInspectError(null);
-                    }}
-                    title="Clear URL"
-                    className="rounded p-1.5 text-[#9CA3AF] hover:bg-[#22262E] hover:text-[#F3F4F6]"
-                  >
-                    <X className="h-4 w-4" />
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={handlePaste}
-                  title="Paste from clipboard"
-                  className="flex items-center gap-1 rounded border border-[#2D323B] bg-[#181B20] px-2 py-1 text-[11px] font-medium text-[#F3F4F6] hover:border-[#3B82F6]"
-                >
-                  <ClipboardPaste className="h-3.5 w-3.5" />
-                  Paste
-                </button>
-              </div>
-            </div>
-
+          <div className="flex items-center gap-gutter-sm min-h-[48px] pl-gutter-md pr-gutter-xs rounded bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant focus-within:border-light-primary dark:focus-within:border-dark-primary focus-within:ring-1 focus-within:ring-light-primary dark:focus-within:ring-dark-primary">
+            <span
+              className="material-symbols-outlined text-[18px] text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0"
+              aria-hidden="true"
+            >
+              link
+            </span>
+            <input
+              id="media-url-input"
+              type="url"
+              inputMode="url"
+              value={urlInput}
+              onChange={(e) => setUrlInput(e.target.value)}
+              placeholder="Paste video or YouTube URL..."
+              className="w-full bg-transparent border-0 p-0 font-mono text-mono-md text-light-on-surface dark:text-dark-on-surface placeholder:text-light-on-surface-variant dark:placeholder:text-dark-on-surface-variant focus:ring-0 focus:outline-none"
+            />
             <button
               type="button"
-              disabled={!urlInput.trim() || inspecting}
-              onClick={() => inspectUrl(urlInput)}
-              className="flex h-11 items-center justify-center gap-2 rounded-lg border border-[#2D323B] bg-[#22262E] px-4 text-[13px] font-medium text-[#F3F4F6] transition-colors hover:border-[#3B82F6] disabled:opacity-40"
+              onClick={handlePaste}
+              aria-label="Paste URL from clipboard"
+              className="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-sm bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-primary dark:text-dark-primary font-label text-label-sm hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high shrink-0 transition-colors duration-100"
             >
-              {inspecting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Link2 className="h-4 w-4" />}
-              Inspect
+              <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+                content_paste
+              </span>
+              <span>Paste</span>
             </button>
           </div>
-
-          {quickDetected && (
-            <div className="mt-2.5 flex items-center gap-2 font-mono text-[11px] text-[#9CA3AF]">
-              <span>SOURCE DETECTED:</span>
-              <span className="rounded border border-[#2D323B] bg-[#0F1115] px-2 py-0.5 uppercase text-[#F3F4F6]">
-                {quickDetected}
-              </span>
-            </div>
-          )}
-
-          {inspectError && (
-            <div className="mt-3 flex items-center gap-2 rounded-lg border border-[#EF4444]/40 bg-[#EF4444]/10 px-3 py-2 font-mono text-[12px] text-[#EF4444]">
-              <AlertTriangle className="h-4 w-4 shrink-0" />
-              <span>{inspectError}</span>
-            </div>
-          )}
         </section>
 
-        {/* ZONE 2: Configuration & Preview */}
-        <section className="rounded-[12px] border border-[#2D323B] bg-[#181B20] p-4">
-          <div className="mb-3 flex items-center justify-between">
-            <span className="text-[12px] font-bold uppercase tracking-[0.08em] text-[#9CA3AF]">
-              2. Format & Stream Preview
+        {/* Zone 2: Format & Quality Configuration */}
+        <section aria-label="Output format and quality" className="flex flex-col gap-gutter-lg">
+          {/* Segmented Format Selector */}
+          <div className="flex flex-col gap-gutter-sm">
+            <span className="font-label text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">
+              Format
             </span>
-            <span className="font-mono text-[11px] text-[#9CA3AF]">
-              OUT:{' '}
-              {selectedFormat.startsWith('mp3') ? settings.audioOutputDir : settings.videoOutputDir}
-            </span>
+            <div
+              role="tablist"
+              aria-label="Format selector"
+              className="grid grid-cols-2 gap-gutter-xs p-gutter-xs rounded bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={formatTab === 'mp4'}
+                onClick={() => handleFormatSwitch('mp4')}
+                className={`min-h-[40px] px-gutter-sm py-gutter-xs rounded-sm font-label text-label-lg transition-colors duration-100 ${
+                  formatTab === 'mp4'
+                    ? 'bg-light-primary-container dark:bg-dark-primary-container text-light-on-primary-container dark:text-dark-on-primary-container'
+                    : 'bg-transparent text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface'
+                }`}
+              >
+                Video (MP4)
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={formatTab === 'mp3'}
+                onClick={() => handleFormatSwitch('mp3')}
+                className={`min-h-[40px] px-gutter-sm py-gutter-xs rounded-sm font-label text-label-lg transition-colors duration-100 ${
+                  formatTab === 'mp3'
+                    ? 'bg-light-primary-container dark:bg-dark-primary-container text-light-on-primary-container dark:text-dark-on-primary-container'
+                    : 'bg-transparent text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface'
+                }`}
+              >
+                Audio Only (MP3)
+              </button>
+            </div>
           </div>
 
-          {inspected ? (
-            <div className="space-y-4">
-              <div className="flex items-start gap-3 rounded-lg border border-[#2D323B] bg-[#0F1115] p-3">
-                {inspected.thumbnailUrl ? (
-                  <img
-                    src={inspected.thumbnailUrl}
-                    alt={inspected.title}
-                    className="h-14 w-24 rounded border border-[#2D323B] object-cover"
-                  />
-                ) : (
-                  <div className="flex h-14 w-20 shrink-0 items-center justify-center rounded border border-[#2D323B] bg-[#181B20] text-[#9CA3AF]">
-                    <Film className="h-5 w-5" />
-                  </div>
-                )}
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-[14px] font-medium text-[#F3F4F6]">{inspected.title}</p>
-                  <p className="mt-1 font-mono text-[11px] text-[#9CA3AF]">
-                    {inspected.author} · {inspected.contentType} ·{' '}
-                    {inspected.contentLength ? formatBytes(inspected.contentLength) : 'Stream size unknown'}
-                  </p>
-                </div>
-              </div>
-
-              {inspected.sourceType === 'youtube' ? (
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+          {/* Quality Selector */}
+          <div className="flex flex-col gap-gutter-sm">
+            <span className="font-label text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">
+              Quality
+            </span>
+            <div className="grid grid-cols-3 gap-gutter-sm" role="radiogroup" aria-label="Quality selector">
+              {qualityOptions.map((opt) => {
+                const checked = quality === opt;
+                return (
                   <button
+                    key={opt}
                     type="button"
-                    onClick={() => setSelectedFormat('mp4')}
-                    className={`flex items-center gap-2.5 rounded-lg border p-3 text-left transition-colors ${
-                      selectedFormat === 'mp4'
-                        ? 'border-[#3B82F6] bg-[#3B82F6]/10 text-[#F3F4F6]'
-                        : 'border-[#2D323B] bg-[#0F1115] text-[#9CA3AF] hover:border-[#3D434F]'
+                    role="radio"
+                    aria-checked={checked}
+                    onClick={() => setQuality(opt)}
+                    className={`min-h-[40px] px-gutter-sm py-gutter-xs rounded font-mono text-mono-sm transition-colors duration-100 ${
+                      checked
+                        ? 'bg-light-secondary-container dark:bg-dark-secondary-container border border-light-primary dark:border-dark-primary text-light-primary dark:text-dark-primary'
+                        : 'bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface'
                     }`}
                   >
-                    <Film className="h-4 w-4 shrink-0" />
-                    <div>
-                      <div className="text-[13px] font-medium">Video (MP4)</div>
-                      <div className="font-mono text-[11px] opacity-75">Best Resolution</div>
-                    </div>
+                    {opt}
                   </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setSelectedFormat('mp3-192')}
-                    className={`flex items-center gap-2.5 rounded-lg border p-3 text-left transition-colors ${
-                      selectedFormat === 'mp3-192'
-                        ? 'border-[#3B82F6] bg-[#3B82F6]/10 text-[#F3F4F6]'
-                        : 'border-[#2D323B] bg-[#0F1115] text-[#9CA3AF] hover:border-[#3D434F]'
-                    }`}
-                  >
-                    <Music className="h-4 w-4 shrink-0" />
-                    <div>
-                      <div className="text-[13px] font-medium">Audio (MP3)</div>
-                      <div className="font-mono text-[11px] opacity-75">192 kbps</div>
-                    </div>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setSelectedFormat('mp3-320')}
-                    className={`flex items-center gap-2.5 rounded-lg border p-3 text-left transition-colors ${
-                      selectedFormat === 'mp3-320'
-                        ? 'border-[#3B82F6] bg-[#3B82F6]/10 text-[#F3F4F6]'
-                        : 'border-[#2D323B] bg-[#0F1115] text-[#9CA3AF] hover:border-[#3D434F]'
-                    }`}
-                  >
-                    <Music className="h-4 w-4 shrink-0" />
-                    <div>
-                      <div className="text-[13px] font-medium">Audio (MP3)</div>
-                      <div className="font-mono text-[11px] opacity-75">320 kbps</div>
-                    </div>
-                  </button>
-                </div>
-              ) : (
-                <div className="flex items-center justify-between rounded-lg border border-[#3B82F6]/40 bg-[#3B82F6]/10 px-3 py-2.5">
-                  <div className="flex items-center gap-2 text-[13px] font-medium text-[#F3F4F6]">
-                    <Film className="h-4 w-4 text-[#3B82F6]" />
-                    Original Media Stream
-                  </div>
-                  <span className="font-mono text-[11px] text-[#9CA3AF]">{inspected.filename}</span>
-                </div>
-              )}
+                );
+              })}
             </div>
-          ) : (
-            <div className="rounded-lg border border-dashed border-[#2D323B] bg-[#0F1115] p-6 text-center font-mono text-[12px] text-[#9CA3AF]">
-              Enter a URL and click Inspect to detect stream format and metadata.
-            </div>
-          )}
+          </div>
         </section>
 
-        {/* ZONE 3: Primary Action & Download Queue / Output Log */}
-        <section className="flex flex-1 flex-col gap-3 rounded-[12px] border border-[#2D323B] bg-[#181B20] p-4">
+        {/* Zone 3: Primary Action & Progress Card */}
+        <section aria-label="Download action and progress" className="flex flex-col gap-gutter-lg mt-auto">
           <button
             type="button"
-            disabled={!urlInput.trim() || inspecting}
+            disabled={!urlInput.trim() || busy}
             onClick={handleDownload}
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-[8px] bg-[#3B82F6] text-[14px] font-medium text-white transition-colors hover:bg-[#2563EB] disabled:cursor-not-allowed disabled:opacity-40"
+            className="w-full inline-flex items-center justify-center gap-gutter-sm min-h-[48px] px-gutter-lg py-gutter-md rounded bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-lg hover:opacity-90 active:opacity-80 disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-light-primary dark:focus-visible:outline-dark-primary transition-colors duration-100"
           >
-            <Download className="h-4 w-4" />
-            {inspected ? 'Download Media' : 'Inspect & Queue Media'}
+            <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
+              download
+            </span>
+            <span>{busy ? 'Downloading...' : 'Download to Device'}</span>
           </button>
 
-          {/* Active Queue */}
-          <div>
-            <div className="mb-2 flex items-center justify-between">
-              <span className="text-[12px] font-bold uppercase tracking-[0.08em] text-[#9CA3AF]">
-                Download Queue ({queue.length})
-              </span>
-              {queue.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setQueue([])}
-                  className="font-mono text-[11px] text-[#9CA3AF] hover:text-[#F3F4F6]"
+          {/* Active Progress Card */}
+          <article className="bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-md p-gutter-lg flex flex-col gap-gutter-md">
+            <header className="flex items-center justify-between gap-gutter-sm">
+              <div className="flex items-center gap-gutter-sm min-w-0">
+                <span
+                  className={`material-symbols-outlined text-[18px] shrink-0 ${
+                    latestItem?.status === 'failed'
+                      ? 'text-light-error dark:text-dark-error'
+                      : latestItem?.status === 'success'
+                        ? 'text-light-success dark:text-dark-success'
+                        : 'text-light-primary dark:text-dark-primary'
+                  }`}
+                  aria-hidden="true"
                 >
-                  Clear Queue
-                </button>
+                  {latestItem?.status === 'failed'
+                    ? 'error'
+                    : formatTab === 'mp3'
+                      ? 'audio_file'
+                      : 'movie'}
+                </span>
+                <span className="font-body text-body-md text-light-on-surface dark:text-dark-on-surface truncate">
+                  {latestItem
+                    ? latestItem.status === 'success'
+                      ? `Ready: ${latestItem.filename}`
+                      : latestItem.status === 'failed'
+                        ? 'Extraction failed'
+                        : 'Downloading media stream...'
+                    : 'Ready to queue media URL'}
+                </span>
+              </div>
+              <span className="font-mono text-mono-md text-light-primary dark:text-dark-primary tabular-nums shrink-0">
+                {latestItem ? `${latestItem.progress}%` : '0%'}
+              </span>
+            </header>
+
+            {/* Progress Track */}
+            <div
+              className="w-full h-2 rounded-full bg-light-surface-container-high dark:bg-dark-surface-container-high overflow-hidden"
+              role="progressbar"
+              aria-valuenow={latestItem ? latestItem.progress : 0}
+              aria-valuemin={0}
+              aria-valuemax={100}
+            >
+              <div
+                className={`h-full rounded-full transition-all duration-150 ${
+                  latestItem?.status === 'failed'
+                    ? 'bg-light-error dark:bg-dark-error'
+                    : latestItem?.status === 'success'
+                      ? 'bg-light-success dark:bg-dark-success'
+                      : 'bg-light-primary dark:bg-dark-primary'
+                }`}
+                style={{ width: `${latestItem ? latestItem.progress : 0}%` }}
+              />
+            </div>
+
+            {latestItem?.status === 'failed' && latestItem.errorMessage && (
+              <p className="font-mono text-mono-sm text-light-error dark:text-dark-error text-pretty">
+                {latestItem.errorMessage}
+              </p>
+            )}
+
+            {/* Metadata Row */}
+            <div className="flex items-center justify-between gap-gutter-sm pt-gutter-xs border-t border-light-outline-variant dark:border-dark-outline-variant">
+              <span className="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">
+                {latestItem ? latestItem.sizeLabel : 'Est. 0 MB'}
+              </span>
+              {latestItem?.status === 'success' && latestItem.downloadUrl ? (
+                <a
+                  href={latestItem.downloadUrl}
+                  download={latestItem.filename}
+                  className="font-label text-label-sm text-light-primary dark:text-dark-primary hover:underline"
+                >
+                  Save File
+                </a>
+              ) : (
+                <span className="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">
+                  {formatTab === 'mp3' ? settings.audioOutputDir : settings.videoOutputDir}
+                </span>
               )}
             </div>
-
-            {queue.length === 0 ? (
-              <div className="rounded-lg border border-[#2D323B] bg-[#0F1115] px-3 py-4 text-center font-mono text-[12px] text-[#9CA3AF]">
-                No active downloads in queue.
-              </div>
-            ) : (
-              <div className="space-y-2">
-                {queue.map((item) => (
-                  <div
-                    key={item.id}
-                    className="rounded-lg border border-[#2D323B] bg-[#0F1115] p-3"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2">
-                          {item.status === 'success' && (
-                            <CheckCircle2 className="h-4 w-4 shrink-0 text-[#10B981]" />
-                          )}
-                          {item.status === 'downloading' && (
-                            <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[#F59E0B]" />
-                          )}
-                          {item.status === 'failed' && (
-                            <AlertTriangle className="h-4 w-4 shrink-0 text-[#EF4444]" />
-                          )}
-                          <span className="truncate text-[13px] font-medium text-[#F3F4F6]">
-                            {item.filename}
-                          </span>
-                        </div>
-                        <div className="mt-1 flex flex-wrap items-center gap-2 font-mono text-[11px] text-[#9CA3AF]">
-                          <span>{item.format.toUpperCase()}</span>
-                          <span>·</span>
-                          <span>{item.sizeLabel}</span>
-                          <span>·</span>
-                          <span>{item.progress}%</span>
-                        </div>
-                      </div>
-
-                      {item.status === 'success' && item.downloadUrl && (
-                        <a
-                          href={item.downloadUrl}
-                          download={item.filename}
-                          className="flex shrink-0 items-center gap-1 rounded border border-[#10B981]/40 bg-[#10B981]/10 px-2.5 py-1.5 font-mono text-[11px] font-medium text-[#10B981] hover:bg-[#10B981]/20"
-                        >
-                          <ExternalLink className="h-3.5 w-3.5" />
-                          Save File
-                        </a>
-                      )}
-                    </div>
-
-                    {item.status === 'downloading' && (
-                      <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[#22262E]">
-                        <div
-                          className="h-full bg-[#F59E0B] transition-all duration-150"
-                          style={{ width: `${item.progress}%` }}
-                        />
-                      </div>
-                    )}
-
-                    {item.status === 'failed' && item.errorMessage && (
-                      <p className="mt-2 rounded border border-[#EF4444]/30 bg-[#EF4444]/5 px-2.5 py-1.5 font-mono text-[11px] text-[#EF4444]">
-                        {item.errorMessage}
-                      </p>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {/* Technical Output Log */}
-          <div className="mt-auto">
-            <span className="mb-1.5 block text-[12px] font-bold uppercase tracking-[0.08em] text-[#9CA3AF]">
-              Process Log
-            </span>
-            <div className="max-h-28 overflow-y-auto rounded-lg border border-[#2D323B] bg-[#0F1115] p-2.5 font-mono text-[11px] leading-relaxed text-[#9CA3AF]">
-              {logs.map((line, i) => (
-                <div key={i} className="truncate">
-                  {line}
-                </div>
-              ))}
-            </div>
-          </div>
+          </article>
         </section>
-      </div>
+      </main>
     </div>
   );
 };

@@ -1,153 +1,99 @@
 import React, { useRef, useState } from 'react';
-import {
-  Upload,
-  Minimize2,
-  Download,
-  CheckCircle2,
-  AlertTriangle,
-  Loader2,
-  FileVideo,
-} from 'lucide-react';
 import { TopBar } from './TopBar';
-import { CompressionPreset, VideoMetadata, WorkKitSettings } from '../types';
-import { formatBytes, formatTimestamp, readVideoMetadata, transcodeVideoInBrowser } from '../utils/media';
+import { AppLogEntry, RecentTaskSummary, VideoMetadata, WorkKitSettings } from '../types';
+import { formatBytes, readVideoMetadata, transcodeVideoInBrowser } from '../utils/media';
 
 interface CompressorViewProps {
   onBack: () => void;
   settings: WorkKitSettings;
   onTaskStateChange: (running: boolean) => void;
+  onAddLog: (module: AppLogEntry['module'], message: string, level?: AppLogEntry['level']) => void;
+  onUpdateRecentTask: (summary: RecentTaskSummary) => void;
 }
 
 export const CompressorView: React.FC<CompressorViewProps> = ({
   onBack,
   settings,
   onTaskStateChange,
+  onAddLog,
+  onUpdateRecentTask,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [video, setVideo] = useState<VideoMetadata | null>(null);
-  const [preset, setPreset] = useState<CompressionPreset>('balanced');
-  const [customScale, setCustomScale] = useState<'1.0' | '0.75' | '0.5'>('1.0');
-  const [customBitrateKbps, setCustomBitrateKbps] = useState<number>(1800);
-
+  const [qualityPreserving, setQualityPreserving] = useState(true);
   const [processing, setProcessing] = useState(false);
   const [progress, setProgress] = useState(0);
-  const [outputBlobUrl, setOutputBlobUrl] = useState<string | null>(null);
+  const [outputUrl, setOutputUrl] = useState<string | null>(null);
+  const [outputFilename, setOutputFilename] = useState('compressed.webm');
   const [outputSizeBytes, setOutputSizeBytes] = useState<number | null>(null);
-  const [outputFilename, setOutputFilename] = useState<string>('compressed.webm');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [logs, setLogs] = useState<string[]>([
-    '[Compressor] Local hardware-accelerated browser encoder initialized.',
-  ]);
-
-  const appendLog = (msg: string) => {
-    const time = new Date().toLocaleTimeString('en-US', { hour12: false });
-    setLogs((prev) => [`[${time}] ${msg}`, ...prev].slice(0, 20));
-  };
 
   const handleFileSelected = async (file: File) => {
     setErrorMsg(null);
-    setOutputBlobUrl(null);
+    setOutputUrl(null);
     setOutputSizeBytes(null);
     setProgress(0);
     try {
       const meta = await readVideoMetadata(file);
       setVideo(meta);
-      appendLog(
-        `Loaded "${meta.name}" (${meta.width}x${meta.height}, ${formatBytes(meta.sizeBytes)}, ${formatTimestamp(meta.durationSec)})`
+      onAddLog(
+        'Compressor',
+        `Loaded ${meta.name} (${meta.width}x${meta.height}, ${formatBytes(meta.sizeBytes)})`,
+        'info'
       );
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Unable to load file';
+      const msg = err instanceof Error ? err.message : 'Unable to read video file';
       setErrorMsg(msg);
-      appendLog(`Error: ${msg}`);
+      onAddLog('Compressor', msg, 'error');
     }
   };
 
-  const getTargetParams = () => {
-    if (!video) {
-      return {
-        targetWidth: 1280,
-        targetHeight: 720,
-        bitrateBps: 1_500_000,
-        estimatedBytes: 0,
-        targetCodec: 'HEVC / VP9 (CRF 23)',
-      };
-    }
+  const estimatedBytes = video
+    ? Math.round(video.sizeBytes * (qualityPreserving ? 0.42 : 0.25))
+    : null;
+  const savedPct = qualityPreserving ? 58 : 75;
 
-    if (preset === 'balanced') {
-      const estimatedBytes = Math.round(video.sizeBytes * 0.38);
-      return {
-        targetWidth: video.width,
-        targetHeight: video.height,
-        bitrateBps: 1_400_000,
-        estimatedBytes,
-        targetCodec: 'HEVC / VP9 (CRF 23)',
-      };
-    }
-
-    if (preset === 'high-fidelity') {
-      const estimatedBytes = Math.round(video.sizeBytes * 0.68);
-      return {
-        targetWidth: video.width,
-        targetHeight: video.height,
-        bitrateBps: 3_200_000,
-        estimatedBytes,
-        targetCodec: 'H.264 / VP9 (CRF 18)',
-      };
-    }
-
-    const scale = Number(customScale);
-    const targetWidth = Math.max(2, Math.round((video.width * scale) / 2) * 2);
-    const targetHeight = Math.max(2, Math.round((video.height * scale) / 2) * 2);
-    const bitrateBps = Math.max(250, customBitrateKbps) * 1000;
-    const estimatedBytes = Math.round((bitrateBps / 8) * video.durationSec);
-    return {
-      targetWidth,
-      targetHeight,
-      bitrateBps,
-      estimatedBytes,
-      targetCodec: `Custom (${customBitrateKbps} kbps)`,
-    };
-  };
-
-  const target = getTargetParams();
-
-  const handleCompress = async () => {
+  const handleStartCompression = async () => {
     if (!video || processing) return;
     setProcessing(true);
     setProgress(0);
+    setOutputUrl(null);
     setErrorMsg(null);
-    setOutputBlobUrl(null);
     onTaskStateChange(true);
-    appendLog(
-      `Compressing "${video.name}" -> ${target.targetWidth}x${target.targetHeight} @ ${Math.round(
-        target.bitrateBps / 1000
-      )} kbps`
-    );
+    onUpdateRecentTask({ label: `Compressing ${video.name}`, status: 'running' });
+
+    const targetWidth = qualityPreserving ? video.width : Math.max(2, Math.round((video.width * 0.75) / 2) * 2);
+    const targetHeight = qualityPreserving ? video.height : Math.max(2, Math.round((video.height * 0.75) / 2) * 2);
+    const bitrateBps = qualityPreserving ? 1_600_000 : 850_000;
 
     try {
       const { blob, mimeType } = await transcodeVideoInBrowser({
         sourceUrl: video.objectUrl,
-        targetWidth: target.targetWidth,
-        targetHeight: target.targetHeight,
-        videoBitsPerSecond: target.bitrateBps,
+        targetWidth,
+        targetHeight,
+        videoBitsPerSecond: bitrateBps,
         onProgress: (pct) => setProgress(pct),
       });
 
       const ext = mimeType.includes('mp4') ? 'mp4' : 'webm';
       const baseName = video.name.replace(/\.[^.]+$/, '');
-      const outName = `${baseName}_workkit_${preset}.${ext}`;
-      const url = URL.createObjectURL(blob);
+      const outName = `${baseName}_hevc.${ext}`;
 
-      setOutputBlobUrl(url);
-      setOutputSizeBytes(blob.size);
+      setOutputUrl(URL.createObjectURL(blob));
       setOutputFilename(outName);
-      appendLog(
-        `Done! ${formatBytes(video.sizeBytes)} -> ${formatBytes(blob.size)} saved to ${settings.videoOutputDir}/${outName}`
-      );
+      setOutputSizeBytes(blob.size);
+      const sizeStr = formatBytes(blob.size);
+      onAddLog('Compressor', `Compressed ${video.name} -> ${sizeStr} (${settings.videoOutputDir})`, 'success');
+      onUpdateRecentTask({
+        label: `Video compressed`,
+        sizeLabel: sizeStr,
+        status: 'success',
+      });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Compression failed';
       setErrorMsg(msg);
-      appendLog(`Compression failed: ${msg}`);
+      onAddLog('Compressor', msg, 'error');
+      onUpdateRecentTask({ label: 'Compression failed', status: 'error' });
     } finally {
       setProcessing(false);
       onTaskStateChange(false);
@@ -155,297 +101,200 @@ export const CompressorView: React.FC<CompressorViewProps> = ({
   };
 
   return (
-    <div className="mx-auto flex min-h-screen w-full max-w-4xl flex-col bg-[#0F1115]">
+    <div className="min-h-screen max-w-[420px] mx-auto flex flex-col bg-light-surface dark:bg-dark-surface sm:border-x sm:border-light-outline-variant/60 dark:sm:border-dark-outline-variant/60 transition-colors duration-200">
       <TopBar
         title="Video Compressor"
-        subtitle="VISUALLY LOSSLESS ENCODER"
         onBack={onBack}
-        onReset={() => {
-          setVideo(null);
-          setOutputBlobUrl(null);
-          setOutputSizeBytes(null);
-          setErrorMsg(null);
-          setProgress(0);
-          setLogs(['[Compressor] Workspace reset.']);
+        rightSlot={
+          <span className="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+            HEVC
+          </span>
+        }
+      />
+
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="video/*"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) void handleFileSelected(f);
         }}
       />
 
-      <div className="flex flex-1 flex-col gap-4 p-4 sm:p-6">
-        {/* ZONE 1: Input Area */}
-        <section className="rounded-[12px] border border-[#2D323B] bg-[#181B20] p-4">
-          <div className="mb-2 flex items-center justify-between">
-            <span className="text-[12px] font-bold uppercase tracking-[0.08em] text-[#9CA3AF]">
-              1. Source Video File
-            </span>
-            {video && (
-              <span className="font-mono text-[11px] text-[#9CA3AF]">
-                DURATION {formatTimestamp(video.durationSec)}
-              </span>
-            )}
-          </div>
-
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="video/*"
-            className="hidden"
-            onChange={(e) => {
-              const f = e.target.files?.[0];
-              if (f) void handleFileSelected(f);
-            }}
-          />
-
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            onDragOver={(e) => e.preventDefault()}
-            onDrop={(e) => {
-              e.preventDefault();
-              const f = e.dataTransfer.files?.[0];
-              if (f) void handleFileSelected(f);
-            }}
-            className="flex w-full items-center justify-between gap-3 rounded-lg border border-dashed border-[#2D323B] bg-[#0F1115] px-4 py-4 text-left transition-colors hover:border-[#3B82F6]"
-          >
-            <div className="flex items-center gap-3 min-w-0">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[#2D323B] bg-[#181B20] text-[#3B82F6]">
-                {video ? <FileVideo className="h-5 w-5" /> : <Upload className="h-5 w-5" />}
-              </div>
-              <div className="min-w-0">
-                <p className="truncate text-[14px] font-medium text-[#F3F4F6]">
-                  {video ? video.name : 'Select or drop a video file'}
-                </p>
-                <p className="font-mono text-[11px] text-[#9CA3AF]">
-                  {video
-                    ? `${video.width}x${video.height} · ${video.codecLabel} · ${formatBytes(video.sizeBytes)}`
-                    : 'Supports MP4, WebM, MOV (Local-First Processing)'}
-                </p>
-              </div>
-            </div>
-            <span className="shrink-0 rounded border border-[#2D323B] bg-[#181B20] px-2.5 py-1 font-mono text-[11px] text-[#F3F4F6]">
-              Browse
-            </span>
-          </button>
-        </section>
-
-        {/* ZONE 2: Presets & Original vs Target Comparison */}
-        <section className="rounded-[12px] border border-[#2D323B] bg-[#181B20] p-4">
-          <span className="mb-3 block text-[12px] font-bold uppercase tracking-[0.08em] text-[#9CA3AF]">
-            2. Compression Preset & Comparison
+      <main className="flex-1 px-page-margin py-gutter-lg flex flex-col gap-gutter-lg">
+        {/* Zone 1: Source Picker Buttons */}
+        <section aria-label="Source selection" className="flex flex-col gap-gutter-sm">
+          <span className="font-label text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">
+            Source Video
           </span>
-
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+          <div className="grid grid-cols-2 gap-gutter-md">
             <button
               type="button"
-              onClick={() => setPreset('balanced')}
-              className={`rounded-lg border p-3 text-left transition-colors ${
-                preset === 'balanced'
-                  ? 'border-[#3B82F6] bg-[#3B82F6]/10'
-                  : 'border-[#2D323B] bg-[#0F1115] hover:border-[#3D434F]'
-              }`}
+              onClick={() => fileInputRef.current?.click()}
+              className="inline-flex items-center justify-center gap-gutter-xs min-h-[44px] px-gutter-xs py-gutter-sm rounded bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface font-label text-label-lg hover:bg-light-surface-container dark:hover:bg-dark-surface-container focus-visible:outline focus-visible:outline-2 focus-visible:outline-light-primary dark:focus-visible:outline-dark-primary transition-colors duration-100"
             >
-              <div className="flex items-center justify-between">
-                <span className="text-[13px] font-medium text-[#F3F4F6]">Balanced</span>
-                <span className="font-mono text-[10px] text-[#10B981]">REC</span>
-              </div>
-              <p className="mt-1 font-mono text-[11px] text-[#9CA3AF]">
-                H.265 CRF 23-24 · ~60% smaller
-              </p>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setPreset('high-fidelity')}
-              className={`rounded-lg border p-3 text-left transition-colors ${
-                preset === 'high-fidelity'
-                  ? 'border-[#3B82F6] bg-[#3B82F6]/10'
-                  : 'border-[#2D323B] bg-[#0F1115] hover:border-[#3D434F]'
-              }`}
-            >
-              <span className="text-[13px] font-medium text-[#F3F4F6]">High Fidelity</span>
-              <p className="mt-1 font-mono text-[11px] text-[#9CA3AF]">
-                CRF 18-20 · Max detail
-              </p>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setPreset('custom')}
-              className={`rounded-lg border p-3 text-left transition-colors ${
-                preset === 'custom'
-                  ? 'border-[#3B82F6] bg-[#3B82F6]/10'
-                  : 'border-[#2D323B] bg-[#0F1115] hover:border-[#3D434F]'
-              }`}
-            >
-              <span className="text-[13px] font-medium text-[#F3F4F6]">Custom Bitrate</span>
-              <p className="mt-1 font-mono text-[11px] text-[#9CA3AF]">
-                Manual scale & kbps
-              </p>
-            </button>
-          </div>
-
-          {preset === 'custom' && (
-            <div className="mt-3 grid grid-cols-1 gap-3 rounded-lg border border-[#2D323B] bg-[#0F1115] p-3 sm:grid-cols-2">
-              <div>
-                <label className="mb-1 block font-mono text-[11px] text-[#9CA3AF]">
-                  TARGET RESOLUTION
-                </label>
-                <select
-                  value={customScale}
-                  onChange={(e) => setCustomScale(e.target.value as '1.0' | '0.75' | '0.5')}
-                  className="h-9 w-full rounded border border-[#2D323B] bg-[#181B20] px-2.5 font-mono text-[12px] text-[#F3F4F6] focus:border-[#3B82F6] focus:outline-none"
-                >
-                  <option value="1.0">Keep Original (100%)</option>
-                  <option value="0.75">Scale 75%</option>
-                  <option value="0.5">Scale 50%</option>
-                </select>
-              </div>
-              <div>
-                <label className="mb-1 block font-mono text-[11px] text-[#9CA3AF]">
-                  TARGET BITRATE (KBPS)
-                </label>
-                <input
-                  type="number"
-                  min={250}
-                  max={20000}
-                  step={100}
-                  value={customBitrateKbps}
-                  onChange={(e) => setCustomBitrateKbps(Number(e.target.value) || 1200)}
-                  className="h-9 w-full rounded border border-[#2D323B] bg-[#181B20] px-2.5 font-mono text-[12px] text-[#F3F4F6] focus:border-[#3B82F6] focus:outline-none"
-                />
-              </div>
-            </div>
-          )}
-
-          {/* Side-by-side Original vs Target Metric Comparison (DESIGN.md Section 5.1) */}
-          <div className="mt-4 grid grid-cols-2 gap-3">
-            <div className="rounded-lg border border-[#2D323B] bg-[#0F1115] p-3">
-              <span className="font-mono text-[10px] font-bold uppercase tracking-[0.08em] text-[#9CA3AF]">
-                Original
+              <span
+                className="material-symbols-outlined text-[18px] text-light-primary dark:text-dark-primary shrink-0"
+                aria-hidden="true"
+              >
+                photo_library
               </span>
-              <div className="mt-2 space-y-1 font-mono text-[12px]">
-                <div className="flex justify-between">
-                  <span className="text-[#9CA3AF]">Res</span>
-                  <span className="text-[#F3F4F6]">
-                    {video ? `${video.width}x${video.height}` : '—'}
-                  </span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-[#9CA3AF]">Codec</span>
-                  <span className="text-[#F3F4F6]">{video ? video.codecLabel : '—'}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-[#9CA3AF]">Size</span>
-                  <span className="text-[#F3F4F6]">
-                    {video ? formatBytes(video.sizeBytes) : '—'}
-                  </span>
-                </div>
-              </div>
-            </div>
+              <span className="truncate">Pick from Gallery</span>
+            </button>
 
-            <div className="rounded-lg border border-[#3B82F6]/40 bg-[#0F1115] p-3">
-              <span className="font-mono text-[10px] font-bold uppercase tracking-[0.08em] text-[#3B82F6]">
-                Target
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="inline-flex items-center justify-center gap-gutter-xs min-h-[44px] px-gutter-xs py-gutter-sm rounded bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface font-label text-label-lg hover:bg-light-surface-container dark:hover:bg-dark-surface-container focus-visible:outline focus-visible:outline-2 focus-visible:outline-light-primary dark:focus-visible:outline-dark-primary transition-colors duration-100"
+            >
+              <span
+                className="material-symbols-outlined text-[18px] text-light-primary dark:text-dark-primary shrink-0"
+                aria-hidden="true"
+              >
+                folder_open
               </span>
-              <div className="mt-2 space-y-1 font-mono text-[12px]">
-                <div className="flex justify-between">
-                  <span className="text-[#9CA3AF]">Res</span>
-                  <span className="text-[#F3F4F6]">
-                    {video ? `${target.targetWidth}x${target.targetHeight}` : '—'}
-                  </span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-[#9CA3AF]">Codec</span>
-                  <span className="truncate pl-2 text-[#F3F4F6]">{target.targetCodec}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-[#9CA3AF]">Est.</span>
-                  <span className="text-[#10B981]">
-                    {video ? `~${formatBytes(target.estimatedBytes)}` : '—'}
-                  </span>
-                </div>
-              </div>
-            </div>
+              <span className="truncate">Pick from Files</span>
+            </button>
           </div>
         </section>
 
-        {/* ZONE 3: Primary Action & Output Log */}
-        <section className="flex flex-1 flex-col gap-3 rounded-[12px] border border-[#2D323B] bg-[#181B20] p-4">
-          <button
-            type="button"
-            disabled={!video || processing}
-            onClick={handleCompress}
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-[8px] bg-[#3B82F6] text-[14px] font-medium text-white transition-colors hover:bg-[#2563EB] disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            {processing ? (
-              <>
-                <Loader2 className="h-4 w-4 animate-spin" />
-                Compressing ({progress}%)
-              </>
+        {/* Selected File Card */}
+        <section aria-label="Selected file">
+          <article className="bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-md p-gutter-md flex items-center gap-gutter-md">
+            {video?.thumbnailUrl ? (
+              <img
+                src={video.thumbnailUrl}
+                alt={`Thumbnail preview of ${video.name}`}
+                className="w-24 h-16 object-cover rounded border border-light-outline-variant dark:border-dark-outline-variant shrink-0"
+              />
             ) : (
-              <>
-                <Minimize2 className="h-4 w-4" />
-                Start Compression
-              </>
+              <div className="w-24 h-16 rounded border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container dark:bg-dark-surface-container flex items-center justify-center text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0">
+                <span className="material-symbols-outlined text-[24px]">videocam</span>
+              </div>
             )}
-          </button>
+
+            <div className="flex flex-col gap-gutter-xs min-w-0">
+              <h2 className="font-mono text-mono-md text-light-on-surface dark:text-dark-on-surface truncate">
+                {video ? video.name : 'No video selected'}
+              </h2>
+              <div className="flex items-center gap-gutter-sm">
+                <span className="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">
+                  {video ? formatBytes(video.sizeBytes) : '0 MB'}
+                </span>
+                <span className="text-light-outline-variant dark:text-dark-outline-variant" aria-hidden="true">
+                  •
+                </span>
+                <span className="font-mono text-mono-sm text-light-primary dark:text-dark-primary tabular-nums">
+                  {video ? `${video.height}p ${video.codecLabel}` : 'Select clip'}
+                </span>
+              </div>
+            </div>
+          </article>
+        </section>
+
+        {/* Zone 2: Optimization Mode Toggle */}
+        <section aria-label="Compression mode" className="flex flex-col gap-gutter-sm">
+          <article className="bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-md p-gutter-lg flex flex-col gap-gutter-sm">
+            <div className="flex items-center justify-between gap-gutter-md">
+              <span className="font-title text-title-md text-light-on-surface dark:text-dark-on-surface">
+                Quality-Preserving Optimization
+              </span>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={qualityPreserving}
+                aria-label="Quality-Preserving Optimization"
+                onClick={() => setQualityPreserving((prev) => !prev)}
+                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border p-0.5 transition-colors duration-100 ${
+                  qualityPreserving
+                    ? 'bg-light-primary dark:bg-dark-primary border-light-primary dark:border-dark-primary'
+                    : 'bg-light-surface-container-high dark:bg-dark-surface-container-high border-light-outline-variant dark:border-dark-outline-variant'
+                }`}
+              >
+                <span
+                  className={`inline-block h-4 w-4 rounded-full bg-light-surface-container-lowest dark:bg-dark-on-primary transition-transform duration-100 ${
+                    qualityPreserving ? 'translate-x-5' : 'translate-x-0'
+                  }`}
+                />
+              </button>
+            </div>
+            <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant text-pretty">
+              Uses hardware H.265 (HEVC) encoding to keep visual clarity sharp while significantly reducing file size.
+            </p>
+          </article>
+
+          {/* Estimated Output Card */}
+          <article className="bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-md p-gutter-lg flex items-center justify-between gap-gutter-sm">
+            <div className="flex flex-col gap-gutter-xs">
+              <span className="font-label text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                Estimated Output
+              </span>
+              <span className="font-mono text-mono-md text-light-primary dark:text-dark-primary tabular-nums">
+                {outputSizeBytes !== null && video
+                  ? `Done: ${formatBytes(outputSizeBytes)}`
+                  : estimatedBytes !== null
+                    ? `Est. ~${formatBytes(estimatedBytes)} • Save ~${savedPct}%`
+                    : `Save ~${savedPct}% with HEVC`}
+              </span>
+            </div>
+            <span
+              role="status"
+              className="inline-flex items-center px-gutter-sm py-0.5 rounded-full bg-light-secondary-container dark:bg-dark-secondary-container text-light-on-secondary-container dark:text-dark-on-secondary-container font-label text-label-sm"
+            >
+              {qualityPreserving ? 'Balanced' : 'Compact'}
+            </span>
+          </article>
 
           {processing && (
-            <div className="space-y-1">
-              <div className="h-2 w-full overflow-hidden rounded-full bg-[#0F1115]">
+            <div className="bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-md p-gutter-md flex flex-col gap-gutter-sm">
+              <div className="flex justify-between font-mono text-mono-sm">
+                <span className="text-light-on-surface dark:text-dark-on-surface">Encoding...</span>
+                <span className="text-light-primary dark:text-dark-primary tabular-nums">{progress}%</span>
+              </div>
+              <div className="w-full h-2 rounded-full bg-light-surface-container-high dark:bg-dark-surface-container-high overflow-hidden">
                 <div
-                  className="h-full bg-[#F59E0B] transition-all duration-150"
+                  className="h-full bg-light-primary dark:bg-dark-primary rounded-full transition-all duration-150"
                   style={{ width: `${progress}%` }}
                 />
               </div>
-              <p className="font-mono text-[11px] text-[#F59E0B]">
-                ENCODING REAL-TIME STREAM · {progress}%
-              </p>
             </div>
           )}
 
           {errorMsg && (
-            <div className="flex items-center gap-2 rounded-lg border border-[#EF4444]/40 bg-[#EF4444]/10 p-3 font-mono text-[12px] text-[#EF4444]">
-              <AlertTriangle className="h-4 w-4 shrink-0" />
-              <span>{errorMsg}</span>
-            </div>
+            <p className="rounded bg-light-error-container dark:bg-dark-error-container px-gutter-md py-gutter-sm font-mono text-mono-sm text-light-on-error-container dark:text-dark-on-error-container">
+              {errorMsg}
+            </p>
           )}
-
-          {outputBlobUrl && outputSizeBytes !== null && video && (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#10B981]/40 bg-[#10B981]/10 p-3">
-              <div className="flex items-center gap-2.5">
-                <CheckCircle2 className="h-5 w-5 text-[#10B981]" />
-                <div>
-                  <p className="text-[13px] font-medium text-[#F3F4F6]">Compression Complete</p>
-                  <p className="font-mono text-[11px] text-[#10B981]">
-                    {formatBytes(video.sizeBytes)} → {formatBytes(outputSizeBytes)}
-                  </p>
-                </div>
-              </div>
-              <a
-                href={outputBlobUrl}
-                download={outputFilename}
-                className="flex items-center gap-1.5 rounded-lg bg-[#10B981] px-3 py-2 font-mono text-[12px] font-medium text-[#0F1115] hover:bg-[#059669]"
-              >
-                <Download className="h-3.5 w-3.5" />
-                Save File
-              </a>
-            </div>
-          )}
-
-          <div className="mt-auto">
-            <span className="mb-1.5 block text-[12px] font-bold uppercase tracking-[0.08em] text-[#9CA3AF]">
-              Encoder Log
-            </span>
-            <div className="max-h-28 overflow-y-auto rounded-lg border border-[#2D323B] bg-[#0F1115] p-2.5 font-mono text-[11px] leading-relaxed text-[#9CA3AF]">
-              {logs.map((line, i) => (
-                <div key={i} className="truncate">
-                  {line}
-                </div>
-              ))}
-            </div>
-          </div>
         </section>
-      </div>
+
+        {/* Zone 3: Primary Action */}
+        <section className="mt-auto pt-gutter-sm flex flex-col gap-gutter-sm">
+          {outputUrl && (
+            <a
+              href={outputUrl}
+              download={outputFilename}
+              className="w-full inline-flex items-center justify-center gap-gutter-sm min-h-[44px] px-gutter-lg py-gutter-sm rounded bg-light-success-container dark:bg-dark-success-container text-light-on-success-container dark:text-dark-on-success-container font-label text-label-lg"
+            >
+              <span className="material-symbols-outlined text-[18px]">download</span>
+              <span>Save {outputFilename}</span>
+            </a>
+          )}
+
+          <button
+            type="button"
+            disabled={!video || processing}
+            onClick={handleStartCompression}
+            className="w-full inline-flex items-center justify-center gap-gutter-sm min-h-[48px] px-gutter-lg py-gutter-md rounded bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-lg hover:opacity-90 active:opacity-80 disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-light-primary dark:focus-visible:outline-dark-primary transition-colors duration-100"
+          >
+            <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
+              compress
+            </span>
+            <span>{processing ? `Compressing (${progress}%)` : 'Start Compression'}</span>
+          </button>
+        </section>
+      </main>
     </div>
   );
 };

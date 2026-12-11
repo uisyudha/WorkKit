@@ -1,150 +1,423 @@
 import React from 'react';
-import { Download, Minimize2, Scissors, Activity, Settings, ArrowUpRight } from 'lucide-react';
-import { ActiveTaskMap, ToolId } from '../types';
+import {
+  ActiveTaskMap,
+  AppLogEntry,
+  HomeTab,
+  RecentTaskSummary,
+  ToolId,
+  VideoGrabItem,
+} from '../types';
 
 interface DashboardGridProps {
+  activeTab: HomeTab;
+  onChangeTab: (tab: HomeTab) => void;
   onSelectTool: (tool: ToolId) => void;
   onOpenSettings: () => void;
+  isDark: boolean;
+  onToggleTheme: () => void;
   activeTasks: ActiveTaskMap;
+  recentTask: RecentTaskSummary;
+  queue: VideoGrabItem[];
+  onClearQueue: () => void;
+  logs: AppLogEntry[];
+  onClearLogs: () => void;
 }
 
 interface ToolCardDef {
   id: ToolId;
   title: string;
   description: string;
-  meta: string;
-  icon: React.ComponentType<{ className?: string }>;
+  icon: string;
+  badgeText: string;
+  badgeVariant: 'accent' | 'neutral' | 'outline-accent';
 }
 
 const TOOLS: ToolCardDef[] = [
   {
     id: 'videograb',
     title: 'VideoGrab',
-    description: 'URL to MP4 / MP3',
-    meta: 'MEDIA DOWNLOADER',
-    icon: Download,
+    description: 'URL download & YT to MP3',
+    icon: 'download',
+    badgeText: 'Ready',
+    badgeVariant: 'accent',
   },
   {
     id: 'compressor',
-    title: 'Compressor',
-    description: 'Visually lossless shrink',
-    meta: 'H.265 / CRF PRESETS',
-    icon: Minimize2,
+    title: 'Video Compressor',
+    description: 'Optimum size, quality kept',
+    icon: 'compress',
+    badgeText: 'Local',
+    badgeVariant: 'neutral',
   },
   {
     id: 'editor',
     title: 'Video Editor',
-    description: 'Fast trim & clip merge',
-    meta: 'TIMELINE WORKSPACE',
-    icon: Scissors,
+    description: 'Trim & merge clips',
+    icon: 'content_cut',
+    badgeText: 'Local',
+    badgeVariant: 'neutral',
   },
   {
     id: 'health-api',
-    title: 'Health API',
-    description: 'BPJS & SatuSehat client',
-    meta: 'HMAC + LZ-STRING',
-    icon: Activity,
+    title: 'BPJS & SATUSEHAT',
+    description: 'API query & payload check',
+    icon: 'api',
+    badgeText: 'Modular',
+    badgeVariant: 'outline-accent',
   },
 ];
 
 export const DashboardGrid: React.FC<DashboardGridProps> = ({
+  activeTab,
+  onChangeTab,
   onSelectTool,
   onOpenSettings,
+  isDark,
+  onToggleTheme,
   activeTasks,
+  recentTask,
+  queue,
+  onClearQueue,
+  logs,
+  onClearLogs,
 }) => {
   return (
-    <div className="mx-auto flex min-h-screen w-full max-w-4xl flex-col px-4 py-4 sm:px-6 sm:py-6">
-      {/* Header: App name on left, Settings icon on right */}
-      <header className="mb-6 flex items-center justify-between border-b border-[#2D323B] pb-4">
-        <div className="flex items-center gap-3">
-          <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#2D323B] bg-[#181B20] font-mono text-sm font-bold text-[#3B82F6]">
-            WK
+    <div className="min-h-screen max-w-[420px] mx-auto flex flex-col bg-light-surface dark:bg-dark-surface sm:border-x sm:border-light-outline-variant/60 dark:sm:border-dark-outline-variant/60 transition-colors duration-200">
+      {/* Top Header */}
+      <header className="px-page-margin pt-gutter-lg pb-gutter-md flex items-center justify-between gap-gutter-sm border-b border-light-outline-variant dark:border-dark-outline-variant">
+        <div className="flex items-center gap-gutter-sm min-w-0">
+          <div className="w-8 h-8 rounded bg-light-secondary-container dark:bg-dark-secondary-container border border-light-outline-variant dark:border-dark-outline-variant flex items-center justify-center text-light-primary dark:text-dark-primary shrink-0">
+            <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+              terminal
+            </span>
           </div>
-          <div>
-            <h1 className="text-[20px] font-semibold tracking-[-0.015em] text-[#F3F4F6]">
-              WorkKit
-            </h1>
-            <p className="font-mono text-[11px] uppercase tracking-[0.08em] text-[#9CA3AF]">
-              Modular Utility Suite · v1.0.0
-            </p>
-          </div>
+          <h1 className="font-headline text-headline-lg-mobile text-light-on-surface dark:text-dark-on-surface truncate">
+            WorkBench
+          </h1>
+          <span
+            role="status"
+            className="inline-flex items-center gap-gutter-xs px-gutter-sm py-0.5 rounded-full bg-light-success-container dark:bg-dark-success-container text-light-on-success-container dark:text-dark-on-success-container font-label text-label-sm shrink-0"
+          >
+            <span
+              className="w-1.5 h-1.5 rounded-full bg-light-success dark:bg-dark-success"
+              aria-hidden="true"
+            />
+            <span>Local Ready</span>
+          </span>
         </div>
 
-        <button
-          type="button"
-          onClick={onOpenSettings}
-          aria-label="Open Settings"
-          className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#2D323B] bg-[#181B20] text-[#9CA3AF] transition-colors hover:border-[#3B82F6] hover:bg-[#22262E] hover:text-[#F3F4F6]"
-        >
-          <Settings className="h-4 w-4" />
-        </button>
+        {/* Instant Theme Toggle & Settings/Logs Shortcut */}
+        <div className="flex items-center gap-gutter-xs shrink-0">
+          <button
+            type="button"
+            onClick={onToggleTheme}
+            aria-label="Toggle dark mode"
+            className="inline-flex items-center justify-center w-9 h-9 rounded bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition-colors duration-100"
+          >
+            <span className="material-symbols-outlined text-[18px]">
+              {isDark ? 'light_mode' : 'dark_mode'}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            aria-label="Open settings"
+            className="inline-flex items-center justify-center w-9 h-9 rounded bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface transition-colors duration-100"
+          >
+            <span className="material-symbols-outlined text-[18px]">settings</span>
+          </button>
+        </div>
       </header>
 
-      {/* Section Header */}
-      <div className="mb-3 flex items-center justify-between">
-        <span className="text-[12px] font-bold uppercase tracking-[0.08em] text-[#9CA3AF]">
-          Active Modules
-        </span>
-        <span className="font-mono text-[11px] text-[#9CA3AF]">
-          {Object.values(activeTasks).filter(Boolean).length} RUNNING
-        </span>
-      </div>
-
-      {/* 2-Column Bento Grid (12px gap) */}
-      <main className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        {TOOLS.map((tool) => {
-          const Icon = tool.icon;
-          const isRunning = activeTasks[tool.id];
-
-          return (
-            <button
-              key={tool.id}
-              type="button"
-              onClick={() => onSelectTool(tool.id)}
-              className="group relative flex flex-col justify-between rounded-[12px] border border-[#2D323B] bg-[#181B20] p-4 text-left transition-colors hover:border-[#3B82F6]/70 hover:bg-[#22262E] focus:outline-none focus:ring-1 focus:ring-[#3B82F6]"
-            >
-              {/* Top row: Monochromatic 24dp icon top-left, background task green dot top-right */}
-              <div className="mb-5 flex items-start justify-between">
-                <div className="flex h-10 w-10 items-center justify-center rounded-lg border border-[#2D323B] bg-[#0F1115] text-[#F3F4F6] transition-colors group-hover:border-[#3B82F6]/50 group-hover:text-[#3B82F6]">
-                  <Icon className="h-6 w-6 stroke-[1.75]" />
-                </div>
-
-                <div className="flex items-center gap-2">
-                  {isRunning && (
-                    <span
-                      title="Background task running"
-                      className="flex items-center gap-1.5 rounded border border-[#10B981]/30 bg-[#10B981]/10 px-2 py-0.5 font-mono text-[10px] font-medium text-[#10B981]"
-                    >
-                      <span className="h-2 w-2 rounded-full bg-[#10B981] animate-pulse" />
-                      ACTIVE
-                    </span>
-                  )}
-                  <ArrowUpRight className="h-4 w-4 text-[#9CA3AF] opacity-60 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-[#F3F4F6] group-hover:opacity-100" />
-                </div>
-              </div>
-
-              {/* Bottom row: Tool title (max 2 words) & 1-line description */}
-              <div>
-                <p className="mb-1 font-mono text-[10px] uppercase tracking-[0.08em] text-[#9CA3AF]">
-                  {tool.meta}
-                </p>
-                <h2 className="text-[16px] font-semibold tracking-tight text-[#F3F4F6]">
-                  {tool.title}
+      {/* Main Content */}
+      <main className="flex-1 px-page-margin py-gutter-lg flex flex-col justify-between gap-gutter-xl">
+        {activeTab === 'tools' && (
+          <>
+            {/* Tool Grid Section */}
+            <section aria-labelledby="tools-heading" className="flex flex-col gap-gutter-md">
+              <div className="flex items-center justify-between">
+                <h2
+                  id="tools-heading"
+                  className="font-label text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant"
+                >
+                  Utilities
                 </h2>
-                <p className="mt-0.5 text-[13px] text-[#9CA3AF]">{tool.description}</p>
+                <span className="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">
+                  4 modules
+                </span>
               </div>
-            </button>
-          );
-        })}
+
+              <div className="grid grid-cols-2 gap-gutter-md items-stretch">
+                {TOOLS.map((tool) => {
+                  const isRunning = activeTasks[tool.id];
+                  const badgeClasses = isRunning
+                    ? 'bg-light-warning-container dark:bg-dark-warning-container text-light-on-warning-container dark:text-dark-on-warning-container'
+                    : tool.badgeVariant === 'accent'
+                      ? 'bg-light-secondary-container dark:bg-dark-secondary-container text-light-on-secondary-container dark:text-dark-on-secondary-container'
+                      : tool.badgeVariant === 'outline-accent'
+                        ? 'bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-primary dark:text-dark-primary'
+                        : 'bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant';
+
+                  return (
+                    <button
+                      key={tool.id}
+                      type="button"
+                      onClick={() => onSelectTool(tool.id)}
+                      className="h-full text-left bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-md p-gutter-lg flex flex-col justify-between gap-gutter-lg hover:border-light-primary dark:hover:border-dark-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-light-primary dark:focus-visible:outline-dark-primary transition-colors duration-100"
+                    >
+                      <header className="flex items-start justify-between gap-gutter-xs w-full">
+                        <div className="w-9 h-9 rounded bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant flex items-center justify-center text-light-primary dark:text-dark-primary">
+                          <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
+                            {tool.icon}
+                          </span>
+                        </div>
+                        <span
+                          role="status"
+                          className={`inline-flex items-center gap-1 px-gutter-sm py-0.5 rounded-full font-label text-label-sm ${badgeClasses}`}
+                        >
+                          {isRunning && (
+                            <span className="w-1.5 h-1.5 rounded-full bg-light-warning dark:bg-dark-warning animate-pulse" />
+                          )}
+                          <span>{isRunning ? 'Active' : tool.badgeText}</span>
+                        </span>
+                      </header>
+                      <div className="flex flex-col gap-gutter-xs">
+                        <h3 className="font-title text-title-md text-light-on-surface dark:text-dark-on-surface">
+                          {tool.title}
+                        </h3>
+                        <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant text-pretty">
+                          {tool.description}
+                        </p>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+
+            {/* Compact Recent Job Status Area */}
+            <section aria-label="Recent job status">
+              <button
+                type="button"
+                onClick={() => onChangeTab('queue')}
+                className="w-full text-left bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-md px-gutter-lg py-gutter-md flex items-center justify-between gap-gutter-sm hover:border-light-primary dark:hover:border-dark-primary transition-colors duration-100"
+              >
+                <div className="flex items-center gap-gutter-sm min-w-0">
+                  <span
+                    className={`material-symbols-outlined text-[18px] shrink-0 ${
+                      recentTask.status === 'error'
+                        ? 'text-light-error dark:text-dark-error'
+                        : recentTask.status === 'running'
+                          ? 'text-light-warning dark:text-dark-warning'
+                          : 'text-light-success dark:text-dark-success'
+                    }`}
+                    aria-hidden="true"
+                  >
+                    {recentTask.status === 'error'
+                      ? 'error'
+                      : recentTask.status === 'running'
+                        ? 'sync'
+                        : 'check_circle'}
+                  </span>
+                  <p className="font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface tabular-nums truncate">
+                    Last task: {recentTask.label}
+                    {recentTask.sizeLabel ? ` • ${recentTask.sizeLabel}` : ''}
+                  </p>
+                </div>
+                <span
+                  className="material-symbols-outlined text-[18px] text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0"
+                  aria-hidden="true"
+                >
+                  chevron_right
+                </span>
+              </button>
+            </section>
+          </>
+        )}
+
+        {activeTab === 'queue' && (
+          <section className="flex flex-col gap-gutter-md flex-1">
+            <div className="flex items-center justify-between">
+              <h2 className="font-label text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                Download &amp; Task Queue
+              </h2>
+              {queue.length > 0 && (
+                <button
+                  type="button"
+                  onClick={onClearQueue}
+                  className="font-mono text-mono-sm text-light-primary dark:text-dark-primary hover:underline"
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+
+            {queue.length === 0 ? (
+              <div className="flex-1 flex flex-col items-center justify-center text-center bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-md p-gutter-xl gap-gutter-sm">
+                <span className="material-symbols-outlined text-[28px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                  playlist_play
+                </span>
+                <p className="font-body text-body-md text-light-on-surface dark:text-dark-on-surface">
+                  Queue is empty
+                </p>
+                <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                  Downloads queued in VideoGrab appear here with live progress.
+                </p>
+              </div>
+            ) : (
+              <div className="flex flex-col gap-gutter-sm">
+                {queue.map((item) => (
+                  <article
+                    key={item.id}
+                    className="bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-md p-gutter-md flex flex-col gap-gutter-sm"
+                  >
+                    <div className="flex items-center justify-between gap-gutter-sm">
+                      <span className="font-mono text-mono-md text-light-on-surface dark:text-dark-on-surface truncate">
+                        {item.filename}
+                      </span>
+                      <span className="font-mono text-mono-sm text-light-primary dark:text-dark-primary tabular-nums shrink-0">
+                        {item.progress}%
+                      </span>
+                    </div>
+                    <div className="w-full h-1.5 rounded-full bg-light-surface-container-high dark:bg-dark-surface-container-high overflow-hidden">
+                      <div
+                        className={`h-full rounded-full ${
+                          item.status === 'failed'
+                            ? 'bg-light-error dark:bg-dark-error'
+                            : item.status === 'success'
+                              ? 'bg-light-success dark:bg-dark-success'
+                              : 'bg-light-primary dark:bg-dark-primary'
+                        }`}
+                        style={{ width: `${item.progress}%` }}
+                      />
+                    </div>
+                    <div className="flex items-center justify-between gap-gutter-sm">
+                      <span className="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                        {item.format.toUpperCase()} • {item.sizeLabel}
+                      </span>
+                      {item.status === 'success' && item.downloadUrl && (
+                        <a
+                          href={item.downloadUrl}
+                          download={item.filename}
+                          className="font-label text-label-sm text-light-primary dark:text-dark-primary hover:underline"
+                        >
+                          Save File
+                        </a>
+                      )}
+                    </div>
+                    {item.status === 'failed' && item.errorMessage && (
+                      <p className="font-mono text-mono-sm text-light-error dark:text-dark-error text-pretty">
+                        {item.errorMessage}
+                      </p>
+                    )}
+                  </article>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
+
+        {activeTab === 'logs' && (
+          <section className="flex flex-col gap-gutter-md flex-1">
+            <div className="flex items-center justify-between">
+              <h2 className="font-label text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                Execution Logs
+              </h2>
+              <div className="flex items-center gap-gutter-md">
+                <button
+                  type="button"
+                  onClick={onOpenSettings}
+                  className="font-mono text-mono-sm text-light-primary dark:text-dark-primary hover:underline"
+                >
+                  Settings
+                </button>
+                {logs.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={onClearLogs}
+                    className="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant hover:underline"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="flex-1 bg-light-surface-container-low dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant rounded-md p-gutter-md font-mono text-mono-sm space-y-2 overflow-y-auto max-h-[560px]">
+              {logs.length === 0 ? (
+                <p className="text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                  No log entries recorded yet.
+                </p>
+              ) : (
+                logs.map((entry) => (
+                  <div
+                    key={entry.id}
+                    className="border-b border-light-outline-variant/40 dark:border-dark-outline-variant/40 pb-1.5 last:border-none"
+                  >
+                    <div className="flex items-center justify-between text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                      <span>[{entry.module}]</span>
+                      <span>{entry.timestamp}</span>
+                    </div>
+                    <p
+                      className={
+                        entry.level === 'error'
+                          ? 'text-light-error dark:text-dark-error'
+                          : entry.level === 'success'
+                            ? 'text-light-success dark:text-dark-success'
+                            : entry.level === 'warning'
+                              ? 'text-light-warning dark:text-dark-warning'
+                              : 'text-light-on-surface dark:text-dark-on-surface'
+                      }
+                    >
+                      {entry.message}
+                    </p>
+                  </div>
+                ))
+              )}
+            </div>
+          </section>
+        )}
       </main>
 
-      {/* Compact local storage & architecture footnote */}
-      <footer className="mt-auto pt-8">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#2D323B] pt-4 font-mono text-[11px] text-[#9CA3AF]">
-          <span>LOCAL-FIRST PROCESSING · ZERO BLOAT</span>
-          <span>DARK OLED · #0F1115</span>
+      {/* Bottom Navigation Bar */}
+      <nav
+        aria-label="Primary navigation"
+        className="bg-light-surface-container-low dark:bg-dark-surface-container-low border-t border-light-outline-variant dark:border-dark-outline-variant px-page-margin py-gutter-sm"
+      >
+        <div className="grid grid-cols-3 gap-gutter-sm">
+          {(
+            [
+              { id: 'tools', label: 'Tools', icon: 'grid_view' },
+              { id: 'queue', label: 'Queue', icon: 'playlist_play' },
+              { id: 'logs', label: 'Logs', icon: 'receipt_long' },
+            ] as const
+          ).map((nav) => {
+            const active = activeTab === nav.id;
+            return (
+              <button
+                key={nav.id}
+                type="button"
+                onClick={() => onChangeTab(nav.id)}
+                aria-current={active ? 'page' : undefined}
+                className={`flex flex-col items-center justify-center gap-gutter-xs py-gutter-xs rounded transition-colors duration-100 ${
+                  active
+                    ? 'text-light-primary dark:text-dark-primary'
+                    : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface'
+                }`}
+              >
+                <span
+                  className="material-symbols-outlined text-[22px]"
+                  style={active ? { fontVariationSettings: "'FILL' 1" } : undefined}
+                  aria-hidden="true"
+                >
+                  {nav.icon}
+                </span>
+                <span className="font-label text-label-sm">{nav.label}</span>
+              </button>
+            );
+          })}
         </div>
-      </footer>
+      </nav>
     </div>
   );
 };

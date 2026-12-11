@@ -1,5 +1,7 @@
 export type ToolId = 'videograb' | 'compressor' | 'editor' | 'health-api';
 
+export type HomeTab = 'tools' | 'queue' | 'logs';
+
 export interface ActiveTaskMap {
   videograb: boolean;
   compressor: boolean;
@@ -13,6 +15,7 @@ export interface VideoGrabItem {
   title: string;
   sourceType: 'youtube' | 'social' | 'direct';
   format: 'mp4' | 'mp3-192' | 'mp3-320' | 'original';
+  quality: string;
   progress: number;
   sizeLabel: string;
   status: 'queued' | 'downloading' | 'success' | 'failed';
@@ -20,6 +23,20 @@ export interface VideoGrabItem {
   downloadUrl?: string;
   filename: string;
   createdAt: string;
+}
+
+export interface AppLogEntry {
+  id: string;
+  module: 'VideoGrab' | 'Compressor' | 'Editor' | 'API Explorer' | 'System';
+  message: string;
+  level: 'info' | 'success' | 'warning' | 'error';
+  timestamp: string;
+}
+
+export interface RecentTaskSummary {
+  label: string;
+  sizeLabel?: string;
+  status: 'success' | 'running' | 'error';
 }
 
 export interface VideoMetadata {
@@ -31,6 +48,7 @@ export interface VideoMetadata {
   height: number;
   durationSec: number;
   codecLabel: string;
+  thumbnailUrl?: string;
 }
 
 export type CompressionPreset = 'balanced' | 'high-fidelity' | 'custom';

@@ -1,21 +1,6 @@
 import React, { useRef, useState } from 'react';
-import {
-  Scissors,
-  Layers,
-  Upload,
-  Play,
-  Pause,
-  Download,
-  Loader2,
-  GripVertical,
-  ArrowUp,
-  ArrowDown,
-  Trash2,
-  CheckCircle2,
-  AlertTriangle,
-} from 'lucide-react';
 import { TopBar } from './TopBar';
-import { VideoMetadata, WorkKitSettings } from '../types';
+import { AppLogEntry, RecentTaskSummary, VideoMetadata, WorkKitSettings } from '../types';
 import {
   extractTimelineFrames,
   formatBytes,
@@ -29,625 +14,448 @@ interface EditorViewProps {
   onBack: () => void;
   settings: WorkKitSettings;
   onTaskStateChange: (running: boolean) => void;
+  onAddLog: (module: AppLogEntry['module'], message: string, level?: AppLogEntry['level']) => void;
+  onUpdateRecentTask: (summary: RecentTaskSummary) => void;
+}
+
+function shortTime(sec: number): string {
+  const m = Math.floor(sec / 60);
+  const s = Math.floor(sec % 60);
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
 export const EditorView: React.FC<EditorViewProps> = ({
   onBack,
   settings,
   onTaskStateChange,
+  onAddLog,
+  onUpdateRecentTask,
 }) => {
-  const [mode, setMode] = useState<'trim' | 'merge'>('trim');
-
-  // Trim state
-  const trimInputRef = useRef<HTMLInputElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const videoElRef = useRef<HTMLVideoElement | null>(null);
   const timelineRef = useRef<HTMLDivElement | null>(null);
-  const [trimVideo, setTrimVideo] = useState<VideoMetadata | null>(null);
+
+  const [mode, setMode] = useState<'trim' | 'merge'>('trim');
+  const [clips, setClips] = useState<VideoMetadata[]>([]);
   const [frames, setFrames] = useState<string[]>([]);
   const [startSec, setStartSec] = useState(0);
   const [endSec, setEndSec] = useState(10);
-  const [fastTrim, setFastTrim] = useState(true);
+  const [currentSec, setCurrentSec] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
   const [draggingHandle, setDraggingHandle] = useState<'left' | 'right' | null>(null);
 
-  // Merge state
-  const mergeInputRef = useRef<HTMLInputElement | null>(null);
-  const [clips, setClips] = useState<VideoMetadata[]>([]);
-  const [draggedIdx, setDraggedIdx] = useState<number | null>(null);
-  const [mergeResolution, setMergeResolution] = useState<'match' | '720p' | '1080p'>('match');
-
-  // Shared export state
   const [processing, setProcessing] = useState(false);
   const [progress, setProgress] = useState(0);
   const [outputUrl, setOutputUrl] = useState<string | null>(null);
-  const [outputFilename, setOutputFilename] = useState('edited.webm');
-  const [outputSize, setOutputSize] = useState<number | null>(null);
+  const [outputFilename, setOutputFilename] = useState('edited_video.webm');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [logs, setLogs] = useState<string[]>(['[Editor] Select Trim or Merge mode to begin.']);
 
-  const appendLog = (msg: string) => {
-    const time = new Date().toLocaleTimeString('en-US', { hour12: false });
-    setLogs((prev) => [`[${time}] ${msg}`, ...prev].slice(0, 20));
-  };
+  const primaryClip = clips[0] || null;
 
-  const handleLoadTrimFile = async (file: File) => {
+  const handleAddFiles = async (fileList: FileList) => {
     setErrorMsg(null);
     setOutputUrl(null);
-    try {
-      const meta = await readVideoMetadata(file);
-      setTrimVideo(meta);
-      setStartSec(0);
-      setEndSec(meta.durationSec);
-      appendLog(`Loaded trim source "${meta.name}" (${formatTimestamp(meta.durationSec)})`);
-      const thumbs = await extractTimelineFrames(meta.objectUrl, meta.durationSec, 10);
-      setFrames(thumbs);
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Failed to load video');
-    }
-  };
-
-  const handleTimelinePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!draggingHandle || !timelineRef.current || !trimVideo) return;
-    const rect = timelineRef.current.getBoundingClientRect();
-    const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-    const sec = ratio * trimVideo.durationSec;
-
-    if (draggingHandle === 'left') {
-      const nextStart = Math.min(sec, endSec - 0.3);
-      setStartSec(Math.max(0, nextStart));
-      if (videoElRef.current) videoElRef.current.currentTime = Math.max(0, nextStart);
-    } else {
-      const nextEnd = Math.max(sec, startSec + 0.3);
-      setEndSec(Math.min(trimVideo.durationSec, nextEnd));
-    }
-  };
-
-  const handleExportTrim = async () => {
-    if (!trimVideo || processing) return;
-    setProcessing(true);
-    setProgress(0);
-    setOutputUrl(null);
-    setErrorMsg(null);
-    onTaskStateChange(true);
-    appendLog(
-      `Trimming ${formatTimestamp(startSec)} -> ${formatTimestamp(endSec)} (${
-        fastTrim ? 'Fast Trim' : 'Re-encode'
-      })`
-    );
-
-    try {
-      const { blob, mimeType } = await transcodeVideoInBrowser({
-        sourceUrl: trimVideo.objectUrl,
-        startSec,
-        endSec,
-        targetWidth: trimVideo.width,
-        targetHeight: trimVideo.height,
-        videoBitsPerSecond: fastTrim ? 3_500_000 : 2_200_000,
-        onProgress: (pct) => setProgress(pct),
-      });
-
-      const ext = mimeType.includes('mp4') ? 'mp4' : 'webm';
-      const base = trimVideo.name.replace(/\.[^.]+$/, '');
-      const name = `${base}_trim.${ext}`;
-      setOutputUrl(URL.createObjectURL(blob));
-      setOutputFilename(name);
-      setOutputSize(blob.size);
-      appendLog(`Trim exported: ${name} (${formatBytes(blob.size)}) -> ${settings.videoOutputDir}`);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Trim failed';
-      setErrorMsg(msg);
-      appendLog(`Trim error: ${msg}`);
-    } finally {
-      setProcessing(false);
-      onTaskStateChange(false);
-    }
-  };
-
-  const handleAddMergeClips = async (fileList: FileList) => {
-    setErrorMsg(null);
     const loaded: VideoMetadata[] = [];
     for (const file of Array.from(fileList)) {
       try {
         const meta = await readVideoMetadata(file);
         loaded.push(meta);
       } catch (err) {
-        appendLog(`Skipped ${file.name}: ${err instanceof Error ? err.message : 'invalid video'}`);
+        onAddLog('Editor', `Skipped ${file.name}: ${err instanceof Error ? err.message : 'invalid'}`, 'warning');
       }
     }
-    if (loaded.length > 0) {
-      setClips((prev) => [...prev, ...loaded]);
-      appendLog(`Added ${loaded.length} clip(s) to merge timeline.`);
+    if (loaded.length === 0) return;
+
+    const updated = [...clips, ...loaded];
+    setClips(updated);
+    onAddLog('Editor', `Added ${loaded.length} clip(s) to timeline`, 'info');
+
+    if (clips.length === 0 && loaded[0]) {
+      setStartSec(0);
+      setEndSec(loaded[0].durationSec);
+      setCurrentSec(0);
+      const thumbs = await extractTimelineFrames(loaded[0].objectUrl, loaded[0].durationSec, 8);
+      setFrames(thumbs);
     }
   };
 
-  const moveClip = (from: number, to: number) => {
-    if (to < 0 || to >= clips.length) return;
-    setClips((prev) => {
-      const copy = [...prev];
-      const [moved] = copy.splice(from, 1);
-      copy.splice(to, 0, moved);
-      return copy;
-    });
+  const handleTimelinePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!draggingHandle || !timelineRef.current || !primaryClip) return;
+    const rect = timelineRef.current.getBoundingClientRect();
+    const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    const sec = ratio * primaryClip.durationSec;
+
+    if (draggingHandle === 'left') {
+      const next = Math.min(sec, endSec - 0.3);
+      setStartSec(Math.max(0, next));
+      if (videoElRef.current) videoElRef.current.currentTime = Math.max(0, next);
+    } else {
+      const next = Math.max(sec, startSec + 0.3);
+      setEndSec(Math.min(primaryClip.durationSec, next));
+    }
   };
 
-  const handleExportMerge = async () => {
-    if (clips.length < 2 || processing) return;
+  const togglePlay = () => {
+    const v = videoElRef.current;
+    if (!v || !primaryClip) return;
+    if (v.paused) {
+      if (v.currentTime < startSec || v.currentTime >= endSec) {
+        v.currentTime = startSec;
+      }
+      void v.play();
+      setIsPlaying(true);
+    } else {
+      v.pause();
+      setIsPlaying(false);
+    }
+  };
+
+  const handleExport = async () => {
+    if (!primaryClip || processing) return;
     setProcessing(true);
     setProgress(0);
     setOutputUrl(null);
     setErrorMsg(null);
     onTaskStateChange(true);
-
-    const first = clips[0];
-    const targetWidth =
-      mergeResolution === '1080p' ? 1920 : mergeResolution === '720p' ? 1280 : first.width;
-    const targetHeight =
-      mergeResolution === '1080p' ? 1080 : mergeResolution === '720p' ? 720 : first.height;
-
-    appendLog(
-      `Merging ${clips.length} clips at normalized ${targetWidth}x${targetHeight}...`
-    );
+    onUpdateRecentTask({
+      label: mode === 'merge' && clips.length >= 2 ? `Merging ${clips.length} clips` : `Trimming ${primaryClip.name}`,
+      status: 'running',
+    });
 
     try {
-      const { blob, mimeType } = await mergeVideosInBrowser({
-        clips,
-        targetWidth,
-        targetHeight,
-        onProgress: (pct) => setProgress(pct),
-      });
+      const result =
+        mode === 'merge' && clips.length >= 2
+          ? await mergeVideosInBrowser({
+              clips,
+              targetWidth: primaryClip.width,
+              targetHeight: primaryClip.height,
+              onProgress: (pct) => setProgress(pct),
+            })
+          : await transcodeVideoInBrowser({
+              sourceUrl: primaryClip.objectUrl,
+              startSec,
+              endSec,
+              targetWidth: primaryClip.width,
+              targetHeight: primaryClip.height,
+              videoBitsPerSecond: 3_000_000,
+              onProgress: (pct) => setProgress(pct),
+            });
 
-      const ext = mimeType.includes('mp4') ? 'mp4' : 'webm';
-      const name = `workkit_merged_${Date.now()}.${ext}`;
-      setOutputUrl(URL.createObjectURL(blob));
-      setOutputFilename(name);
-      setOutputSize(blob.size);
-      appendLog(`Merged ${clips.length} clips -> ${name} (${formatBytes(blob.size)})`);
+      const ext = result.mimeType.includes('mp4') ? 'mp4' : 'webm';
+      const outName = `workbench_${mode}_${Date.now()}.${ext}`;
+      setOutputUrl(URL.createObjectURL(result.blob));
+      setOutputFilename(outName);
+      const sizeLabel = formatBytes(result.blob.size);
+      onAddLog('Editor', `Exported ${outName} (${sizeLabel}) -> ${settings.videoOutputDir}`, 'success');
+      onUpdateRecentTask({
+        label: mode === 'merge' ? 'Clips merged' : 'Video trimmed',
+        sizeLabel,
+        status: 'success',
+      });
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Merge failed';
+      const msg = err instanceof Error ? err.message : 'Export failed';
       setErrorMsg(msg);
-      appendLog(`Merge error: ${msg}`);
+      onAddLog('Editor', msg, 'error');
+      onUpdateRecentTask({ label: 'Video export failed', status: 'error' });
     } finally {
       setProcessing(false);
       onTaskStateChange(false);
     }
   };
 
-  const leftPct = trimVideo ? (startSec / trimVideo.durationSec) * 100 : 0;
-  const rightPct = trimVideo ? (endSec / trimVideo.durationSec) * 100 : 100;
+  const totalOutDuration =
+    mode === 'merge' && clips.length > 1
+      ? clips.reduce((acc, c) => acc + c.durationSec, 0)
+      : Math.max(0, endSec - startSec);
+
+  const leftPct = primaryClip ? (startSec / primaryClip.durationSec) * 100 : 0;
+  const rightPct = primaryClip ? (endSec / primaryClip.durationSec) * 100 : 100;
 
   return (
-    <div className="mx-auto flex min-h-screen w-full max-w-4xl flex-col bg-[#0F1115]">
+    <div className="min-h-screen max-w-[420px] mx-auto flex flex-col bg-light-surface dark:bg-dark-surface sm:border-x sm:border-light-outline-variant/60 dark:sm:border-dark-outline-variant/60 transition-colors duration-200">
       <TopBar
         title="Video Editor"
-        subtitle="TRIM & MERGE WORKSPACE"
         onBack={onBack}
-        onReset={() => {
-          setTrimVideo(null);
-          setFrames([]);
-          setClips([]);
-          setOutputUrl(null);
-          setErrorMsg(null);
-          setProgress(0);
-          setLogs(['[Editor] Workspace reset.']);
-        }}
         rightSlot={
-          <div className="flex rounded-lg border border-[#2D323B] bg-[#181B20] p-0.5">
-            <button
-              type="button"
-              onClick={() => {
-                setMode('trim');
-                setOutputUrl(null);
-              }}
-              className={`flex items-center gap-1.5 rounded-md px-3 py-1 text-[12px] font-medium transition-colors ${
-                mode === 'trim' ? 'bg-[#3B82F6] text-white' : 'text-[#9CA3AF] hover:text-[#F3F4F6]'
-              }`}
-            >
-              <Scissors className="h-3.5 w-3.5" />
-              Trim
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setMode('merge');
-                setOutputUrl(null);
-              }}
-              className={`flex items-center gap-1.5 rounded-md px-3 py-1 text-[12px] font-medium transition-colors ${
-                mode === 'merge' ? 'bg-[#3B82F6] text-white' : 'text-[#9CA3AF] hover:text-[#F3F4F6]'
-              }`}
-            >
-              <Layers className="h-3.5 w-3.5" />
-              Merge
-            </button>
-          </div>
+          <span className="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">
+            {primaryClip ? `${primaryClip.height}p` : '1080p'}
+          </span>
         }
       />
 
-      <div className="flex flex-1 flex-col gap-4 p-4 sm:p-6">
-        {mode === 'trim' ? (
-          <>
-            {/* ZONE 1: Trim Player & Input */}
-            <section className="rounded-[12px] border border-[#2D323B] bg-[#181B20] p-4">
-              <div className="mb-2 flex items-center justify-between">
-                <span className="text-[12px] font-bold uppercase tracking-[0.08em] text-[#9CA3AF]">
-                  1. Video Player & Source
-                </span>
-                <button
-                  type="button"
-                  onClick={() => trimInputRef.current?.click()}
-                  className="font-mono text-[11px] text-[#3B82F6] hover:underline"
-                >
-                  {trimVideo ? 'Replace Video' : 'Select Video'}
-                </button>
-              </div>
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="video/*"
+        multiple
+        className="hidden"
+        onChange={(e) => {
+          if (e.target.files) void handleAddFiles(e.target.files);
+        }}
+      />
 
-              <input
-                ref={trimInputRef}
-                type="file"
-                accept="video/*"
-                className="hidden"
-                onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  if (f) void handleLoadTrimFile(f);
-                }}
-              />
-
-              {trimVideo ? (
-                <div className="space-y-3">
-                  <div className="relative overflow-hidden rounded-lg border border-[#2D323B] bg-black">
-                    <video
-                      ref={videoElRef}
-                      src={trimVideo.objectUrl}
-                      className="mx-auto max-h-60 w-full object-contain"
-                      onTimeUpdate={() => {
-                        if (videoElRef.current && videoElRef.current.currentTime >= endSec) {
-                          videoElRef.current.pause();
-                          setIsPlaying(false);
-                        }
-                      }}
-                      onEnded={() => setIsPlaying(false)}
-                    />
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const v = videoElRef.current;
-                        if (!v) return;
-                        if (v.paused) {
-                          if (v.currentTime < startSec || v.currentTime >= endSec) {
-                            v.currentTime = startSec;
-                          }
-                          void v.play();
-                          setIsPlaying(true);
-                        } else {
-                          v.pause();
-                          setIsPlaying(false);
-                        }
-                      }}
-                      className="flex items-center gap-1.5 rounded-lg border border-[#2D323B] bg-[#0F1115] px-3 py-1.5 text-[12px] font-medium text-[#F3F4F6] hover:border-[#3B82F6]"
-                    >
-                      {isPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
-                      {isPlaying ? 'Pause' : 'Play Selection'}
-                    </button>
-                    <span className="truncate font-mono text-[11px] text-[#9CA3AF]">
-                      {trimVideo.name} · {trimVideo.width}x{trimVideo.height}
-                    </span>
-                  </div>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => trimInputRef.current?.click()}
-                  className="flex w-full items-center justify-center gap-2 rounded-lg border border-dashed border-[#2D323B] bg-[#0F1115] py-8 text-[13px] text-[#9CA3AF] hover:border-[#3B82F6] hover:text-[#F3F4F6]"
-                >
-                  <Upload className="h-4 w-4" />
-                  Choose a video to trim
-                </button>
-              )}
-            </section>
-
-            {/* ZONE 2: Timeline Trim Component (DESIGN.md Section 5.2: 56px height, 12px crisp white handles) */}
-            <section className="rounded-[12px] border border-[#2D323B] bg-[#181B20] p-4">
-              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                <span className="text-[12px] font-bold uppercase tracking-[0.08em] text-[#9CA3AF]">
-                  2. Timeline Trim Range
-                </span>
-                <span className="font-mono text-[12px] text-[#F3F4F6]">
-                  {formatTimestamp(startSec)} → {formatTimestamp(endSec)}{' '}
-                  <span className="text-[#3B82F6]">(Δ {formatTimestamp(endSec - startSec)})</span>
-                </span>
-              </div>
-
-              <div
-                ref={timelineRef}
-                onPointerMove={handleTimelinePointerMove}
-                onPointerUp={() => setDraggingHandle(null)}
-                onPointerLeave={() => setDraggingHandle(null)}
-                className="relative h-[56px] w-full select-none overflow-hidden rounded-lg border border-[#2D323B] bg-[#0F1115] touch-none"
-              >
-                {/* Frame strip */}
-                <div className="flex h-full w-full">
-                  {frames.length > 0 ? (
-                    frames.map((src, idx) => (
-                      <img
-                        key={idx}
-                        src={src}
-                        alt=""
-                        draggable={false}
-                        className="h-full flex-1 object-cover opacity-80"
-                      />
-                    ))
-                  ) : (
-                    <div className="flex h-full w-full items-center justify-center font-mono text-[11px] text-[#9CA3AF]/60">
-                      {trimVideo ? 'Generating thumbnail strip...' : 'Timeline strip inactive'}
-                    </div>
-                  )}
-                </div>
-
-                {/* Dimmed outside regions */}
-                <div
-                  className="pointer-events-none absolute inset-y-0 left-0 bg-black/65"
-                  style={{ width: `${leftPct}%` }}
-                />
-                <div
-                  className="pointer-events-none absolute inset-y-0 right-0 bg-black/65"
-                  style={{ width: `${100 - rightPct}%` }}
-                />
-
-                {/* Active trim bracket */}
-                {trimVideo && (
-                  <div
-                    className="pointer-events-none absolute inset-y-0 border-y-2 border-[#3B82F6]"
-                    style={{ left: `${leftPct}%`, right: `${100 - rightPct}%` }}
-                  />
-                )}
-
-                {/* Left Handle (12px crisp white) */}
-                {trimVideo && (
-                  <div
-                    role="slider"
-                    aria-label="Trim start handle"
-                    aria-valuenow={startSec}
-                    onPointerDown={(e) => {
-                      e.currentTarget.setPointerCapture(e.pointerId);
-                      setDraggingHandle('left');
-                    }}
-                    style={{ left: `calc(${leftPct}% - 6px)` }}
-                    className="absolute inset-y-0 z-10 flex w-[12px] cursor-ew-resize items-center justify-center rounded-l bg-white shadow"
-                  >
-                    <div className="h-5 w-0.5 bg-[#0F1115]" />
-                  </div>
-                )}
-
-                {/* Right Handle (12px crisp white) */}
-                {trimVideo && (
-                  <div
-                    role="slider"
-                    aria-label="Trim end handle"
-                    aria-valuenow={endSec}
-                    onPointerDown={(e) => {
-                      e.currentTarget.setPointerCapture(e.pointerId);
-                      setDraggingHandle('right');
-                    }}
-                    style={{ left: `calc(${rightPct}% - 6px)` }}
-                    className="absolute inset-y-0 z-10 flex w-[12px] cursor-ew-resize items-center justify-center rounded-r bg-white shadow"
-                  >
-                    <div className="h-5 w-0.5 bg-[#0F1115]" />
-                  </div>
-                )}
-              </div>
-
-              <div className="mt-3 flex items-center justify-between rounded-lg border border-[#2D323B] bg-[#0F1115] px-3 py-2">
-                <div>
-                  <span className="text-[13px] font-medium text-[#F3F4F6]">Fast Trim Mode</span>
-                  <p className="font-mono text-[11px] text-[#9CA3AF]">
-                    High-bitrate pass to minimize quality loss
-                  </p>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={fastTrim}
-                  onChange={(e) => setFastTrim(e.target.checked)}
-                  className="h-4 w-4 accent-[#3B82F6]"
-                />
-              </div>
-            </section>
-          </>
-        ) : (
-          <>
-            {/* ZONE 1: Merge Multi-Clip Input */}
-            <section className="rounded-[12px] border border-[#2D323B] bg-[#181B20] p-4">
-              <div className="mb-2 flex items-center justify-between">
-                <span className="text-[12px] font-bold uppercase tracking-[0.08em] text-[#9CA3AF]">
-                  1. Add Video Clips ({clips.length})
-                </span>
-                <span className="font-mono text-[11px] text-[#9CA3AF]">MIN 2 CLIPS</span>
-              </div>
-
-              <input
-                ref={mergeInputRef}
-                type="file"
-                accept="video/*"
-                multiple
-                className="hidden"
-                onChange={(e) => {
-                  if (e.target.files) void handleAddMergeClips(e.target.files);
-                }}
-              />
-
-              <button
-                type="button"
-                onClick={() => mergeInputRef.current?.click()}
-                className="flex w-full items-center justify-center gap-2 rounded-lg border border-dashed border-[#2D323B] bg-[#0F1115] py-5 text-[13px] text-[#9CA3AF] hover:border-[#3B82F6] hover:text-[#F3F4F6]"
-              >
-                <Upload className="h-4 w-4" />
-                Select 2 or more clips to append
-              </button>
-            </section>
-
-            {/* ZONE 2: Clip Sequence & Aspect Ratio Normalization */}
-            <section className="rounded-[12px] border border-[#2D323B] bg-[#181B20] p-4">
-              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                <span className="text-[12px] font-bold uppercase tracking-[0.08em] text-[#9CA3AF]">
-                  2. Clip Order & Auto-Normalize
-                </span>
-                <select
-                  value={mergeResolution}
-                  onChange={(e) =>
-                    setMergeResolution(e.target.value as 'match' | '720p' | '1080p')
+      <main className="flex-1 px-page-margin py-gutter-lg flex flex-col gap-gutter-lg">
+        {/* Zone 1: 16:9 Video Preview Player */}
+        <section aria-label="Video preview player" className="flex flex-col gap-gutter-sm">
+          <div className="relative aspect-video w-full rounded-md overflow-hidden bg-light-surface-container-highest dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant">
+            {primaryClip ? (
+              <video
+                ref={videoElRef}
+                src={primaryClip.objectUrl}
+                className="w-full h-full object-contain bg-black"
+                onTimeUpdate={() => {
+                  const v = videoElRef.current;
+                  if (!v) return;
+                  setCurrentSec(v.currentTime);
+                  if (mode === 'trim' && v.currentTime >= endSec) {
+                    v.pause();
+                    setIsPlaying(false);
                   }
-                  className="h-8 rounded border border-[#2D323B] bg-[#0F1115] px-2 font-mono text-[11px] text-[#F3F4F6]"
-                >
-                  <option value="match">Auto-Fit Clip #1 Aspect</option>
-                  <option value="720p">Normalize 1280x720 (HD)</option>
-                  <option value="1080p">Normalize 1920x1080 (FHD)</option>
-                </select>
+                }}
+                onEnded={() => setIsPlaying(false)}
+              />
+            ) : (
+              <div className="w-full h-full flex flex-col items-center justify-center gap-gutter-xs text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                <span className="material-symbols-outlined text-[32px]">movie_edit</span>
+                <span className="font-mono text-mono-sm">Tap + Add Clip to load video</span>
               </div>
+            )}
 
-              {clips.length === 0 ? (
-                <div className="rounded-lg border border-[#2D323B] bg-[#0F1115] p-5 text-center font-mono text-[12px] text-[#9CA3AF]">
-                  Drag & drop clips here to reorder sequence.
-                </div>
-              ) : (
-                <div className="space-y-2">
-                  {clips.map((clip, idx) => (
-                    <div
-                      key={`${clip.name}_${idx}`}
-                      draggable
-                      onDragStart={() => setDraggedIdx(idx)}
-                      onDragOver={(e) => e.preventDefault()}
-                      onDrop={() => {
-                        if (draggedIdx !== null && draggedIdx !== idx) {
-                          moveClip(draggedIdx, idx);
-                        }
-                        setDraggedIdx(null);
-                      }}
-                      className="flex items-center justify-between gap-2 rounded-lg border border-[#2D323B] bg-[#0F1115] px-3 py-2"
-                    >
-                      <div className="flex min-w-0 items-center gap-2.5">
-                        <GripVertical className="h-4 w-4 shrink-0 cursor-grab text-[#9CA3AF]" />
-                        <span className="font-mono text-[11px] text-[#3B82F6]">#{idx + 1}</span>
-                        <div className="min-w-0">
-                          <p className="truncate text-[13px] font-medium text-[#F3F4F6]">
-                            {clip.name}
-                          </p>
-                          <p className="font-mono text-[11px] text-[#9CA3AF]">
-                            {clip.width}x{clip.height} · {formatTimestamp(clip.durationSec)}
-                          </p>
-                        </div>
+            {/* Center Play/Pause Control */}
+            {primaryClip && (
+              <div className="absolute inset-0 flex items-center justify-center bg-black/20">
+                <button
+                  type="button"
+                  onClick={togglePlay}
+                  aria-label="Play or pause video"
+                  className="w-12 h-12 rounded-full bg-light-surface-container-low/95 dark:bg-dark-surface-container-low/90 border border-light-outline-variant dark:border-dark-outline-variant text-light-primary dark:text-dark-primary flex items-center justify-center hover:border-light-primary dark:hover:border-dark-primary transition-colors duration-100"
+                >
+                  <span
+                    className="material-symbols-outlined text-[26px]"
+                    style={{ fontVariationSettings: "'FILL' 1" }}
+                  >
+                    {isPlaying ? 'pause' : 'play_arrow'}
+                  </span>
+                </button>
+              </div>
+            )}
+
+            {/* Bottom Timestamp Bar */}
+            <div className="absolute bottom-0 inset-x-0 px-gutter-md py-gutter-xs bg-light-surface-container-low/90 dark:bg-dark-surface-container-lowest/85 border-t border-light-outline-variant dark:border-dark-outline-variant flex items-center justify-between">
+              <span className="font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface tabular-nums">
+                {primaryClip
+                  ? `${shortTime(currentSec)} / ${shortTime(primaryClip.durationSec)}`
+                  : '00:00 / 00:00'}
+              </span>
+              <span className="font-mono text-mono-sm text-light-primary dark:text-dark-primary">
+                {mode === 'trim' ? 'Fast Trim' : `${clips.length} Clips`}
+              </span>
+            </div>
+          </div>
+        </section>
+
+        {/* Zone 2: Mode Switch & Multi-Segment Timeline */}
+        <section aria-label="Editor controls" className="flex flex-col gap-gutter-lg">
+          {/* Mode Switch: Trim / Merge Clips */}
+          <div
+            role="tablist"
+            aria-label="Editor mode"
+            className="grid grid-cols-2 gap-gutter-xs p-gutter-xs rounded bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === 'trim'}
+              onClick={() => setMode('trim')}
+              className={`inline-flex items-center justify-center gap-gutter-xs min-h-[40px] px-gutter-sm py-gutter-xs rounded-sm font-label text-label-lg transition-colors duration-100 ${
+                mode === 'trim'
+                  ? 'bg-light-primary-container dark:bg-dark-primary-container text-light-on-primary-container dark:text-dark-on-primary-container'
+                  : 'bg-transparent text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface'
+              }`}
+            >
+              <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                content_cut
+              </span>
+              <span>Trim</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === 'merge'}
+              onClick={() => setMode('merge')}
+              className={`inline-flex items-center justify-center gap-gutter-xs min-h-[40px] px-gutter-sm py-gutter-xs rounded-sm font-label text-label-lg transition-colors duration-100 ${
+                mode === 'merge'
+                  ? 'bg-light-primary-container dark:bg-dark-primary-container text-light-on-primary-container dark:text-dark-on-primary-container'
+                  : 'bg-transparent text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface'
+              }`}
+            >
+              <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                merge
+              </span>
+              <span>Merge Clips</span>
+            </button>
+          </div>
+
+          {/* Multi-segment Timeline Bar */}
+          <div className="flex flex-col gap-gutter-sm">
+            <div className="flex items-center justify-between">
+              <span className="font-label text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                Timeline
+              </span>
+              <span className="font-mono text-mono-sm text-light-primary dark:text-dark-primary tabular-nums">
+                Out: {formatTimestamp(totalOutDuration).slice(3, 8)}
+              </span>
+            </div>
+
+            <div
+              ref={timelineRef}
+              onPointerMove={handleTimelinePointerMove}
+              onPointerUp={() => setDraggingHandle(null)}
+              onPointerLeave={() => setDraggingHandle(null)}
+              className="relative bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant rounded-md p-gutter-xs flex items-stretch gap-gutter-xs h-16 overflow-hidden select-none touch-none"
+            >
+              {mode === 'trim' ? (
+                <>
+                  {/* Frame strip */}
+                  <div className="relative flex-1 flex overflow-hidden rounded-sm">
+                    {frames.length > 0 ? (
+                      frames.map((src, i) => (
+                        <img key={i} src={src} alt="" draggable={false} className="h-full flex-1 object-cover" />
+                      ))
+                    ) : (
+                      <div className="w-full h-full flex items-center justify-center font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                        {primaryClip ? 'Generating frames...' : 'No clip loaded'}
                       </div>
+                    )}
 
-                      <div className="flex shrink-0 items-center gap-1">
-                        <button
-                          type="button"
-                          disabled={idx === 0}
-                          onClick={() => moveClip(idx, idx - 1)}
-                          className="rounded p-1 text-[#9CA3AF] hover:bg-[#22262E] hover:text-[#F3F4F6] disabled:opacity-30"
+                    {primaryClip && (
+                      <>
+                        <div
+                          className="pointer-events-none absolute inset-y-0 left-0 bg-black/55"
+                          style={{ width: `${leftPct}%` }}
+                        />
+                        <div
+                          className="pointer-events-none absolute inset-y-0 right-0 bg-black/55"
+                          style={{ width: `${100 - rightPct}%` }}
+                        />
+                        <div
+                          role="slider"
+                          aria-label="Start trim handle"
+                          aria-valuenow={Math.round(startSec)}
+                          onPointerDown={(e) => {
+                            e.currentTarget.setPointerCapture(e.pointerId);
+                            setDraggingHandle('left');
+                          }}
+                          style={{ left: `calc(${leftPct}% - 6px)` }}
+                          className="absolute inset-y-0 z-10 w-3 rounded-sm bg-light-primary dark:bg-dark-primary flex items-center justify-center cursor-ew-resize"
                         >
-                          <ArrowUp className="h-3.5 w-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          disabled={idx === clips.length - 1}
-                          onClick={() => moveClip(idx, idx + 1)}
-                          className="rounded p-1 text-[#9CA3AF] hover:bg-[#22262E] hover:text-[#F3F4F6] disabled:opacity-30"
+                          <span className="w-0.5 h-5 bg-light-surface-container-lowest dark:bg-dark-on-primary rounded-full" />
+                        </div>
+                        <div
+                          role="slider"
+                          aria-label="End trim handle"
+                          aria-valuenow={Math.round(endSec)}
+                          onPointerDown={(e) => {
+                            e.currentTarget.setPointerCapture(e.pointerId);
+                            setDraggingHandle('right');
+                          }}
+                          style={{ left: `calc(${rightPct}% - 6px)` }}
+                          className="absolute inset-y-0 z-10 w-3 rounded-sm bg-light-primary dark:bg-dark-primary flex items-center justify-center cursor-ew-resize"
                         >
-                          <ArrowDown className="h-3.5 w-3.5" />
-                        </button>
+                          <span className="w-0.5 h-5 bg-light-surface-container-lowest dark:bg-dark-on-primary rounded-full" />
+                        </div>
+                      </>
+                    )}
+                  </div>
+                </>
+              ) : (
+                <div className="flex-1 flex gap-gutter-xs overflow-x-auto">
+                  {clips.length === 0 ? (
+                    <div className="w-full flex items-center justify-center font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                      Add 2+ clips to merge
+                    </div>
+                  ) : (
+                    clips.map((c, idx) => (
+                      <div
+                        key={`${c.name}_${idx}`}
+                        className="min-w-[120px] flex-1 bg-light-secondary-container dark:bg-dark-secondary-container border border-light-primary dark:border-dark-primary rounded-sm px-gutter-sm flex items-center justify-between gap-1"
+                      >
+                        <span className="font-mono text-mono-sm text-light-on-secondary-container dark:text-dark-on-secondary-container truncate tabular-nums">
+                          Clip {idx + 1} • {shortTime(c.durationSec)}
+                        </span>
                         <button
                           type="button"
                           onClick={() => setClips((prev) => prev.filter((_, i) => i !== idx))}
-                          className="rounded p-1 text-[#9CA3AF] hover:bg-[#22262E] hover:text-[#EF4444]"
+                          aria-label={`Remove clip ${idx + 1}`}
+                          className="text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-error dark:hover:text-dark-error"
                         >
-                          <Trash2 className="h-3.5 w-3.5" />
+                          <span className="material-symbols-outlined text-[14px]">close</span>
                         </button>
                       </div>
-                    </div>
-                  ))}
+                    ))
+                  )}
                 </div>
               )}
-            </section>
-          </>
-        )}
+            </div>
 
-        {/* ZONE 3: Primary Action & Output Log */}
-        <section className="flex flex-1 flex-col gap-3 rounded-[12px] border border-[#2D323B] bg-[#181B20] p-4">
-          <button
-            type="button"
-            disabled={processing || (mode === 'trim' ? !trimVideo : clips.length < 2)}
-            onClick={mode === 'trim' ? handleExportTrim : handleExportMerge}
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-[8px] bg-[#3B82F6] text-[14px] font-medium text-white transition-colors hover:bg-[#2563EB] disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            {processing ? (
-              <>
-                <Loader2 className="h-4 w-4 animate-spin" />
-                Rendering ({progress}%)
-              </>
-            ) : mode === 'trim' ? (
-              <>
-                <Scissors className="h-4 w-4" />
-                Export Trimmed Clip
-              </>
-            ) : (
-              <>
-                <Layers className="h-4 w-4" />
-                Merge {clips.length} Clips
-              </>
-            )}
-          </button>
+            {/* + Add Clip Button */}
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="w-full inline-flex items-center justify-center gap-gutter-xs min-h-[44px] px-gutter-lg py-gutter-sm rounded bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface font-label text-label-lg hover:bg-light-surface-container dark:hover:bg-dark-surface-container focus-visible:outline focus-visible:outline-2 focus-visible:outline-light-primary dark:focus-visible:outline-dark-primary transition-colors duration-100"
+            >
+              <span
+                className="material-symbols-outlined text-[18px] text-light-primary dark:text-dark-primary"
+                aria-hidden="true"
+              >
+                add
+              </span>
+              <span>Add Clip</span>
+            </button>
+          </div>
 
           {processing && (
-            <div className="h-2 w-full overflow-hidden rounded-full bg-[#0F1115]">
+            <div className="w-full h-2 rounded-full bg-light-surface-container-high dark:bg-dark-surface-container-high overflow-hidden">
               <div
-                className="h-full bg-[#F59E0B] transition-all duration-150"
+                className="h-full bg-light-primary dark:bg-dark-primary rounded-full transition-all duration-150"
                 style={{ width: `${progress}%` }}
               />
             </div>
           )}
 
           {errorMsg && (
-            <div className="flex items-center gap-2 rounded-lg border border-[#EF4444]/40 bg-[#EF4444]/10 p-3 font-mono text-[12px] text-[#EF4444]">
-              <AlertTriangle className="h-4 w-4 shrink-0" />
-              <span>{errorMsg}</span>
-            </div>
+            <p className="rounded bg-light-error-container dark:bg-dark-error-container px-gutter-md py-gutter-sm font-mono text-mono-sm text-light-on-error-container dark:text-dark-on-error-container">
+              {errorMsg}
+            </p>
           )}
-
-          {outputUrl && (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#10B981]/40 bg-[#10B981]/10 p-3">
-              <div className="flex items-center gap-2">
-                <CheckCircle2 className="h-5 w-5 text-[#10B981]" />
-                <div>
-                  <p className="text-[13px] font-medium text-[#F3F4F6]">{outputFilename}</p>
-                  <p className="font-mono text-[11px] text-[#10B981]">
-                    {outputSize ? formatBytes(outputSize) : 'Ready'}
-                  </p>
-                </div>
-              </div>
-              <a
-                href={outputUrl}
-                download={outputFilename}
-                className="flex items-center gap-1.5 rounded-lg bg-[#10B981] px-3 py-2 font-mono text-[12px] font-medium text-[#0F1115] hover:bg-[#059669]"
-              >
-                <Download className="h-3.5 w-3.5" />
-                Save File
-              </a>
-            </div>
-          )}
-
-          <div className="mt-auto">
-            <span className="mb-1.5 block text-[12px] font-bold uppercase tracking-[0.08em] text-[#9CA3AF]">
-              Render Log
-            </span>
-            <div className="max-h-28 overflow-y-auto rounded-lg border border-[#2D323B] bg-[#0F1115] p-2.5 font-mono text-[11px] leading-relaxed text-[#9CA3AF]">
-              {logs.map((line, i) => (
-                <div key={i} className="truncate">
-                  {line}
-                </div>
-              ))}
-            </div>
-          </div>
         </section>
-      </div>
+
+        {/* Zone 3: Export Video Action */}
+        <section className="mt-auto pt-gutter-sm flex flex-col gap-gutter-sm">
+          {outputUrl && (
+            <a
+              href={outputUrl}
+              download={outputFilename}
+              className="w-full inline-flex items-center justify-center gap-gutter-sm min-h-[44px] px-gutter-lg py-gutter-sm rounded bg-light-success-container dark:bg-dark-success-container text-light-on-success-container dark:text-dark-on-success-container font-label text-label-lg"
+            >
+              <span className="material-symbols-outlined text-[18px]">download</span>
+              <span>Save {outputFilename}</span>
+            </a>
+          )}
+
+          <button
+            type="button"
+            disabled={processing || !primaryClip || (mode === 'merge' && clips.length < 2)}
+            onClick={handleExport}
+            className="w-full inline-flex items-center justify-center gap-gutter-sm min-h-[48px] px-gutter-lg py-gutter-md rounded bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-lg hover:opacity-90 active:opacity-80 disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-light-primary dark:focus-visible:outline-dark-primary transition-colors duration-100"
+          >
+            <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
+              movie
+            </span>
+            <span>{processing ? `Exporting (${progress}%)` : 'Export Video'}</span>
+          </button>
+        </section>
+      </main>
     </div>
   );
 };

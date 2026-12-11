@@ -1,108 +1,21 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import LZString from 'lz-string';
-import {
-  Send,
-  Copy,
-  Check,
-  Download,
-  Search,
-  KeyRound,
-  Loader2,
-  ShieldCheck,
-  AlertTriangle,
-} from 'lucide-react';
 import { TopBar } from './TopBar';
-import { WorkKitSettings } from '../types';
+import { AppLogEntry, RecentTaskSummary, WorkKitSettings } from '../types';
 
 interface HealthApiViewProps {
   onBack: () => void;
   settings: WorkKitSettings;
   onOpenSettings: () => void;
   onTaskStateChange: (running: boolean) => void;
+  onAddLog: (module: AppLogEntry['module'], message: string, level?: AppLogEntry['level']) => void;
+  onUpdateRecentTask: (summary: RecentTaskSummary) => void;
 }
 
-interface EndpointDef {
-  id: string;
-  provider: 'bpjs' | 'satusehat';
-  group: 'VClaim' | 'Antrean' | 'Patient' | 'Encounter';
-  label: string;
-  method: 'GET' | 'POST';
-  pathTemplate: string;
-  defaultParams: Record<string, string>;
-  sampleBody?: Record<string, unknown>;
-}
-
-const ENDPOINT_CATALOG: EndpointDef[] = [
-  {
-    id: 'vclaim-peserta-nik',
-    provider: 'bpjs',
-    group: 'VClaim',
-    label: 'Cari Peserta by NIK',
-    method: 'GET',
-    pathTemplate: '/Peserta/nik/{nik}/tglSEP/{tglSEP}',
-    defaultParams: {
-      nik: '3201012301900001',
-      tglSEP: new Date().toISOString().slice(0, 10),
-    },
-  },
-  {
-    id: 'vclaim-rujukan',
-    provider: 'bpjs',
-    group: 'VClaim',
-    label: 'Cek Rujukan FKTP',
-    method: 'GET',
-    pathTemplate: '/Rujukan/{noRujukan}',
-    defaultParams: {
-      noRujukan: '030107010217Y000123',
-    },
-  },
-  {
-    id: 'antrean-poli',
-    provider: 'bpjs',
-    group: 'Antrean',
-    label: 'Referensi Poli',
-    method: 'GET',
-    pathTemplate: '/ref/poli',
-    defaultParams: {},
-  },
-  {
-    id: 'antrean-jadwal',
-    provider: 'bpjs',
-    group: 'Antrean',
-    label: 'Jadwal Dokter HFIS',
-    method: 'GET',
-    pathTemplate: '/jadwaldokter/kodepoli/{kodePoli}/tanggal/{tanggal}',
-    defaultParams: {
-      kodePoli: 'INT',
-      tanggal: new Date().toISOString().slice(0, 10),
-    },
-  },
-  {
-    id: 'satusehat-patient',
-    provider: 'satusehat',
-    group: 'Patient',
-    label: 'Search Patient by NIK',
-    method: 'GET',
-    pathTemplate: '/Patient?identifier=https://fhir.kemkes.go.id/id/nik|{nik}',
-    defaultParams: {
-      nik: '3201012301900001',
-    },
-  },
-  {
-    id: 'satusehat-encounter',
-    provider: 'satusehat',
-    group: 'Encounter',
-    label: 'Get Encounter by ID',
-    method: 'GET',
-    pathTemplate: '/Encounter/{encounterId}',
-    defaultParams: {
-      encounterId: 'enc-9a81-4b11-9023',
-    },
-  },
-];
+type ProviderTab = 'bpjs' | 'satusehat' | 'custom';
 
 async function computeBpjsSignature(consId: string, secretKey: string, timestamp: string): Promise<string> {
-  if (!consId || !secretKey) return '<set ConsID & SecretKey in Settings>';
+  if (!consId || !secretKey) return '';
   const encoder = new TextEncoder();
   const keyData = encoder.encode(secretKey);
   const cryptoKey = await crypto.subtle.importKey(
@@ -127,167 +40,146 @@ export const HealthApiView: React.FC<HealthApiViewProps> = ({
   settings,
   onOpenSettings,
   onTaskStateChange,
+  onAddLog,
+  onUpdateRecentTask,
 }) => {
-  const [selectedId, setSelectedId] = useState<string>(ENDPOINT_CATALOG[0].id);
-  const selectedEndpoint = useMemo(
-    () => ENDPOINT_CATALOG.find((e) => e.id === selectedId) || ENDPOINT_CATALOG[0],
-    [selectedId]
-  );
-
-  const [params, setParams] = useState<Record<string, string>>(ENDPOINT_CATALOG[0].defaultParams);
-  const [activeTab, setActiveTab] = useState<'params' | 'headers' | 'response'>('params');
-  const [timestamp, setTimestamp] = useState<string>(() => String(Math.floor(Date.now() / 1000)));
-  const [signature, setSignature] = useState<string>('');
+  const [env, setEnv] = useState<'sandbox' | 'production'>('sandbox');
+  const [provider, setProvider] = useState<ProviderTab>('bpjs');
+  const [method, setMethod] = useState<'GET' | 'POST'>('GET');
+  const [endpointPath, setEndpointPath] = useState('/Peserta/nik/3201012405900001/tglSEP/2026-12-10');
+  const [consIdInput, setConsIdInput] = useState(() => settings.bpjs.consId || '29481');
+  const [tglSepInput, setTglSepInput] = useState('2026-12-10');
   const [sending, setSending] = useState(false);
-  const [responseStatus, setResponseStatus] = useState<number | null>(null);
-  const [elapsedMs, setElapsedMs] = useState<number | null>(null);
-  const [responseData, setResponseData] = useState<unknown>(null);
-  const [responseError, setResponseError] = useState<string | null>(null);
-  const [searchQuery, setSearchQuery] = useState('');
+  const [statusBadge, setStatusBadge] = useState<string>('Ready');
+  const [statusOk, setStatusOk] = useState<boolean | null>(null);
   const [copied, setCopied] = useState(false);
+  const [responsePayload, setResponsePayload] = useState<unknown>({
+    metaData: { code: '200', message: 'Ready to query' },
+    info: 'Configure ConsID/SecretKey or SATUSEHAT token in Settings, then tap Send Request.',
+  });
 
-  // Sync params when endpoint changes
-  useEffect(() => {
-    setParams({ ...selectedEndpoint.defaultParams });
-    setResponseError(null);
-  }, [selectedEndpoint]);
+  const handleProviderChange = (next: ProviderTab) => {
+    setProvider(next);
+    if (next === 'bpjs') {
+      setMethod('GET');
+      setEndpointPath(`/Peserta/nik/3201012405900001/tglSEP/${tglSepInput}`);
+    } else if (next === 'satusehat') {
+      setMethod('GET');
+      setEndpointPath('/Patient?identifier=https://fhir.kemkes.go.id/id/nik|3201012405900001');
+    } else {
+      setMethod('GET');
+      setEndpointPath('https://jsonplaceholder.typicode.com/todos/1');
+    }
+  };
 
-  // Recompute BPJS HMAC-SHA256 signature automatically
-  useEffect(() => {
-    let active = true;
-    computeBpjsSignature(settings.bpjs.consId, settings.bpjs.secretKey, timestamp)
-      .then((sig) => {
-        if (active) setSignature(sig);
-      })
-      .catch(() => {
-        if (active) setSignature('ERROR_SIGNING');
-      });
-    return () => {
-      active = false;
-    };
-  }, [settings.bpjs.consId, settings.bpjs.secretKey, timestamp]);
-
-  const resolvedUrl = useMemo(() => {
-    const base =
-      selectedEndpoint.provider === 'bpjs'
-        ? settings.bpjs.baseUrl.replace(/\/$/, '')
+  const fullTargetUrl = useMemo(() => {
+    if (endpointPath.startsWith('http://') || endpointPath.startsWith('https://')) {
+      return endpointPath;
+    }
+    if (provider === 'bpjs') {
+      const base =
+        env === 'production'
+          ? 'https://apijkn.bpjs-kesehatan.go.id/vclaim-rest'
+          : settings.bpjs.baseUrl.replace(/\/$/, '');
+      const normalizedPath = endpointPath.startsWith('/') ? endpointPath : `/${endpointPath}`;
+      return `${base}${normalizedPath}`;
+    }
+    const ssBase =
+      env === 'production'
+        ? 'https://api-satusehat.kemkes.go.id/fhir-r4/v1'
         : settings.satuSehat.baseUrl.replace(/\/$/, '');
-
-    let path = selectedEndpoint.pathTemplate;
-    for (const [k, v] of Object.entries(params)) {
-      path = path.replace(`{${k}}`, encodeURIComponent(v || ''));
-    }
-    return `${base}${path}`;
-  }, [selectedEndpoint, params, settings.bpjs.baseUrl, settings.satuSehat.baseUrl]);
-
-  const autoHeaders = useMemo<Record<string, string>>(() => {
-    if (selectedEndpoint.provider === 'bpjs') {
-      const bpjsHeaders: Record<string, string> = {
-        'X-cons-id': settings.bpjs.consId || '<ConsID>',
-        'X-timestamp': timestamp,
-        'X-signature': signature || '<HMAC-SHA256>',
-        user_key: settings.bpjs.userKey || '<UserKey>',
-        Accept: 'application/json',
-      };
-      return bpjsHeaders;
-    }
-    const ssHeaders: Record<string, string> = {
-      Authorization: settings.satuSehat.accessToken
-        ? `Bearer ${settings.satuSehat.accessToken}`
-        : 'Bearer <OAuth2_Access_Token>',
-      Accept: 'application/fhir+json',
-    };
-    return ssHeaders;
-  }, [selectedEndpoint.provider, settings.bpjs, settings.satuSehat, timestamp, signature]);
+    const normalizedPath = endpointPath.startsWith('/') ? endpointPath : `/${endpointPath}`;
+    return `${ssBase}${normalizedPath}`;
+  }, [endpointPath, provider, env, settings.bpjs.baseUrl, settings.satuSehat.baseUrl]);
 
   const handleSendRequest = async () => {
+    if (sending) return;
     setSending(true);
-    setResponseError(null);
     onTaskStateChange(true);
+    onUpdateRecentTask({ label: `${provider.toUpperCase()} API query`, status: 'running' });
 
-    const freshTs = String(Math.floor(Date.now() / 1000));
-    setTimestamp(freshTs);
+    const ts = String(Math.floor(Date.now() / 1000));
+    const effectiveConsId = consIdInput.trim() || settings.bpjs.consId;
+    const headers: Record<string, string> = { Accept: 'application/json' };
 
     try {
-      const freshSig = await computeBpjsSignature(
-        settings.bpjs.consId,
-        settings.bpjs.secretKey,
-        freshTs
-      );
-      setSignature(freshSig);
-
-      const headersToSend: Record<string, string> =
-        selectedEndpoint.provider === 'bpjs'
-          ? {
-              'X-cons-id': settings.bpjs.consId,
-              'X-timestamp': freshTs,
-              'X-signature': freshSig,
-              user_key: settings.bpjs.userKey,
-              Accept: 'application/json',
-            }
-          : {
-              Authorization: `Bearer ${settings.satuSehat.accessToken}`,
-              Accept: 'application/fhir+json',
-            };
+      if (provider === 'bpjs') {
+        const sig = await computeBpjsSignature(effectiveConsId, settings.bpjs.secretKey, ts);
+        if (effectiveConsId) headers['X-cons-id'] = effectiveConsId;
+        headers['X-timestamp'] = ts;
+        if (sig) headers['X-signature'] = sig;
+        if (settings.bpjs.userKey) headers['user_key'] = settings.bpjs.userKey;
+      } else if (provider === 'satusehat') {
+        headers['Accept'] = 'application/fhir+json';
+        if (settings.satuSehat.accessToken) {
+          headers['Authorization'] = `Bearer ${settings.satuSehat.accessToken}`;
+        }
+      }
 
       const resp = await fetch('/api/health/proxy', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          url: resolvedUrl,
-          method: selectedEndpoint.method,
-          headers: headersToSend,
+          url: fullTargetUrl,
+          method,
+          headers,
         }),
       });
 
       const payload = await resp.json();
-      setResponseStatus(payload.status || resp.status);
-      setElapsedMs(payload.elapsedMs ?? null);
+      const httpCode = payload.status || resp.status;
+      const elapsed = payload.elapsedMs ? `${payload.elapsedMs}ms` : '—';
+      const ok = httpCode >= 200 && httpCode < 300;
+      setStatusOk(ok);
+      setStatusBadge(`${httpCode} ${ok ? 'OK' : 'ERR'} • ${elapsed}`);
 
-      if (payload.error) {
-        setResponseError(payload.error);
-        setResponseData(payload);
-      } else {
-        let finalData = payload.data;
-        // Auto-decrypt BPJS encrypted string response if ConsID & SecretKey are present
-        if (
-          selectedEndpoint.provider === 'bpjs' &&
-          finalData &&
-          typeof finalData === 'object' &&
-          typeof (finalData as { response?: unknown }).response === 'string' &&
-          settings.bpjs.consId &&
-          settings.bpjs.secretKey
-        ) {
-          const decResp = await fetch('/api/health/decrypt-bpjs', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              consId: settings.bpjs.consId,
-              secretKey: settings.bpjs.secretKey,
-              timestamp: freshTs,
-              encryptedPayload: (finalData as { response: string }).response,
-            }),
-          });
-          if (decResp.ok) {
-            const { decrypted } = (await decResp.json()) as { decrypted: string };
-            const decompressed = LZString.decompressFromEncodedURIComponent(decrypted);
-            try {
-              finalData = {
-                ...finalData,
-                decryptedResponse: decompressed ? JSON.parse(decompressed) : decrypted,
-              };
-            } catch {
-              finalData = { ...finalData, decryptedResponse: decompressed || decrypted };
-            }
+      let finalData = payload.data ?? payload;
+      if (
+        provider === 'bpjs' &&
+        finalData &&
+        typeof finalData === 'object' &&
+        typeof (finalData as { response?: unknown }).response === 'string' &&
+        effectiveConsId &&
+        settings.bpjs.secretKey
+      ) {
+        const decResp = await fetch('/api/health/decrypt-bpjs', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            consId: effectiveConsId,
+            secretKey: settings.bpjs.secretKey,
+            timestamp: ts,
+            encryptedPayload: (finalData as { response: string }).response,
+          }),
+        });
+        if (decResp.ok) {
+          const { decrypted } = (await decResp.json()) as { decrypted: string };
+          const decompressed = LZString.decompressFromEncodedURIComponent(decrypted);
+          try {
+            finalData = {
+              ...finalData,
+              decryptedResponse: decompressed ? JSON.parse(decompressed) : decrypted,
+            };
+          } catch {
+            finalData = { ...finalData, decryptedResponse: decompressed || decrypted };
           }
         }
-        setResponseData(finalData);
       }
 
-      setActiveTab('response');
+      setResponsePayload(finalData);
+      onAddLog('API Explorer', `${method} ${fullTargetUrl} -> ${httpCode} (${elapsed})`, ok ? 'success' : 'error');
+      onUpdateRecentTask({
+        label: `API ${httpCode}`,
+        sizeLabel: elapsed,
+        status: ok ? 'success' : 'error',
+      });
     } catch (err) {
-      setResponseError(err instanceof Error ? err.message : 'Request failed');
-      setActiveTab('response');
+      const msg = err instanceof Error ? err.message : 'Request failed';
+      setStatusOk(false);
+      setStatusBadge('ERR • Failed');
+      setResponsePayload({ error: msg, target: fullTargetUrl });
+      onAddLog('API Explorer', msg, 'error');
+      onUpdateRecentTask({ label: 'API request failed', status: 'error' });
     } finally {
       setSending(false);
       onTaskStateChange(false);
@@ -295,283 +187,191 @@ export const HealthApiView: React.FC<HealthApiViewProps> = ({
   };
 
   const formattedJson = useMemo(() => {
-    if (responseData === null || responseData === undefined) return '';
-    const str =
-      typeof responseData === 'string' ? responseData : JSON.stringify(responseData, null, 2);
-    if (!searchQuery.trim()) return str;
-    const q = searchQuery.toLowerCase();
-    return str
-      .split('\n')
-      .filter((line) => line.toLowerCase().includes(q))
-      .join('\n');
-  }, [responseData, searchQuery]);
+    return typeof responsePayload === 'string'
+      ? responsePayload
+      : JSON.stringify(responsePayload, null, 2);
+  }, [responsePayload]);
 
   const handleCopyJson = async () => {
-    if (!formattedJson) return;
-    await navigator.clipboard.writeText(formattedJson);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1800);
+    try {
+      await navigator.clipboard.writeText(formattedJson);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      // Ignore clipboard failures
+    }
   };
-
-  const handleSaveJson = () => {
-    if (!formattedJson) return;
-    const blob = new Blob([formattedJson], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${selectedEndpoint.id}_${Date.now()}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-  };
-
-  const groups: Array<EndpointDef['group']> = ['VClaim', 'Antrean', 'Patient', 'Encounter'];
 
   return (
-    <div className="mx-auto flex min-h-screen w-full max-w-4xl flex-col bg-[#0F1115]">
+    <div className="min-h-screen max-w-[420px] mx-auto flex flex-col bg-light-surface dark:bg-dark-surface sm:border-x sm:border-light-outline-variant/60 dark:sm:border-dark-outline-variant/60 transition-colors duration-200">
       <TopBar
-        title="Health API Client"
-        subtitle="BPJS & SATUSEHAT EXPLORER"
+        title="API Explorer"
         onBack={onBack}
-        onReset={() => {
-          setResponseData(null);
-          setResponseStatus(null);
-          setResponseError(null);
-          setSearchQuery('');
-        }}
         rightSlot={
-          <button
-            type="button"
-            onClick={onOpenSettings}
-            className="flex h-9 items-center gap-1.5 rounded-lg border border-[#2D323B] bg-[#181B20] px-3 text-[12px] font-medium text-[#F3F4F6] hover:border-[#3B82F6]"
+          <div
+            className="inline-flex items-center p-0.5 rounded-full bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant"
+            role="group"
+            aria-label="Environment"
           >
-            <KeyRound className="h-3.5 w-3.5 text-[#3B82F6]" />
-            Env Keys
-          </button>
+            <button
+              type="button"
+              aria-pressed={env === 'sandbox'}
+              onClick={() => setEnv('sandbox')}
+              className={`px-gutter-sm py-0.5 rounded-full font-label text-label-sm transition-colors duration-100 ${
+                env === 'sandbox'
+                  ? 'bg-light-warning-container dark:bg-dark-warning-container text-light-on-warning-container dark:text-dark-on-warning-container'
+                  : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface'
+              }`}
+            >
+              Sandbox
+            </button>
+            <button
+              type="button"
+              aria-pressed={env === 'production'}
+              onClick={() => setEnv('production')}
+              className={`px-gutter-sm py-0.5 rounded-full font-label text-label-sm transition-colors duration-100 ${
+                env === 'production'
+                  ? 'bg-light-primary-container dark:bg-dark-primary-container text-light-on-primary-container dark:text-dark-on-primary-container'
+                  : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface'
+              }`}
+            >
+              Production
+            </button>
+          </div>
         }
       />
 
-      <div className="flex flex-1 flex-col gap-4 p-4 sm:p-6">
-        {/* ZONE 1: Endpoint Catalog & URL Bar */}
-        <section className="rounded-[12px] border border-[#2D323B] bg-[#181B20] p-4">
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <span className="text-[12px] font-bold uppercase tracking-[0.08em] text-[#9CA3AF]">
-              1. Endpoint Catalog
-            </span>
-            <span className="flex items-center gap-1.5 font-mono text-[11px] text-[#10B981]">
-              <ShieldCheck className="h-3.5 w-3.5" />
-              {selectedEndpoint.provider === 'bpjs'
-                ? settings.bpjs.consId
-                  ? `BPJS ConsID: ${settings.bpjs.consId}`
-                  : 'BPJS Keys Unconfigured'
-                : settings.satuSehat.clientId
-                  ? `SatuSehat Client Configured`
-                  : 'SatuSehat Token Unconfigured'}
-            </span>
-          </div>
-
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            {groups.map((grp) => {
-              const items = ENDPOINT_CATALOG.filter((e) => e.group === grp);
+      <main className="flex-1 px-page-margin py-gutter-lg flex flex-col gap-gutter-lg">
+        {/* Zone 1: Provider Selector & Endpoint Bar */}
+        <section aria-label="Provider and endpoint" className="flex flex-col gap-gutter-md">
+          <div
+            role="tablist"
+            aria-label="API Provider"
+            className="grid grid-cols-3 gap-gutter-xs p-gutter-xs rounded bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant"
+          >
+            {(
+              [
+                { id: 'bpjs', label: 'BPJS' },
+                { id: 'satusehat', label: 'SATUSEHAT' },
+                { id: 'custom', label: 'Custom Endpoint' },
+              ] as const
+            ).map((tab) => {
+              const selected = provider === tab.id;
               return (
-                <div key={grp} className="rounded-lg border border-[#2D323B] bg-[#0F1115] p-2.5">
-                  <div className="mb-1.5 font-mono text-[10px] font-bold uppercase tracking-[0.08em] text-[#9CA3AF]">
-                    {grp}
-                  </div>
-                  <div className="space-y-1">
-                    {items.map((ep) => (
-                      <button
-                        key={ep.id}
-                        type="button"
-                        onClick={() => setSelectedId(ep.id)}
-                        className={`flex w-full items-center justify-between rounded px-2 py-1.5 text-left text-[12px] transition-colors ${
-                          ep.id === selectedId
-                            ? 'bg-[#3B82F6]/15 text-[#F3F4F6] ring-1 ring-[#3B82F6]/60'
-                            : 'text-[#9CA3AF] hover:bg-[#181B20] hover:text-[#F3F4F6]'
-                        }`}
-                      >
-                        <span className="truncate font-medium">{ep.label}</span>
-                        <span className="ml-2 shrink-0 rounded bg-[#181B20] px-1.5 py-0.5 font-mono text-[10px] text-[#3B82F6]">
-                          {ep.method}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-
-          <div className="mt-3 rounded-lg border border-[#2D323B] bg-[#0F1115] px-3 py-2 font-mono text-[11px] text-[#F3F4F6] break-all">
-            <span className="mr-2 font-bold text-[#3B82F6]">{selectedEndpoint.method}</span>
-            {resolvedUrl}
-          </div>
-        </section>
-
-        {/* ZONE 2: Compact Horizontal Tabs (DESIGN.md Section 5.3) */}
-        <section className="flex flex-1 flex-col rounded-[12px] border border-[#2D323B] bg-[#181B20] p-4">
-          <div className="mb-3 flex items-center justify-between border-b border-[#2D323B] pb-2">
-            <div className="flex gap-1">
-              {(
-                [
-                  { id: 'params', label: 'Params' },
-                  { id: 'headers', label: 'Headers (Auto)' },
-                  { id: 'response', label: 'Response' },
-                ] as const
-              ).map((tab) => (
                 <button
                   key={tab.id}
                   type="button"
-                  onClick={() => setActiveTab(tab.id)}
-                  className={`rounded-md px-3 py-1.5 text-[12px] font-medium transition-colors ${
-                    activeTab === tab.id
-                      ? 'bg-[#22262E] text-[#F3F4F6] border border-[#2D323B]'
-                      : 'text-[#9CA3AF] hover:text-[#F3F4F6]'
+                  role="tab"
+                  aria-selected={selected}
+                  onClick={() => handleProviderChange(tab.id)}
+                  className={`min-h-[36px] px-gutter-xs py-gutter-xs rounded-sm font-label text-label-sm truncate transition-colors duration-100 ${
+                    selected
+                      ? 'bg-light-primary-container dark:bg-dark-primary-container text-light-on-primary-container dark:text-dark-on-primary-container'
+                      : 'bg-transparent text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface'
                   }`}
                 >
                   {tab.label}
                 </button>
-              ))}
-            </div>
-
-            {responseStatus !== null && (
-              <div className="flex items-center gap-2 font-mono text-[11px]">
-                <span
-                  className={`rounded px-2 py-0.5 ${
-                    responseStatus >= 200 && responseStatus < 300
-                      ? 'bg-[#10B981]/15 text-[#10B981]'
-                      : 'bg-[#EF4444]/15 text-[#EF4444]'
-                  }`}
-                >
-                  HTTP {responseStatus}
-                </span>
-                {elapsedMs !== null && <span className="text-[#9CA3AF]">{elapsedMs}ms</span>}
-              </div>
-            )}
+              );
+            })}
           </div>
 
-          {activeTab === 'params' && (
-            <div className="space-y-2.5">
-              {Object.keys(params).length === 0 ? (
-                <p className="rounded-lg border border-[#2D323B] bg-[#0F1115] p-4 font-mono text-[12px] text-[#9CA3AF]">
-                  No path/query parameters required for this endpoint.
-                </p>
-              ) : (
-                Object.entries(params).map(([key, val]) => (
-                  <div key={key} className="grid grid-cols-1 gap-1.5 sm:grid-cols-3 sm:items-center">
-                    <label className="font-mono text-[12px] text-[#9CA3AF]">{key}</label>
-                    <input
-                      type="text"
-                      value={val}
-                      onChange={(e) => setParams((prev) => ({ ...prev, [key]: e.target.value }))}
-                      className="sm:col-span-2 h-9 rounded border border-[#2D323B] bg-[#0F1115] px-3 font-mono text-[12px] text-[#F3F4F6] focus:border-[#3B82F6] focus:outline-none"
-                    />
-                  </div>
-                ))
-              )}
-            </div>
-          )}
-
-          {activeTab === 'headers' && (
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="font-mono text-[11px] text-[#9CA3AF]">
-                  UTC TIMESTAMP & HMAC-SHA256 AUTO-GENERATED
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setTimestamp(String(Math.floor(Date.now() / 1000)))}
-                  className="font-mono text-[11px] text-[#3B82F6] hover:underline"
-                >
-                  Refresh Signature
-                </button>
-              </div>
-              <div className="rounded-lg border border-[#2D323B] bg-[#0F1115] p-3 font-mono text-[12px] space-y-1.5">
-                {Object.entries(autoHeaders).map(([k, v]) => (
-                  <div key={k} className="flex flex-wrap justify-between gap-2 border-b border-[#2D323B]/50 pb-1 last:border-none last:pb-0">
-                    <span className="text-[#3B82F6]">{k}:</span>
-                    <span className="break-all text-[#F3F4F6]">{v}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {activeTab === 'response' && (
-            <div className="flex flex-1 flex-col gap-2.5">
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="relative flex-1">
-                  <Search className="absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#9CA3AF]" />
-                  <input
-                    type="text"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Filter JSON keys or values..."
-                    className="h-8 w-full rounded border border-[#2D323B] bg-[#0F1115] pl-8 pr-3 font-mono text-[12px] text-[#F3F4F6] focus:border-[#3B82F6] focus:outline-none"
-                  />
-                </div>
-                <button
-                  type="button"
-                  disabled={!formattedJson}
-                  onClick={handleSaveJson}
-                  className="flex h-8 items-center gap-1.5 rounded border border-[#2D323B] bg-[#0F1115] px-2.5 font-mono text-[11px] text-[#F3F4F6] hover:border-[#3B82F6] disabled:opacity-40"
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  Save .json
-                </button>
-              </div>
-
-              {responseError && (
-                <div className="flex items-center gap-2 rounded-lg border border-[#EF4444]/40 bg-[#EF4444]/10 p-2.5 font-mono text-[11px] text-[#EF4444]">
-                  <AlertTriangle className="h-4 w-4 shrink-0" />
-                  <span>{responseError}</span>
-                </div>
-              )}
-
-              {/* JSON code block with floating top-right copy icon button (DESIGN.md Section 5.3) */}
-              <div className="relative flex-1 min-h-[180px] rounded-lg border border-[#2D323B] bg-[#0F1115] p-3">
-                {formattedJson && (
-                  <button
-                    type="button"
-                    onClick={handleCopyJson}
-                    title="Copy JSON"
-                    className="absolute right-2.5 top-2.5 flex h-8 w-8 items-center justify-center rounded-md border border-[#2D323B] bg-[#181B20] text-[#F3F4F6] hover:border-[#3B82F6]"
-                  >
-                    {copied ? (
-                      <Check className="h-3.5 w-3.5 text-[#10B981]" />
-                    ) : (
-                      <Copy className="h-3.5 w-3.5" />
-                    )}
-                  </button>
-                )}
-
-                <pre className="max-h-72 overflow-auto pr-10 font-mono text-[12px] leading-relaxed text-[#F3F4F6]">
-                  {formattedJson || '// Send a request to inspect the JSON response.'}
-                </pre>
-              </div>
-            </div>
-          )}
+          {/* Request Method + Endpoint Bar */}
+          <div className="flex items-center gap-gutter-sm min-h-[44px] px-gutter-md rounded bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant focus-within:border-light-primary dark:focus-within:border-dark-primary">
+            <button
+              type="button"
+              onClick={() => setMethod((m) => (m === 'GET' ? 'POST' : 'GET'))}
+              className="px-gutter-sm py-0.5 rounded-sm bg-light-secondary-container dark:bg-dark-secondary-container text-light-primary dark:text-dark-primary font-mono text-mono-sm shrink-0"
+            >
+              {method}
+            </button>
+            <input
+              type="text"
+              aria-label="Endpoint path"
+              value={endpointPath}
+              onChange={(e) => setEndpointPath(e.target.value)}
+              className="w-full bg-transparent border-0 p-0 font-mono text-mono-md text-light-on-surface dark:text-dark-on-surface focus:ring-0 focus:outline-none"
+            />
+          </div>
         </section>
 
-        {/* ZONE 3: Full-width Primary Action */}
+        {/* Zone 2: Parameter & Header Inputs */}
+        <section aria-label="Parameters and headers" className="grid grid-cols-2 gap-gutter-sm">
+          <label className="flex flex-col gap-gutter-xs">
+            <div className="flex items-center justify-between">
+              <span className="font-label text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                X-cons-id
+              </span>
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                className="font-mono text-[11px] text-light-primary dark:text-dark-primary hover:underline"
+              >
+                Keys
+              </button>
+            </div>
+            <input
+              type="text"
+              value={consIdInput}
+              onChange={(e) => setConsIdInput(e.target.value)}
+              className="w-full min-h-[40px] px-gutter-sm py-gutter-xs rounded bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface focus:border-light-primary dark:focus:border-dark-primary focus:ring-1 focus:ring-light-primary dark:focus:ring-dark-primary focus:outline-none"
+            />
+          </label>
+          <label className="flex flex-col gap-gutter-xs">
+            <span className="font-label text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">
+              tglSEP
+            </span>
+            <input
+              type="text"
+              value={tglSepInput}
+              onChange={(e) => setTglSepInput(e.target.value)}
+              className="w-full min-h-[40px] px-gutter-sm py-gutter-xs rounded bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface tabular-nums focus:border-light-primary dark:focus:border-dark-primary focus:ring-1 focus:ring-light-primary dark:focus:ring-dark-primary focus:outline-none"
+            />
+          </label>
+        </section>
+
+        {/* Send Request Button */}
         <button
           type="button"
           disabled={sending}
           onClick={handleSendRequest}
-          className="flex h-12 w-full items-center justify-center gap-2 rounded-[8px] bg-[#3B82F6] text-[14px] font-medium text-white transition-colors hover:bg-[#2563EB] disabled:opacity-40"
+          className="w-full inline-flex items-center justify-center gap-gutter-sm min-h-[48px] px-gutter-lg py-gutter-md rounded bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-lg hover:opacity-90 active:opacity-80 disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-light-primary dark:focus-visible:outline-dark-primary transition-colors duration-100"
         >
-          {sending ? (
-            <>
-              <Loader2 className="h-4 w-4 animate-spin" />
-              Executing Request...
-            </>
-          ) : (
-            <>
-              <Send className="h-4 w-4" />
-              Send Request
-            </>
-          )}
+          <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
+            send
+          </span>
+          <span>{sending ? 'Sending...' : 'Send Request'}</span>
         </button>
-      </div>
+
+        {/* Zone 3: Monospace Response Viewer Card */}
+        <article className="flex-1 bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-md p-gutter-md flex flex-col gap-gutter-sm">
+          <header className="flex items-center justify-between gap-gutter-sm">
+            <span
+              className={`px-gutter-sm py-0.5 rounded-full font-mono text-mono-sm tabular-nums ${
+                statusOk === false
+                  ? 'bg-light-error-container dark:bg-dark-error-container text-light-on-error-container dark:text-dark-on-error-container'
+                  : 'bg-light-success-container dark:bg-dark-success-container text-light-on-success-container dark:text-dark-on-success-container'
+              }`}
+            >
+              {statusBadge}
+            </span>
+            <button
+              type="button"
+              onClick={handleCopyJson}
+              className="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-sm bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-primary dark:text-dark-primary font-label text-label-sm hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high transition-colors duration-100"
+            >
+              <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
+                content_copy
+              </span>
+              <span>{copied ? 'Copied' : 'Copy JSON'}</span>
+            </button>
+          </header>
+
+          <pre className="flex-1 max-h-72 bg-light-surface-container dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant rounded p-gutter-md font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface overflow-auto leading-relaxed">
+            <code>{formattedJson}</code>
+          </pre>
+        </article>
+      </main>
     </div>
   );
 };

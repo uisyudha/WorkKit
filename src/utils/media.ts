@@ -33,11 +33,14 @@ export async function readVideoMetadata(file: File): Promise<VideoMetadata> {
   const objectUrl = URL.createObjectURL(file);
   return new Promise((resolve, reject) => {
     const video = document.createElement('video');
-    video.preload = 'metadata';
+    video.preload = 'auto';
     video.muted = true;
     video.src = objectUrl;
 
-    video.onloadedmetadata = () => {
+    let resolved = false;
+    const finish = (thumbnailUrl?: string) => {
+      if (resolved) return;
+      resolved = true;
       resolve({
         file,
         objectUrl,
@@ -47,7 +50,29 @@ export async function readVideoMetadata(file: File): Promise<VideoMetadata> {
         height: video.videoHeight || 720,
         durationSec: Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 10,
         codecLabel: inferCodecLabel(file),
+        thumbnailUrl,
       });
+    };
+
+    video.onloadeddata = () => {
+      try {
+        const canvas = document.createElement('canvas');
+        canvas.width = 192;
+        canvas.height = 128;
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+          finish(canvas.toDataURL('image/jpeg', 0.7));
+          return;
+        }
+      } catch {
+        // Fallback without thumbnail
+      }
+      finish(undefined);
+    };
+
+    video.onloadedmetadata = () => {
+      setTimeout(() => finish(undefined), 350);
     };
 
     video.onerror = () => {

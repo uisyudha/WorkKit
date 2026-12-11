@@ -1,0 +1,22 @@
+# Changelog
+
+All notable changes to **WorkKit / WorkBench** are documented in this file.
+
+## [1.0.0] - 2026-12-11
+
+### Added
+- **WorkBench Home & Navigation**: 2-column modular utility grid (`VideoGrab`, `Video Compressor`, `Video Editor`, `BPJS & SATUSEHAT`), compact recent task status card, and bottom navigation tabs (`Tools`, `Queue`, `Logs`).
+- **VideoGrab**: URL media inspector and downloader with `Video (MP4)` / `Audio Only (MP3)` format selector, quality chips, download progress tracking, and server-side stream proxy (`/api/videograb/inspect`, `/api/videograb/proxy`).
+- **Video Compressor**: Local browser-based video encoder using Canvas & `MediaRecorder` with thumbnail preview, `Quality-Preserving Optimization` toggle, and estimated output size reduction.
+- **Video Editor**: `16:9` video preview player with `Trim` and `Merge Clips` modes, interactive timeline with draggable start/end handles, frame thumbnails, and multi-clip merge export.
+- **API Explorer (BPJS & SATUSEHAT)**: `Sandbox` / `Production` environment switcher, provider tabs (`BPJS`, `SATUSEHAT`, `Custom Endpoint`), automatic UTC timestamp + HMAC-SHA256 signature generation, AES-256-CBC & LZ-String response decryption, and JSON viewer with one-tap copy.
+- **Settings Modal**: Persistent `localStorage` configuration for output directory labels and BPJS / SatuSehat credentials.
+- **Android APK CI Workflow**: Added `.github/workflows/build-apk.yml` and `capacitor.config.json` to automatically build `dist/`, wrap it with Capacitor Android, compile `WorkBench-debug.apk` via Gradle, upload it as a GitHub Actions artifact, and attach it to tagged releases (`v*`).
+
+### Changed
+- **Google Stitch Design System**: Migrated all 5 screens to the Google Stitch WorkBench layout, spacing tokens, `Inter` + `JetBrains Mono` typography, and `Material Symbols Outlined` icons.
+- **Theme Default**: Set **Light Mode** as the default theme with persistent Light/Dark switching in `localStorage`.
+
+### Fixed
+- **Vite HMR WebSocket Error**: Added a WebSocket-free `/@vite/client` development middleware shim and disabled HMR WebSocket connections (`hmr: false`) to prevent `@vite/client` connection errors in proxied preview environments.
+- **TypeScript Strict Typing**: Fixed `Record<string, string>` return typing in `HealthApiView.tsx`.
