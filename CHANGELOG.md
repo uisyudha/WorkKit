@@ -18,5 +18,6 @@ All notable changes to **WorkKit / WorkBench** are documented in this file.
 - **Theme Default**: Set **Light Mode** as the default theme with persistent Light/Dark switching in `localStorage`.
 
 ### Fixed
+- **GitHub Actions APK Pipeline**: Upgraded workflow actions to Node.js 24 native releases (`actions/checkout@v5`, `actions/setup-node@v5`, `actions/setup-java@v5`, `android-actions/setup-android@v4`, `actions/upload-artifact@v6`, `softprops/action-gh-release@v3`), bumped JDK to **Java 21** for Capacitor Android compatibility, and added `--no-daemon` to Gradle to eliminate orphan background processes.
 - **Vite HMR WebSocket Error**: Added a WebSocket-free `/@vite/client` development middleware shim and disabled HMR WebSocket connections (`hmr: false`) to prevent `@vite/client` connection errors in proxied preview environments.
 - **TypeScript Strict Typing**: Fixed `Record<string, string>` return typing in `HealthApiView.tsx`.
