@@ -44,8 +44,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="space-y-2.5">
             <span className="block font-label text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">
-              Output Directories
+              Output &amp; Proxy
             </span>
+            <label className="block space-y-1">
+              <span className="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                Backend Proxy URL (Optional for APK)
+              </span>
+              <input
+                type="url"
+                placeholder="https://your-workkit-server.example.com"
+                value={draft.apiBaseUrl}
+                onChange={(e) => setDraft({ ...draft, apiBaseUrl: e.target.value.trim() })}
+                className="w-full min-h-[40px] px-gutter-sm rounded bg-light-surface-container dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-sm focus:border-light-primary dark:focus:border-dark-primary focus:outline-none"
+              />
+            </label>
             <label className="block space-y-1">
               <span className="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
                 Video Output

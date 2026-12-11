@@ -54,6 +54,7 @@ export interface VideoMetadata {
 export type CompressionPreset = 'balanced' | 'high-fidelity' | 'custom';
 
 export interface WorkKitSettings {
+  apiBaseUrl: string;
   videoOutputDir: string;
   audioOutputDir: string;
   autoRegisterGallery: boolean;

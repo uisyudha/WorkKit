@@ -10,6 +10,8 @@
     "lint": "tsc --noEmit"
   },
   "dependencies": {
+    "@capacitor/clipboard": "^9.0.2",
+    "@capacitor/core": "^9.1.1",
     "express": "^4.21.2",
     "lucide-react": "^0.475.0",
     "lz-string": "^1.5.0",

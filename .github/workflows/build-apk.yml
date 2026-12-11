@@ -49,7 +49,7 @@ jobs:
 
       - name: Prepare Capacitor Android project
         run: |
-          npm install --no-save @capacitor/core @capacitor/cli @capacitor/android
+          npm install --no-save @capacitor/cli@^9 @capacitor/android@^9
           if [ ! -d "android" ]; then
             CI=true npx cap add android
           fi

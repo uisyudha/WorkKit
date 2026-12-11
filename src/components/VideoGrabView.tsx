@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
+import { Clipboard } from '@capacitor/clipboard';
 import { TopBar } from './TopBar';
 import { AppLogEntry, RecentTaskSummary, VideoGrabItem, WorkKitSettings } from '../types';
 import { formatBytes } from '../utils/media';
@@ -13,7 +14,35 @@ interface VideoGrabViewProps {
   onUpdateRecentTask: (summary: RecentTaskSummary) => void;
 }
 
+interface InspectInfo {
+  sourceType: 'youtube' | 'social' | 'direct';
+  title: string;
+  author: string;
+  contentType: string;
+  contentLength: number | null;
+  directDownloadable: boolean;
+  filename: string;
+  backendAvailable: boolean;
+}
+
 const SAMPLE_DIRECT_URL = 'https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4';
+
+function detectClientSourceType(parsed: URL): 'youtube' | 'social' | 'direct' {
+  const host = parsed.hostname.toLowerCase();
+  if (host.includes('youtube.com') || host.includes('youtu.be')) return 'youtube';
+  if (
+    host.includes('tiktok.com') ||
+    host.includes('instagram.com') ||
+    host.includes('x.com') ||
+    host.includes('twitter.com') ||
+    host.includes('facebook.com') ||
+    host.includes('fb.watch') ||
+    host.includes('vimeo.com')
+  ) {
+    return 'social';
+  }
+  return 'direct';
+}
 
 export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
   onBack,
@@ -24,7 +53,9 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
   onAddLog,
   onUpdateRecentTask,
 }) => {
+  const inputRef = useRef<HTMLInputElement | null>(null);
   const [urlInput, setUrlInput] = useState('');
+  const [pasteNotice, setPasteNotice] = useState<string | null>(null);
   const [formatTab, setFormatTab] = useState<'mp4' | 'mp3'>('mp3');
   const [quality, setQuality] = useState<string>('320kbps MP3');
   const [busy, setBusy] = useState(false);
@@ -40,24 +71,149 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
   };
 
   const handlePaste = async () => {
+    setPasteNotice(null);
+
+    // 1. Try Capacitor native Clipboard (Android/iOS) or Web fallback
     try {
-      const text = await navigator.clipboard.readText();
-      if (text) {
-        setUrlInput(text.trim());
-        onAddLog('VideoGrab', `Pasted URL from clipboard`, 'info');
+      const result = await Clipboard.read();
+      if (result.value && result.value.trim()) {
+        setUrlInput(result.value.trim());
+        onAddLog('VideoGrab', 'Pasted URL from clipboard', 'info');
         return;
       }
     } catch {
-      // Clipboard fallback
+      // Fallback to browser navigator.clipboard
     }
-    setUrlInput(SAMPLE_DIRECT_URL);
-    onAddLog('VideoGrab', `Loaded sample direct MP4 URL`, 'info');
+
+    // 2. Try standard browser navigator.clipboard
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.readText === 'function') {
+        const text = await navigator.clipboard.readText();
+        if (text && text.trim()) {
+          setUrlInput(text.trim());
+          onAddLog('VideoGrab', 'Pasted URL from clipboard', 'info');
+          return;
+        }
+      }
+    } catch {
+      // Blocked in restricted iframe/WebView
+    }
+
+    // 3. Never overwrite input with fake sample URL; focus input and guide user
+    inputRef.current?.focus();
+    setPasteNotice(
+      'Clipboard kosong atau diblokir oleh browser/WebView. Tempel manual (tekan lama / Ctrl+V) di kolom URL.'
+    );
+    onAddLog('VideoGrab', 'Clipboard read unavailable; awaiting manual paste', 'warning');
+  };
+
+  const inspectSafely = async (cleaned: string): Promise<InspectInfo> => {
+    let parsed: URL;
+    try {
+      parsed = new URL(cleaned);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        throw new Error('URL must start with http:// or https://');
+      }
+    } catch {
+      throw new Error('Invalid URL format. Include http:// or https://');
+    }
+
+    const apiBase = settings.apiBaseUrl ? settings.apiBaseUrl.replace(/\/$/, '') : '';
+
+    // Try backend /api/videograb/inspect when available; safely ignore HTML SPA fallbacks in standalone APK
+    try {
+      const inspectResp = await fetch(`${apiBase}/api/videograb/inspect`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: cleaned }),
+      });
+
+      const contentType = inspectResp.headers.get('content-type') || '';
+      if (contentType.includes('application/json')) {
+        const data = await inspectResp.json();
+        if (!inspectResp.ok) {
+          throw new Error(data.error || `HTTP ${inspectResp.status}`);
+        }
+        return {
+          ...(data as Omit<InspectInfo, 'backendAvailable'>),
+          backendAvailable: true,
+        };
+      }
+    } catch (err) {
+      // Re-throw explicit API validation errors, otherwise fall back to standalone client inspection
+      if (err instanceof Error && err.message.startsWith('Invalid or restricted URL')) {
+        throw err;
+      }
+    }
+
+    // Client-side standalone inspection (used inside Capacitor Android APK or static builds)
+    const sourceType = detectClientSourceType(parsed);
+    const segment = parsed.pathname.split('/').filter(Boolean).pop() || 'workkit_media';
+
+    if (sourceType === 'youtube') {
+      try {
+        const oembed = await fetch(
+          `https://www.youtube.com/oembed?url=${encodeURIComponent(cleaned)}&format=json`
+        );
+        const ct = oembed.headers.get('content-type') || '';
+        if (oembed.ok && ct.includes('application/json')) {
+          const yt = (await oembed.json()) as { title?: string; author_name?: string };
+          return {
+            sourceType: 'youtube',
+            title: yt.title || 'YouTube Media',
+            author: yt.author_name || 'YouTube',
+            contentType: 'video/mp4',
+            contentLength: null,
+            directDownloadable: false,
+            filename: (yt.title || 'youtube_media').replace(/[^\w.-]+/g, '_').slice(0, 60),
+            backendAvailable: false,
+          };
+        }
+      } catch {
+        // Ignore oEmbed errors
+      }
+      return {
+        sourceType: 'youtube',
+        title: `YouTube (${parsed.searchParams.get('v') || segment})`,
+        author: 'YouTube',
+        contentType: 'video/mp4',
+        contentLength: null,
+        directDownloadable: false,
+        filename: `yt_${parsed.searchParams.get('v') || 'video'}`,
+        backendAvailable: false,
+      };
+    }
+
+    if (sourceType === 'social') {
+      return {
+        sourceType: 'social',
+        title: `${parsed.hostname} Media`,
+        author: parsed.hostname,
+        contentType: 'video/mp4',
+        contentLength: null,
+        directDownloadable: false,
+        filename: `social_${Date.now()}.mp4`,
+        backendAvailable: false,
+      };
+    }
+
+    return {
+      sourceType: 'direct',
+      title: decodeURIComponent(segment),
+      author: parsed.hostname,
+      contentType: 'video/mp4',
+      contentLength: null,
+      directDownloadable: true,
+      filename: decodeURIComponent(segment) || 'workkit_media.mp4',
+      backendAvailable: false,
+    };
   };
 
   const handleDownload = async () => {
     const cleaned = urlInput.trim();
     if (!cleaned || busy) return;
 
+    setPasteNotice(null);
     setBusy(true);
     onTaskStateChange(true);
     onUpdateRecentTask({ label: 'Inspecting media stream', status: 'running' });
@@ -71,16 +227,7 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
         : 'mp4';
 
     try {
-      const inspectResp = await fetch('/api/videograb/inspect', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url: cleaned }),
-      });
-
-      const inspectData = await inspectResp.json();
-      if (!inspectResp.ok) {
-        throw new Error(inspectData.error || `HTTP ${inspectResp.status}`);
-      }
+      const inspectData = await inspectSafely(cleaned);
 
       const ext = formatTab === 'mp3' ? 'mp3' : 'mp4';
       const baseFilename = (inspectData.filename || 'workkit_media').replace(/\.[^.]+$/, '');
@@ -94,7 +241,7 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
         format: selectedFmt,
         quality,
         progress: 12,
-        sizeLabel: inspectData.contentLength ? formatBytes(inspectData.contentLength) : 'Est. 5.8 MB',
+        sizeLabel: inspectData.contentLength ? formatBytes(inspectData.contentLength) : 'Fetching...',
         status: 'downloading',
         filename: outFilename,
         createdAt: new Date().toLocaleTimeString('en-US', { hour12: false }),
@@ -104,67 +251,106 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
       onAddLog('VideoGrab', `Queued ${outFilename} (${quality})`, 'info');
 
       if (inspectData.sourceType === 'direct' || inspectData.directDownloadable) {
-        const proxyUrl = `/api/videograb/proxy?url=${encodeURIComponent(cleaned)}&filename=${encodeURIComponent(outFilename)}`;
-        const resp = await fetch(proxyUrl);
-        if (!resp.ok) {
-          const errBody = await resp.json().catch(() => ({}));
-          throw new Error(errBody.error || `HTTP ${resp.status}`);
-        }
+        const apiBase = settings.apiBaseUrl ? settings.apiBaseUrl.replace(/\/$/, '') : '';
+        const fetchTarget = inspectData.backendAvailable
+          ? `${apiBase}/api/videograb/proxy?url=${encodeURIComponent(cleaned)}&filename=${encodeURIComponent(outFilename)}`
+          : cleaned;
 
-        const total = Number(resp.headers.get('content-length')) || inspectData.contentLength || 0;
-        const reader = resp.body?.getReader();
-        const chunks: BlobPart[] = [];
-        let received = 0;
+        try {
+          const resp = await fetch(fetchTarget);
+          const respCt = resp.headers.get('content-type') || '';
 
-        if (reader) {
-          while (true) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            if (value) {
-              chunks.push(value);
-              received += value.length;
-              const pct = total > 0 ? Math.min(99, Math.round((received / total) * 100)) : 68;
-              setQueue((prev) =>
-                prev.map((q) =>
-                  q.id === id ? { ...q, progress: pct, sizeLabel: formatBytes(received) } : q
-                )
-              );
+          if (!resp.ok || (inspectData.backendAvailable && respCt.includes('text/html'))) {
+            throw new Error(`HTTP ${resp.status} ${resp.statusText}`.trim());
+          }
+
+          const total = Number(resp.headers.get('content-length')) || inspectData.contentLength || 0;
+          const reader = resp.body?.getReader();
+          const chunks: BlobPart[] = [];
+          let received = 0;
+
+          if (reader) {
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              if (value) {
+                chunks.push(value);
+                received += value.length;
+                const pct = total > 0 ? Math.min(99, Math.round((received / total) * 100)) : 68;
+                setQueue((prev) =>
+                  prev.map((q) =>
+                    q.id === id ? { ...q, progress: pct, sizeLabel: formatBytes(received) } : q
+                  )
+                );
+              }
             }
+          } else {
+            const buf = await resp.arrayBuffer();
+            chunks.push(buf);
+          }
+
+          const blob = new Blob(chunks, {
+            type: respCt || (formatTab === 'mp3' ? 'audio/mpeg' : 'video/mp4'),
+          });
+          const downloadUrl = URL.createObjectURL(blob);
+          const finalSize = formatBytes(blob.size);
+
+          setQueue((prev) =>
+            prev.map((q) =>
+              q.id === id
+                ? {
+                    ...q,
+                    progress: 100,
+                    status: 'success',
+                    sizeLabel: finalSize,
+                    downloadUrl,
+                  }
+                : q
+            )
+          );
+          onAddLog('VideoGrab', `Completed ${outFilename} (${finalSize})`, 'success');
+          onUpdateRecentTask({
+            label: `${formatTab === 'mp3' ? 'MP3' : 'MP4'} downloaded`,
+            sizeLabel: finalSize,
+            status: 'success',
+          });
+        } catch (directErr) {
+          // If CORS blocks direct fetch in standalone APK/browser, offer direct link handoff
+          if (!inspectData.backendAvailable) {
+            setQueue((prev) =>
+              prev.map((q) =>
+                q.id === id
+                  ? {
+                      ...q,
+                      progress: 100,
+                      status: 'success',
+                      sizeLabel: 'Direct Link',
+                      downloadUrl: cleaned,
+                    }
+                  : q
+              )
+            );
+            onAddLog(
+              'VideoGrab',
+              `CORS restricted in-app buffering; use Save File to open direct link (${outFilename})`,
+              'warning'
+            );
+            onUpdateRecentTask({
+              label: 'Direct link ready',
+              status: 'success',
+            });
+          } else {
+            throw directErr;
           }
         }
-
-        const blob = new Blob(chunks, {
-          type: resp.headers.get('content-type') || 'video/mp4',
-        });
-        const downloadUrl = URL.createObjectURL(blob);
-        const finalSize = formatBytes(blob.size);
-
-        setQueue((prev) =>
-          prev.map((q) =>
-            q.id === id
-              ? {
-                  ...q,
-                  progress: 100,
-                  status: 'success',
-                  sizeLabel: finalSize,
-                  downloadUrl,
-                }
-              : q
-          )
-        );
-        onAddLog('VideoGrab', `Completed ${outFilename} (${finalSize})`, 'success');
-        onUpdateRecentTask({
-          label: `${formatTab === 'mp3' ? 'MP3' : 'MP4'} downloaded`,
-          sizeLabel: finalSize,
-          status: 'success',
-        });
       } else {
-        const errMsg =
-          'Protected YouTube/social stream requires native yt-dlp binary; direct .mp4/.webm/.mp3 links download live.';
+        const errMsg = inspectData.backendAvailable
+          ? 'Protected YouTube/social stream requires native yt-dlp binary; direct .mp4/.webm/.mp3 links download live.'
+          : 'YouTube/social URLs cannot be extracted directly in standalone APK mode without a Backend Proxy URL (see Settings) with yt-dlp. Direct .mp4/.mp3 links work standalone.';
         setQueue((prev) =>
           prev.map((q) =>
             q.id === id
-              ? { ...q, progress: 0, status: 'failed', errorMessage: errMsg }
+              ? { ...q, progress: 0, status: 'failed', sizeLabel: 'Blocked', errorMessage: errMsg }
               : q
           )
         );
@@ -224,14 +410,17 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
             </label>
             <button
               type="button"
-              onClick={() => setUrlInput(SAMPLE_DIRECT_URL)}
+              onClick={() => {
+                setPasteNotice(null);
+                setUrlInput(SAMPLE_DIRECT_URL);
+              }}
               className="font-mono text-mono-sm text-light-primary dark:text-dark-primary hover:underline"
             >
               Sample .MP4
             </button>
           </div>
 
-          <div className="flex items-center gap-gutter-sm min-h-[48px] pl-gutter-md pr-gutter-xs rounded bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant focus-within:border-light-primary dark:focus-within:border-dark-primary focus-within:ring-1 focus-within:ring-light-primary dark:focus-within:ring-dark-primary">
+          <div className="flex items-center gap-gutter-xs min-h-[48px] pl-gutter-md pr-gutter-xs rounded bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant focus-within:border-light-primary dark:focus-within:border-dark-primary focus-within:ring-1 focus-within:ring-light-primary dark:focus-within:ring-dark-primary">
             <span
               className="material-symbols-outlined text-[18px] text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0"
               aria-hidden="true"
@@ -239,14 +428,32 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
               link
             </span>
             <input
+              ref={inputRef}
               id="media-url-input"
               type="url"
               inputMode="url"
               value={urlInput}
-              onChange={(e) => setUrlInput(e.target.value)}
+              onChange={(e) => {
+                setPasteNotice(null);
+                setUrlInput(e.target.value);
+              }}
               placeholder="Paste video or YouTube URL..."
               className="w-full bg-transparent border-0 p-0 font-mono text-mono-md text-light-on-surface dark:text-dark-on-surface placeholder:text-light-on-surface-variant dark:placeholder:text-dark-on-surface-variant focus:ring-0 focus:outline-none"
             />
+            {urlInput && (
+              <button
+                type="button"
+                onClick={() => {
+                  setUrlInput('');
+                  setPasteNotice(null);
+                  inputRef.current?.focus();
+                }}
+                aria-label="Clear URL"
+                className="inline-flex items-center justify-center w-7 h-7 rounded-sm text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface shrink-0"
+              >
+                <span className="material-symbols-outlined text-[16px]">close</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={handlePaste}
@@ -259,6 +466,12 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
               <span>Paste</span>
             </button>
           </div>
+
+          {pasteNotice && (
+            <p className="font-mono text-mono-sm text-light-warning dark:text-dark-warning text-pretty">
+              {pasteNotice}
+            </p>
+          )}
         </section>
 
         {/* Zone 2: Format & Quality Configuration */}
@@ -415,6 +628,8 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
                 <a
                   href={latestItem.downloadUrl}
                   download={latestItem.filename}
+                  target={latestItem.downloadUrl.startsWith('http') ? '_blank' : undefined}
+                  rel="noopener noreferrer"
                   className="font-label text-label-sm text-light-primary dark:text-dark-primary hover:underline"
                 >
                   Save File

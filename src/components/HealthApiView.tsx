@@ -35,6 +35,27 @@ async function computeBpjsSignature(consId: string, secretKey: string, timestamp
   return btoa(binary);
 }
 
+async function decryptBpjsInBrowser(
+  consId: string,
+  secretKey: string,
+  timestamp: string,
+  encryptedBase64: string
+): Promise<string> {
+  const keySeed = new TextEncoder().encode(`${consId}${secretKey}${timestamp}`);
+  const hashBuffer = await crypto.subtle.digest('SHA-256', keySeed);
+  const iv = new Uint8Array(hashBuffer.slice(0, 16));
+  const aesKey = await crypto.subtle.importKey('raw', hashBuffer, { name: 'AES-CBC' }, false, ['decrypt']);
+
+  const binaryStr = atob(encryptedBase64);
+  const cipherBytes = new Uint8Array(binaryStr.length);
+  for (let i = 0; i < binaryStr.length; i++) {
+    cipherBytes[i] = binaryStr.charCodeAt(i);
+  }
+
+  const plainBuffer = await crypto.subtle.decrypt({ name: 'AES-CBC', iv }, aesKey, cipherBytes);
+  return new TextDecoder().decode(plainBuffer);
+}
+
 export const HealthApiView: React.FC<HealthApiViewProps> = ({
   onBack,
   settings,
@@ -101,6 +122,7 @@ export const HealthApiView: React.FC<HealthApiViewProps> = ({
     const ts = String(Math.floor(Date.now() / 1000));
     const effectiveConsId = consIdInput.trim() || settings.bpjs.consId;
     const headers: Record<string, string> = { Accept: 'application/json' };
+    const apiBase = settings.apiBaseUrl ? settings.apiBaseUrl.replace(/\/$/, '') : '';
 
     try {
       if (provider === 'bpjs') {
@@ -116,24 +138,54 @@ export const HealthApiView: React.FC<HealthApiViewProps> = ({
         }
       }
 
-      const resp = await fetch('/api/health/proxy', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          url: fullTargetUrl,
-          method,
-          headers,
-        }),
-      });
+      let httpCode = 200;
+      let elapsedMs = 0;
+      let finalData: unknown = null;
+      let usedProxy = false;
 
-      const payload = await resp.json();
-      const httpCode = payload.status || resp.status;
-      const elapsed = payload.elapsedMs ? `${payload.elapsedMs}ms` : '—';
+      // Try backend proxy first; safely ignore HTML SPA fallbacks in standalone APK
+      try {
+        const proxyResp = await fetch(`${apiBase}/api/health/proxy`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            url: fullTargetUrl,
+            method,
+            headers,
+          }),
+        });
+
+        const proxyCt = proxyResp.headers.get('content-type') || '';
+        if (proxyCt.includes('application/json')) {
+          usedProxy = true;
+          const payload = await proxyResp.json();
+          httpCode = payload.status || proxyResp.status;
+          elapsedMs = payload.elapsedMs ?? 0;
+          finalData = payload.data ?? payload;
+        }
+      } catch {
+        // Fallback to direct request below
+      }
+
+      // Direct client-side request fallback when running standalone in Capacitor APK
+      if (!usedProxy) {
+        const started = performance.now();
+        const directResp = await fetch(fullTargetUrl, { method, headers });
+        elapsedMs = Math.round(performance.now() - started);
+        httpCode = directResp.status;
+        const text = await directResp.text();
+        try {
+          finalData = JSON.parse(text);
+        } catch {
+          finalData = text;
+        }
+      }
+
+      const elapsed = `${elapsedMs}ms`;
       const ok = httpCode >= 200 && httpCode < 300;
       setStatusOk(ok);
       setStatusBadge(`${httpCode} ${ok ? 'OK' : 'ERR'} • ${elapsed}`);
 
-      let finalData = payload.data ?? payload;
       if (
         provider === 'bpjs' &&
         finalData &&
@@ -142,27 +194,27 @@ export const HealthApiView: React.FC<HealthApiViewProps> = ({
         effectiveConsId &&
         settings.bpjs.secretKey
       ) {
-        const decResp = await fetch('/api/health/decrypt-bpjs', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            consId: effectiveConsId,
-            secretKey: settings.bpjs.secretKey,
-            timestamp: ts,
-            encryptedPayload: (finalData as { response: string }).response,
-          }),
-        });
-        if (decResp.ok) {
-          const { decrypted } = (await decResp.json()) as { decrypted: string };
+        try {
+          const decrypted = await decryptBpjsInBrowser(
+            effectiveConsId,
+            settings.bpjs.secretKey,
+            ts,
+            (finalData as { response: string }).response
+          );
           const decompressed = LZString.decompressFromEncodedURIComponent(decrypted);
           try {
             finalData = {
-              ...finalData,
+              ...(finalData as Record<string, unknown>),
               decryptedResponse: decompressed ? JSON.parse(decompressed) : decrypted,
             };
           } catch {
-            finalData = { ...finalData, decryptedResponse: decompressed || decrypted };
+            finalData = {
+              ...(finalData as Record<string, unknown>),
+              decryptedResponse: decompressed || decrypted,
+            };
           }
+        } catch {
+          // Keep encrypted payload if key/timestamp doesn't match
         }
       }
 

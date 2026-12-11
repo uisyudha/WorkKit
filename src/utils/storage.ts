@@ -3,6 +3,7 @@ import { WorkKitSettings } from '../types';
 const SETTINGS_KEY = 'workkit_settings_v1';
 
 export const DEFAULT_SETTINGS: WorkKitSettings = {
+  apiBaseUrl: '',
   videoOutputDir: '/Movies/WorkKit',
   audioOutputDir: '/Music/WorkKit',
   autoRegisterGallery: true,
