@@ -49,6 +49,32 @@ if (process.env.USE_CUSTOM_KEYSTORE === 'true') {
       'buildTypes {\n        debug {\n            signingConfig signingConfigs.ciSigning\n        }'
     );
   }
+} else if (fs.existsSync('.github/signing/debug.keystore')) {
+  const debugSigningBlock = [
+    '    signingConfigs {',
+    '        debug {',
+    '            storeFile rootProject.file("../.github/signing/debug.keystore")',
+    '            storePassword "android"',
+    '            keyAlias "androiddebugkey"',
+    '            keyPassword "android"',
+    '        }',
+    '    }',
+    '',
+  ].join('\n');
+
+  gradle = gradle.replace(/android\s*\{/, `android {\n${debugSigningBlock}`);
+
+  if (/buildTypes\s*\{[\s\S]*?debug\s*\{/.test(gradle)) {
+    gradle = gradle.replace(
+      /(buildTypes\s*\{[\s\S]*?debug\s*\{)/,
+      '$1\n            signingConfig signingConfigs.debug'
+    );
+  } else {
+    gradle = gradle.replace(
+      /buildTypes\s*\{/,
+      'buildTypes {\n        debug {\n            signingConfig signingConfigs.debug\n        }'
+    );
+  }
 }
 
 fs.writeFileSync(gradlePath, gradle, 'utf8');
