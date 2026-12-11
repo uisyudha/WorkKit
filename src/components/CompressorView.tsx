@@ -2,7 +2,13 @@ import React, { useRef, useState } from 'react';
 import { TopBar } from './TopBar';
 import { AppLogEntry, RecentTaskSummary, VideoMetadata, WorkKitSettings } from '../types';
 import { formatBytes, readVideoMetadata, transcodeVideoInBrowser } from '../utils/media';
-import { pickNativeFilesAsWebFiles, saveBlobToNativeDirectory } from '../utils/nativeBridge';
+import {
+  notifyBackgroundFinish,
+  notifyBackgroundStart,
+  notifyBackgroundUpdate,
+  pickNativeFilesAsWebFiles,
+  saveBlobToNativeDirectory,
+} from '../utils/nativeBridge';
 
 interface CompressorViewProps {
   onBack: () => void;
@@ -86,6 +92,10 @@ export const CompressorView: React.FC<CompressorViewProps> = ({
     onTaskStateChange(true);
     onUpdateRecentTask({ label: `Compressing ${video.name}`, status: 'running' });
 
+    const bgTitle = `Mengonversi ${video.name}`;
+    let lastBgPct = -1;
+    void notifyBackgroundStart(bgTitle, 'Menyiapkan kompresi video...', 'convert', 0);
+
     const targetWidth = qualityPreserving ? video.width : Math.max(2, Math.round((video.width * 0.75) / 2) * 2);
     const targetHeight = qualityPreserving ? video.height : Math.max(2, Math.round((video.height * 0.75) / 2) * 2);
     const bitrateBps = qualityPreserving ? 1_600_000 : 850_000;
@@ -96,7 +106,13 @@ export const CompressorView: React.FC<CompressorViewProps> = ({
         targetWidth,
         targetHeight,
         videoBitsPerSecond: bitrateBps,
-        onProgress: (pct) => setProgress(pct),
+        onProgress: (pct) => {
+          setProgress(pct);
+          if (pct !== lastBgPct) {
+            lastBgPct = pct;
+            void notifyBackgroundUpdate(bgTitle, `${pct}% • Berjalan di background`, 'convert', pct);
+          }
+        },
       });
 
       const ext = mimeType.includes('mp4') ? 'mp4' : 'webm';
@@ -108,6 +124,7 @@ export const CompressorView: React.FC<CompressorViewProps> = ({
       setOutputSizeBytes(blob.size);
       const sizeStr = formatBytes(blob.size);
 
+      void notifyBackgroundUpdate(bgTitle, 'Menyimpan hasil ke folder output...', 'convert', 99);
       const nativeSaved = await saveBlobToNativeDirectory(
         blob,
         outName,
@@ -119,6 +136,7 @@ export const CompressorView: React.FC<CompressorViewProps> = ({
       }
 
       const logTarget = nativeSaved || settings.videoOutputDir;
+      void notifyBackgroundFinish('Konversi Video Selesai', nativeSaved || outName, true);
       onAddLog('Compressor', `Compressed ${video.name} -> ${sizeStr} (${logTarget})`, 'success');
       onUpdateRecentTask({
         label: `Video compressed`,
@@ -127,6 +145,7 @@ export const CompressorView: React.FC<CompressorViewProps> = ({
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Compression failed';
+      void notifyBackgroundFinish('Konversi Video Gagal', msg, false);
       setErrorMsg(msg);
       onAddLog('Compressor', msg, 'error');
       onUpdateRecentTask({ label: 'Compression failed', status: 'error' });

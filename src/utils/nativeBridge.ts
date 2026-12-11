@@ -37,7 +37,25 @@ export interface WorkKitNativePlugin {
     quality: string;
     taskId: string;
     targetDir?: string;
+    title?: string;
   }): Promise<NativeDownloadResult>;
+  startBackgroundTask(options: {
+    title: string;
+    detail: string;
+    kind: 'download' | 'convert';
+    progress?: number;
+  }): Promise<void>;
+  updateBackgroundTask(options: {
+    title: string;
+    detail: string;
+    kind: 'download' | 'convert';
+    progress?: number;
+  }): Promise<void>;
+  finishBackgroundTask(options: {
+    title: string;
+    detail: string;
+    success: boolean;
+  }): Promise<void>;
   beginSaveMedia(options: { filename: string }): Promise<{ uploadId: string }>;
   appendSaveMediaChunk(options: { uploadId: string; chunkBase64: string }): Promise<void>;
   finishSaveMedia(options: {
@@ -126,4 +144,45 @@ export async function saveBlobToNativeDirectory(
     targetDir,
   });
   return res.publicPath;
+}
+
+export async function notifyBackgroundStart(
+  title: string,
+  detail: string,
+  kind: 'download' | 'convert' = 'convert',
+  progress = 0
+): Promise<void> {
+  if (!isNativeBridgeAvailable()) return;
+  try {
+    await WorkKitNative.startBackgroundTask({ title, detail, kind, progress });
+  } catch {
+    // Ignore notification service failures
+  }
+}
+
+export async function notifyBackgroundUpdate(
+  title: string,
+  detail: string,
+  kind: 'download' | 'convert' = 'convert',
+  progress = -1
+): Promise<void> {
+  if (!isNativeBridgeAvailable()) return;
+  try {
+    await WorkKitNative.updateBackgroundTask({ title, detail, kind, progress });
+  } catch {
+    // Ignore notification service failures
+  }
+}
+
+export async function notifyBackgroundFinish(
+  title: string,
+  detail: string,
+  success: boolean
+): Promise<void> {
+  if (!isNativeBridgeAvailable()) return;
+  try {
+    await WorkKitNative.finishBackgroundTask({ title, detail, success });
+  } catch {
+    // Ignore notification service failures
+  }
 }

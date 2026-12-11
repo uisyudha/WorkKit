@@ -4,8 +4,14 @@ import android.app.Activity;
 import android.content.ClipData;
 import android.content.ContentResolver;
 import android.content.ContentValues;
+import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.database.Cursor;
+import android.media.MediaCodec;
+import android.media.MediaExtractor;
+import android.media.MediaFormat;
+import android.media.MediaMuxer;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
@@ -14,6 +20,8 @@ import android.provider.OpenableColumns;
 import android.util.Base64;
 import android.webkit.MimeTypeMap;
 import androidx.activity.result.ActivityResult;
+import androidx.core.app.ActivityCompat;
+import androidx.core.content.ContextCompat;
 import com.chaquo.python.PyObject;
 import com.chaquo.python.Python;
 import com.chaquo.python.android.AndroidPlatform;
@@ -31,6 +39,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
@@ -39,19 +48,101 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 @CapacitorPlugin(name = "WorkKitNative")
 public class WorkKitNativePlugin extends Plugin {
 
+    private static final int REQ_POST_NOTIFICATIONS = 9042;
+
     private final ExecutorService executor = Executors.newCachedThreadPool();
     private final Map<String, File> pendingSaveUploads = new ConcurrentHashMap<>();
+
+    private volatile String activeDownloadTitle = "Mengunduh Media";
+    private volatile long lastForegroundNotifyMs = 0L;
 
     private synchronized Python ensurePython() {
         if (!Python.isStarted()) {
             Python.start(new AndroidPlatform(getContext().getApplicationContext()));
         }
         return Python.getInstance();
+    }
+
+    private void requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT < 33) {
+            return;
+        }
+        try {
+            Activity activity = getActivity();
+            if (activity == null) return;
+            String perm = "android.permission.POST_NOTIFICATIONS";
+            if (ContextCompat.checkSelfPermission(activity, perm) != PackageManager.PERMISSION_GRANTED) {
+                ActivityCompat.requestPermissions(activity, new String[] { perm }, REQ_POST_NOTIFICATIONS);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void sendServiceUpdate(String title, String detail, String kind, int progress) {
+        try {
+            Context ctx = getContext().getApplicationContext();
+            Intent intent = new Intent(ctx, WorkKitForegroundService.class);
+            intent.setAction(WorkKitForegroundService.ACTION_START_OR_UPDATE);
+            intent.putExtra(WorkKitForegroundService.EXTRA_TITLE, title);
+            intent.putExtra(WorkKitForegroundService.EXTRA_DETAIL, detail);
+            intent.putExtra(WorkKitForegroundService.EXTRA_KIND, kind);
+            intent.putExtra(WorkKitForegroundService.EXTRA_PROGRESS, progress);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                ctx.startForegroundService(intent);
+            } else {
+                ctx.startService(intent);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void sendServiceFinish(String title, String detail, boolean success) {
+        try {
+            Context ctx = getContext().getApplicationContext();
+            WorkKitForegroundService.finishActive(ctx, title, detail, success);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    @PluginMethod
+    public void startBackgroundTask(PluginCall call) {
+        requestNotificationPermissionIfNeeded();
+        String title = call.getString("title", "WorkBench berjalan di background");
+        String detail = call.getString("detail", "Memproses di latar belakang...");
+        String kind = call.getString("kind", "convert");
+        int progress = call.getInt("progress", 0);
+        lastForegroundNotifyMs = System.currentTimeMillis();
+        sendServiceUpdate(title, detail, kind, progress);
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void updateBackgroundTask(PluginCall call) {
+        String title = call.getString("title", "WorkBench berjalan di background");
+        String detail = call.getString("detail", "Memproses...");
+        String kind = call.getString("kind", "convert");
+        int progress = call.getInt("progress", -1);
+        long now = System.currentTimeMillis();
+        if (now - lastForegroundNotifyMs >= 350 || progress >= 99) {
+            lastForegroundNotifyMs = now;
+            sendServiceUpdate(title, detail, kind, progress);
+        }
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void finishBackgroundTask(PluginCall call) {
+        String title = call.getString("title", "");
+        String detail = call.getString("detail", "");
+        boolean success = Boolean.TRUE.equals(call.getBoolean("success", true));
+        sendServiceFinish(title, detail, success);
+        call.resolve();
     }
 
     @SuppressWarnings("unused")
@@ -62,6 +153,13 @@ public class WorkKitNativePlugin extends Plugin {
         data.put("downloadedBytes", downloadedBytes);
         data.put("totalBytes", totalBytes);
         notifyListeners("videograbProgress", data);
+
+        long now = System.currentTimeMillis();
+        if (now - lastForegroundNotifyMs >= 400 || progress >= 99) {
+            lastForegroundNotifyMs = now;
+            String detail = progress + "% • Berjalan di background";
+            sendServiceUpdate(activeDownloadTitle, detail, "download", progress);
+        }
     }
 
     @PluginMethod
@@ -114,13 +212,19 @@ public class WorkKitNativePlugin extends Plugin {
         String taskId = call.getString("taskId", "");
         String targetDir = call.getString(
             "targetDir",
-            "mp3".equals(mode) ? "Music/WorkKit" : "Downloads/WorkKit"
+            "mp3".equals(mode) ? "Music/WorkKit" : "Movies/WorkKit"
         );
+        String labelTitle = call.getString("title", "mp3".equals(mode) ? "Mengunduh Audio" : "Mengunduh Video");
 
         if (url == null || url.trim().isEmpty()) {
             call.reject("URL is required");
             return;
         }
+
+        requestNotificationPermissionIfNeeded();
+        activeDownloadTitle = labelTitle;
+        lastForegroundNotifyMs = System.currentTimeMillis();
+        sendServiceUpdate(activeDownloadTitle, "Menyiapkan stream...", "download", 2);
 
         executor.execute(() -> {
             try {
@@ -143,68 +247,227 @@ public class WorkKitNativePlugin extends Plugin {
 
                 JSONObject json = new JSONObject(rawJson);
                 if (json.optBoolean("ok", false)) {
-                    String filePath = json.getString("filePath");
-                    String filename = json.getString("filename");
+                    String filename = json.getString("filename").replaceAll("[^a-zA-Z0-9._-]", "_");
                     String mimeType = json.optString("mimeType", "video/mp4");
-                    File sourceFile = new File(filePath);
-                    String publicPath = saveToPublicMediaStore(sourceFile, filename, mimeType, targetDir);
+                    String title = json.optString("title", filename);
+                    File finalFile;
+
+                    if (json.optBoolean("needsMux", false)) {
+                        File videoPart = new File(json.getString("videoPath"));
+                        File audioPart = new File(json.getString("audioPath"));
+                        finalFile = new File(stagingDir, filename);
+                        sendServiceUpdate(activeDownloadTitle, "Menggabungkan video & audio...", "download", 98);
+                        muxVideoAndAudio(videoPart, audioPart, finalFile);
+                        videoPart.delete();
+                        audioPart.delete();
+                    } else {
+                        finalFile = new File(json.getString("filePath"));
+                    }
+
+                    String publicPath = saveToPublicMediaStore(finalFile, filename, mimeType, targetDir);
+                    long sizeBytes = finalFile.length();
+                    sendServiceFinish("Download Selesai", publicPath, true);
 
                     JSObject ret = new JSObject();
                     ret.put("ok", true);
-                    ret.put("filePath", sourceFile.getAbsolutePath());
+                    ret.put("filePath", finalFile.getAbsolutePath());
                     ret.put("publicPath", publicPath);
                     ret.put("filename", filename);
-                    ret.put("title", json.optString("title", filename));
-                    ret.put("sizeBytes", sourceFile.length());
+                    ret.put("title", title);
+                    ret.put("sizeBytes", sizeBytes);
                     ret.put("mimeType", mimeType);
                     call.resolve(ret);
                     return;
                 }
 
-                // Fallback: try Android's native BoringSSL HttpURLConnection if yt-dlp extracted a candidate stream URL
-                JSONObject candidate = json.optJSONObject("fallbackCandidate");
-                if (candidate != null && candidate.has("streamUrl")) {
-                    try {
-                        String streamUrl = candidate.getString("streamUrl");
-                        String filename = candidate.optString("filename", "workkit_media.mp4")
+                // Multi-candidate fallback using Android's native BoringSSL HttpURLConnection + MediaMuxer
+                JSONArray candidates = json.optJSONArray("fallbackCandidates");
+                String lastFallbackErr = null;
+                if (candidates != null) {
+                    for (int i = 0; i < candidates.length(); i++) {
+                        JSONObject cand = candidates.optJSONObject(i);
+                        if (cand == null) continue;
+                        String candType = cand.optString("type", "progressive");
+                        String filename = cand.optString("filename", "workkit_media.mp4")
                             .replaceAll("[^a-zA-Z0-9._-]", "_");
-                        String mimeType = candidate.optString("mimeType", "video/mp4");
-                        String title = candidate.optString("title", filename);
-                        JSONObject headersObj = candidate.optJSONObject("headers");
+                        String mimeType = cand.optString("mimeType", "video/mp4");
+                        String title = cand.optString("title", filename);
 
-                        File fallbackOut = new File(stagingDir, filename);
-                        downloadWithHttpUrlConnection(streamUrl, headersObj, fallbackOut, taskId);
-                        String publicPath = saveToPublicMediaStore(fallbackOut, filename, mimeType, targetDir);
+                        File outFile = new File(stagingDir, filename);
+                        File tmpVid = new File(stagingDir, "fb_v_" + System.currentTimeMillis() + ".mp4");
+                        File tmpAud = new File(stagingDir, "fb_a_" + System.currentTimeMillis() + ".m4a");
 
-                        JSObject ret = new JSObject();
-                        ret.put("ok", true);
-                        ret.put("filePath", fallbackOut.getAbsolutePath());
-                        ret.put("publicPath", publicPath);
-                        ret.put("filename", filename);
-                        ret.put("title", title);
-                        ret.put("sizeBytes", fallbackOut.length());
-                        ret.put("mimeType", mimeType);
-                        call.resolve(ret);
-                        return;
-                    } catch (Throwable fallbackErr) {
-                        String origErr = json.optString("error", "Download failed");
-                        call.reject(origErr + " (Native HTTP fallback: " + fallbackErr.getMessage() + ")");
-                        return;
+                        try {
+                            if ("dash_pair".equals(candType)) {
+                                String vUrl = cand.getString("videoUrl");
+                                String aUrl = cand.getString("audioUrl");
+                                JSONObject vHeaders = cand.optJSONObject("videoHeaders");
+                                JSONObject aHeaders = cand.optJSONObject("audioHeaders");
+
+                                downloadWithHttpUrlConnection(vUrl, vHeaders, tmpVid, taskId, 0, 75);
+                                downloadWithHttpUrlConnection(aUrl, aHeaders, tmpAud, taskId, 75, 23);
+                                sendServiceUpdate(activeDownloadTitle, "Menggabungkan video & audio...", "download", 98);
+                                muxVideoAndAudio(tmpVid, tmpAud, outFile);
+                                tmpVid.delete();
+                                tmpAud.delete();
+                            } else {
+                                String streamUrl = cand.getString("streamUrl");
+                                JSONObject headersObj = cand.optJSONObject("headers");
+                                downloadWithHttpUrlConnection(streamUrl, headersObj, outFile, taskId, 0, 99);
+                            }
+
+                            String publicPath = saveToPublicMediaStore(outFile, filename, mimeType, targetDir);
+                            long sizeBytes = outFile.length();
+                            sendServiceFinish("Download Selesai", publicPath, true);
+
+                            JSObject ret = new JSObject();
+                            ret.put("ok", true);
+                            ret.put("filePath", outFile.getAbsolutePath());
+                            ret.put("publicPath", publicPath);
+                            ret.put("filename", filename);
+                            ret.put("title", title);
+                            ret.put("sizeBytes", sizeBytes);
+                            ret.put("mimeType", mimeType);
+                            call.resolve(ret);
+                            return;
+                        } catch (Throwable candErr) {
+                            lastFallbackErr = candErr.getMessage();
+                            if (tmpVid.exists()) tmpVid.delete();
+                            if (tmpAud.exists()) tmpAud.delete();
+                            if (outFile.exists()) outFile.delete();
+                        }
                     }
                 }
 
-                call.reject(json.optString("error", "Download failed"));
+                String origErr = json.optString("error", "Download failed");
+                String finalErr = lastFallbackErr != null
+                    ? (origErr + " (Native HTTP fallback: " + lastFallbackErr + ")")
+                    : origErr;
+                sendServiceFinish("Download Gagal", finalErr, false);
+                call.reject(finalErr);
             } catch (Throwable err) {
-                call.reject(err.getMessage() != null ? err.getMessage() : "Native download error");
+                String msg = err.getMessage() != null ? err.getMessage() : "Native download error";
+                sendServiceFinish("Download Gagal", msg, false);
+                call.reject(msg);
             }
         });
+    }
+
+    private void muxVideoAndAudio(File videoFile, File audioFile, File outputFile) throws Exception {
+        MediaExtractor videoExtractor = new MediaExtractor();
+        MediaExtractor audioExtractor = new MediaExtractor();
+        MediaMuxer muxer = null;
+
+        try {
+            videoExtractor.setDataSource(videoFile.getAbsolutePath());
+            audioExtractor.setDataSource(audioFile.getAbsolutePath());
+
+            if (outputFile.exists()) {
+                outputFile.delete();
+            }
+            muxer = new MediaMuxer(outputFile.getAbsolutePath(), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
+
+            int videoTrackIndex = -1;
+            int maxInputSize = 2 * 1024 * 1024;
+            for (int i = 0; i < videoExtractor.getTrackCount(); i++) {
+                MediaFormat format = videoExtractor.getTrackFormat(i);
+                String mime = format.getString(MediaFormat.KEY_MIME);
+                if (mime != null && mime.startsWith("video/")) {
+                    videoExtractor.selectTrack(i);
+                    videoTrackIndex = muxer.addTrack(format);
+                    if (format.containsKey(MediaFormat.KEY_ROTATION)) {
+                        muxer.setOrientationHint(format.getInteger(MediaFormat.KEY_ROTATION));
+                    }
+                    if (format.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) {
+                        maxInputSize = Math.max(maxInputSize, format.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE));
+                    }
+                    break;
+                }
+            }
+
+            int audioTrackIndex = -1;
+            for (int i = 0; i < audioExtractor.getTrackCount(); i++) {
+                MediaFormat format = audioExtractor.getTrackFormat(i);
+                String mime = format.getString(MediaFormat.KEY_MIME);
+                if (mime != null && mime.startsWith("audio/")) {
+                    audioExtractor.selectTrack(i);
+                    audioTrackIndex = muxer.addTrack(format);
+                    if (format.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) {
+                        maxInputSize = Math.max(maxInputSize, format.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE));
+                    }
+                    break;
+                }
+            }
+
+            if (videoTrackIndex == -1 || audioTrackIndex == -1) {
+                throw new Exception("Missing video or audio track for muxing");
+            }
+
+            muxer.start();
+
+            ByteBuffer buffer = ByteBuffer.allocate(maxInputSize);
+            MediaCodec.BufferInfo bufferInfo = new MediaCodec.BufferInfo();
+
+            videoExtractor.seekTo(0, MediaExtractor.SEEK_TO_CLOSEST_SYNC);
+            while (true) {
+                bufferInfo.offset = 0;
+                int sampleSize = videoExtractor.readSampleData(buffer, 0);
+                if (sampleSize < 0) {
+                    break;
+                }
+                bufferInfo.size = sampleSize;
+                bufferInfo.presentationTimeUs = videoExtractor.getSampleTime();
+                bufferInfo.flags = videoExtractor.getSampleFlags();
+                muxer.writeSampleData(videoTrackIndex, buffer, bufferInfo);
+                videoExtractor.advance();
+            }
+
+            audioExtractor.seekTo(0, MediaExtractor.SEEK_TO_CLOSEST_SYNC);
+            while (true) {
+                bufferInfo.offset = 0;
+                int sampleSize = audioExtractor.readSampleData(buffer, 0);
+                if (sampleSize < 0) {
+                    break;
+                }
+                bufferInfo.size = sampleSize;
+                bufferInfo.presentationTimeUs = audioExtractor.getSampleTime();
+                bufferInfo.flags = audioExtractor.getSampleFlags();
+                muxer.writeSampleData(audioTrackIndex, buffer, bufferInfo);
+                audioExtractor.advance();
+            }
+        } finally {
+            try {
+                videoExtractor.release();
+            } catch (Throwable ignored) {
+            }
+            try {
+                audioExtractor.release();
+            } catch (Throwable ignored) {
+            }
+            if (muxer != null) {
+                try {
+                    muxer.stop();
+                } catch (Throwable ignored) {
+                }
+                try {
+                    muxer.release();
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+
+        if (!outputFile.exists() || outputFile.length() == 0) {
+            throw new Exception("Muxed MP4 file is empty");
+        }
     }
 
     private void downloadWithHttpUrlConnection(
         String rawUrl,
         JSONObject headersObj,
         File destFile,
-        String taskId
+        String taskId,
+        int pctOffset,
+        int pctSpan
     ) throws Exception {
         String currentUrl = rawUrl;
         HttpURLConnection conn = null;
@@ -215,12 +478,17 @@ public class WorkKitNativePlugin extends Plugin {
             conn.setConnectTimeout(15000);
             conn.setReadTimeout(30000);
             conn.setRequestMethod("GET");
+            conn.setRequestProperty("Accept", "*/*");
+            conn.setRequestProperty("Accept-Encoding", "identity");
 
             boolean hasUa = false;
             if (headersObj != null) {
                 Iterator<String> keys = headersObj.keys();
                 while (keys.hasNext()) {
                     String k = keys.next();
+                    if ("Accept-Encoding".equalsIgnoreCase(k) || "Range".equalsIgnoreCase(k)) {
+                        continue;
+                    }
                     String v = headersObj.optString(k, "");
                     if (!v.isEmpty()) {
                         conn.setRequestProperty(k, v);
@@ -271,10 +539,11 @@ public class WorkKitNativePlugin extends Plugin {
             while ((len = in.read(buf)) != -1) {
                 out.write(buf, 0, len);
                 downloaded += len;
-                int pct = total > 0 ? (int) Math.min(99, Math.max(1, (downloaded * 100) / total)) : 50;
-                if (pct != lastPct) {
-                    lastPct = pct;
-                    emitProgress(taskId, pct, downloaded, Math.max(0, total));
+                int rawPct = total > 0 ? (int) Math.min(99, Math.max(1, (downloaded * 100) / total)) : 50;
+                int scaledPct = Math.min(99, Math.max(1, pctOffset + (rawPct * pctSpan) / 100));
+                if (scaledPct != lastPct) {
+                    lastPct = scaledPct;
+                    emitProgress(taskId, scaledPct, downloaded, Math.max(0, total));
                 }
             }
         } finally {

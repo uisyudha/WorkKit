@@ -9,7 +9,13 @@ import {
   readVideoMetadata,
   transcodeVideoInBrowser,
 } from '../utils/media';
-import { pickNativeFilesAsWebFiles, saveBlobToNativeDirectory } from '../utils/nativeBridge';
+import {
+  notifyBackgroundFinish,
+  notifyBackgroundStart,
+  notifyBackgroundUpdate,
+  pickNativeFilesAsWebFiles,
+  saveBlobToNativeDirectory,
+} from '../utils/nativeBridge';
 
 interface EditorViewProps {
   onBack: () => void;
@@ -141,19 +147,32 @@ export const EditorView: React.FC<EditorViewProps> = ({
     setSavedPublicPath(null);
     setErrorMsg(null);
     onTaskStateChange(true);
+    const taskLabel = mode === 'merge' && clips.length >= 2 ? `Merging ${clips.length} clips` : `Trimming ${primaryClip.name}`;
     onUpdateRecentTask({
-      label: mode === 'merge' && clips.length >= 2 ? `Merging ${clips.length} clips` : `Trimming ${primaryClip.name}`,
+      label: taskLabel,
       status: 'running',
     });
 
+    const bgTitle = mode === 'merge' ? `Menggabungkan ${clips.length} Video` : `Mengonversi ${primaryClip.name}`;
+    let lastBgPct = -1;
+    void notifyBackgroundStart(bgTitle, 'Memproses video di background...', 'convert', 0);
+
     try {
+      const handleProgress = (pct: number) => {
+        setProgress(pct);
+        if (pct !== lastBgPct) {
+          lastBgPct = pct;
+          void notifyBackgroundUpdate(bgTitle, `${pct}% • Berjalan di background`, 'convert', pct);
+        }
+      };
+
       const result =
         mode === 'merge' && clips.length >= 2
           ? await mergeVideosInBrowser({
               clips,
               targetWidth: primaryClip.width,
               targetHeight: primaryClip.height,
-              onProgress: (pct) => setProgress(pct),
+              onProgress: handleProgress,
             })
           : await transcodeVideoInBrowser({
               sourceUrl: primaryClip.objectUrl,
@@ -162,7 +181,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
               targetWidth: primaryClip.width,
               targetHeight: primaryClip.height,
               videoBitsPerSecond: 3_000_000,
-              onProgress: (pct) => setProgress(pct),
+              onProgress: handleProgress,
             });
 
       const ext = result.mimeType.includes('mp4') ? 'mp4' : 'webm';
@@ -171,6 +190,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
       setOutputFilename(outName);
       const sizeLabel = formatBytes(result.blob.size);
 
+      void notifyBackgroundUpdate(bgTitle, 'Menyimpan hasil ke folder output...', 'convert', 99);
       const nativeSaved = await saveBlobToNativeDirectory(
         result.blob,
         outName,
@@ -182,6 +202,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
       }
 
       const logTarget = nativeSaved || settings.videoOutputDir;
+      void notifyBackgroundFinish('Ekspor Video Selesai', nativeSaved || outName, true);
       onAddLog('Editor', `Exported ${outName} (${sizeLabel}) -> ${logTarget}`, 'success');
       onUpdateRecentTask({
         label: mode === 'merge' ? 'Clips merged' : 'Video trimmed',
@@ -190,6 +211,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Export failed';
+      void notifyBackgroundFinish('Ekspor Video Gagal', msg, false);
       setErrorMsg(msg);
       onAddLog('Editor', msg, 'error');
       onUpdateRecentTask({ label: 'Video export failed', status: 'error' });

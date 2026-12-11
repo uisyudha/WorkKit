@@ -250,6 +250,14 @@ export async function transcodeVideoInBrowser(options: {
           return;
         }
 
+        const scheduleNext = (fn: () => void) => {
+          if (typeof document !== 'undefined' && document.hidden) {
+            window.setTimeout(fn, 33);
+          } else {
+            requestAnimationFrame(fn);
+          }
+        };
+
         const drawLoop = () => {
           if (signal?.aborted) {
             if (recorder.state !== 'inactive') recorder.stop();
@@ -267,10 +275,10 @@ export async function transcodeVideoInBrowser(options: {
             if (recorder.state !== 'inactive') recorder.stop();
             return;
           }
-          requestAnimationFrame(drawLoop);
+          scheduleNext(drawLoop);
         };
 
-        requestAnimationFrame(drawLoop);
+        scheduleNext(drawLoop);
       };
     };
 
@@ -336,6 +344,14 @@ export async function mergeVideosInBrowser(options: {
           return;
         }
 
+        const scheduleNext = (fn: () => void) => {
+          if (typeof document !== 'undefined' && document.hidden) {
+            window.setTimeout(fn, 33);
+          } else {
+            requestAnimationFrame(fn);
+          }
+        };
+
         const drawFrame = () => {
           // Letterbox / aspect-ratio fit to prevent distortion
           ctx.fillStyle = '#0F1115';
@@ -359,10 +375,10 @@ export async function mergeVideosInBrowser(options: {
             resolveClip();
             return;
           }
-          requestAnimationFrame(drawFrame);
+          scheduleNext(drawFrame);
         };
 
-        requestAnimationFrame(drawFrame);
+        scheduleNext(drawFrame);
       };
 
       video.onerror = () => rejectClip(new Error(`Failed to decode clip: ${clip.name}`));

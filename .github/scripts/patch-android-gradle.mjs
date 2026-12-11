@@ -148,6 +148,7 @@ chaquopy {
             install "requests"
             install "urllib3"
             install "websockets"
+            install "pycryptodomex"
             install "yt-dlp"
         }
     }
@@ -158,7 +159,7 @@ chaquopy {
 fs.writeFileSync(gradlePath, gradle, 'utf8');
 console.log(`Updated ${gradlePath} -> versionCode=${versionCode}, versionName="${versionName}", Chaquopy yt-dlp configured`);
 
-// 4. Ensure Android 14/15/16 predictive-back does not bypass Capacitor App backButton listener
+// 4. Ensure Android 14/15/16 predictive-back + Foreground Service permissions & service declaration
 const manifestPath = 'android/app/src/main/AndroidManifest.xml';
 if (fs.existsSync(manifestPath)) {
   let manifest = fs.readFileSync(manifestPath, 'utf8');
@@ -173,8 +174,31 @@ if (fs.existsSync(manifestPath)) {
       '<application\n        android:enableOnBackInvokedCallback="false"'
     );
   }
+
+  const requiredPermissions = [
+    'android.permission.POST_NOTIFICATIONS',
+    'android.permission.FOREGROUND_SERVICE',
+    'android.permission.FOREGROUND_SERVICE_DATA_SYNC',
+    'android.permission.WAKE_LOCK',
+  ];
+  for (const perm of requiredPermissions) {
+    if (!manifest.includes(perm)) {
+      manifest = manifest.replace(
+        /<application\b/,
+        `<uses-permission android:name="${perm}" />\n\n    <application`
+      );
+    }
+  }
+
+  if (!manifest.includes('WorkKitForegroundService')) {
+    manifest = manifest.replace(
+      /<\/application>/,
+      `        <service\n            android:name=".WorkKitForegroundService"\n            android:exported="false"\n            android:foregroundServiceType="dataSync" />\n    </application>`
+    );
+  }
+
   fs.writeFileSync(manifestPath, manifest, 'utf8');
-  console.log(`Updated ${manifestPath} -> android:enableOnBackInvokedCallback="false"`);
+  console.log(`Updated ${manifestPath} -> predictive back disabled, FGS & notification permissions configured`);
 }
 
 // 5. Copy native Android Java plugin + Python extractor into android/app/src/main
