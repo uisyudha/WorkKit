@@ -206,16 +206,26 @@ app.post('/api/health/proxy', async (req, res) => {
     const allowedMethods = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
     const safeMethod = allowedMethods.includes(method.toUpperCase()) ? method.toUpperCase() : 'GET';
 
+    const cleanHeaders: Record<string, string> = {};
+    for (const [k, v] of Object.entries(headers || {})) {
+      if (k && typeof v === 'string' && v.length > 0) {
+        cleanHeaders[k] = v;
+      }
+    }
+    if (!Object.keys(cleanHeaders).some((k) => k.toLowerCase() === 'user-agent')) {
+      cleanHeaders['User-Agent'] = 'WorkBench/1.1';
+    }
+
     const upstream = await fetch(parsed.toString(), {
       method: safeMethod,
-      headers,
+      headers: cleanHeaders,
       body:
         safeMethod !== 'GET' && body !== undefined
           ? typeof body === 'string'
             ? body
             : JSON.stringify(body)
           : undefined,
-      signal: AbortSignal.timeout(12000),
+      signal: AbortSignal.timeout(15000),
     });
 
     const elapsedMs = Date.now() - startedAt;

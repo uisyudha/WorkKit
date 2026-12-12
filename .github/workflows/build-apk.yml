@@ -16,6 +16,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: build-apk-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   build-apk:
     name: Build WorkBench APK
@@ -51,6 +55,12 @@ jobs:
 
       - name: Compute app version & build number
         run: node .github/scripts/compute-version.mjs
+
+      - name: Restore cached debug keystore backup (if not yet committed)
+        uses: actions/cache@v4
+        with:
+          path: .github/signing/debug.keystore
+          key: workbench-debug-keystore-v1
 
       - name: Setup consistent Android signing keystore
         env:
@@ -112,6 +122,9 @@ jobs:
           mkdir -p releases
           cp android/app/build/outputs/apk/debug/app-debug.apk releases/WorkBench-debug.apk
           rm -f android_ci_release.keystore
+          CERT_SHA256=$(keytool -printcert -jarfile releases/WorkBench-debug.apk | grep -m1 "SHA256:" | xargs || true)
+          echo "APK_CERT_SHA256=$CERT_SHA256" >> "$GITHUB_ENV"
+          echo "APK Signature: $CERT_SHA256"
           keytool -printcert -jarfile releases/WorkBench-debug.apk | head -n 15 || true
 
       - name: Upload APK Artifact
@@ -123,7 +136,6 @@ jobs:
 
       - name: Commit APK and persistent keystore into repo
         if: github.event_name != 'pull_request' && !startsWith(github.ref, 'refs/tags/')
-        continue-on-error: true
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -133,10 +145,32 @@ jobs:
           fi
           if ! git diff --cached --quiet; then
             git commit -m "chore(release): update WorkBench-debug.apk v${{ env.APP_VERSION_NAME }} [skip ci]"
-            git push
+            PUSHED=false
+            for attempt in 1 2 3; do
+              if git push origin HEAD:"${{ github.ref_name }}"; then
+                PUSHED=true
+                break
+              fi
+              echo "Push attempt $attempt failed; rebasing onto latest ${{ github.ref_name }}..."
+              git fetch origin "${{ github.ref_name }}"
+              git rebase -X theirs "origin/${{ github.ref_name }}" || {
+                git rebase --abort || true
+                break
+              }
+            done
+            if [ "$PUSHED" != "true" ]; then
+              echo "::warning::Could not push APK/keystore commit back to ${{ github.ref_name }} (branch protection or conflict). Signing keystore remains cached via actions/cache."
+            fi
           fi
 
-      - name: Publish Latest GitHub Release (on branch push or manual run)
+      - name: Move 'latest' tag & Publish Latest GitHub Release (on branch push or manual run)
+        if: github.event_name != 'pull_request' && !startsWith(github.ref, 'refs/tags/')
+        run: |
+          git tag -f latest HEAD
+          git push -f origin latest
+        continue-on-error: true
+
+      - name: Upload Latest Release APK
         if: github.event_name != 'pull_request' && !startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v3
         with:
@@ -144,10 +178,12 @@ jobs:
           name: WorkBench v${{ env.APP_VERSION_NAME }} (Latest Build)
           files: releases/WorkBench-debug.apk
           make_latest: true
+          overwrite_files: true
           body: |
             Automated WorkBench Android APK build from `${{ github.ref_name }}` (commit `${{ github.sha }}`).
             - **Version Name**: `${{ env.APP_VERSION_NAME }}`
             - **Version Code**: `${{ env.APP_VERSION_CODE }}`
+            - **Signing SHA-256**: `${{ env.APK_CERT_SHA256 }}`
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -156,6 +192,7 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           files: releases/WorkBench-debug.apk
+          overwrite_files: true
           generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

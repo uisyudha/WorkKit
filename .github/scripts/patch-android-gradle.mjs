@@ -108,13 +108,17 @@ if (process.env.USE_CUSTOM_KEYSTORE === 'true') {
     '',
   ].join('\n');
 
-  gradle = gradle.replace(/android\s*\{/, `android {\n${signingBlock}`);
+  if (!/signingConfigs\s*\{/.test(gradle)) {
+    gradle = gradle.replace(/android\s*\{/, `android {\n${signingBlock}`);
+  }
 
   if (/buildTypes\s*\{[\s\S]*?debug\s*\{/.test(gradle)) {
-    gradle = gradle.replace(
-      /(buildTypes\s*\{[\s\S]*?debug\s*\{)/,
-      '$1\n            signingConfig signingConfigs.ciSigning'
-    );
+    if (!/signingConfig\s+signingConfigs\.ciSigning/.test(gradle)) {
+      gradle = gradle.replace(
+        /(buildTypes\s*\{[\s\S]*?debug\s*\{)/,
+        '$1\n            signingConfig signingConfigs.ciSigning'
+      );
+    }
   } else {
     gradle = gradle.replace(
       /buildTypes\s*\{/,
@@ -134,13 +138,17 @@ if (process.env.USE_CUSTOM_KEYSTORE === 'true') {
     '',
   ].join('\n');
 
-  gradle = gradle.replace(/android\s*\{/, `android {\n${debugSigningBlock}`);
+  if (!/signingConfigs\s*\{/.test(gradle)) {
+    gradle = gradle.replace(/android\s*\{/, `android {\n${debugSigningBlock}`);
+  }
 
   if (/buildTypes\s*\{[\s\S]*?debug\s*\{/.test(gradle)) {
-    gradle = gradle.replace(
-      /(buildTypes\s*\{[\s\S]*?debug\s*\{)/,
-      '$1\n            signingConfig signingConfigs.debug'
-    );
+    if (!/signingConfig\s+signingConfigs\.debug/.test(gradle)) {
+      gradle = gradle.replace(
+        /(buildTypes\s*\{[\s\S]*?debug\s*\{)/,
+        '$1\n            signingConfig signingConfigs.debug'
+      );
+    }
   } else {
     gradle = gradle.replace(
       /buildTypes\s*\{/,

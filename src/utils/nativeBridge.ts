@@ -125,6 +125,18 @@ export interface WorkKitNativePlugin {
       totalBytes: number;
     }) => void
   ): Promise<PluginListenerHandle>;
+  httpRequest(options: {
+    url: string;
+    method: string;
+    headers?: Record<string, string>;
+    body?: string;
+  }): Promise<{
+    status: number;
+    statusText: string;
+    elapsedMs: number;
+    body?: string;
+    error?: string;
+  }>;
 }
 
 export const WorkKitNative = registerPlugin<WorkKitNativePlugin>('WorkKitNative');
@@ -332,4 +344,14 @@ export async function notifyBackgroundFinish(
   } catch {
     // Ignore notification service failures
   }
+}
+
+export async function nativeHttpRequest(options: {
+  url: string;
+  method: string;
+  headers?: Record<string, string>;
+  body?: string;
+}): Promise<{ status: number; statusText: string; elapsedMs: number; body?: string; error?: string } | null> {
+  if (!isNativeBridgeAvailable()) return null;
+  return WorkKitNative.httpRequest(options);
 }

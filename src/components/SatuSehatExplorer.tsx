@@ -7,6 +7,7 @@ import {
   SessionVarsMap,
 } from '../types/satusehat';
 import { SatuSehatEnvConfig } from '../types';
+import type { SatuSehatTokenResult } from './HealthApiView';
 import { FhirFriendlyViewer } from './FhirFriendlyViewer';
 import { JsonPrettyViewer } from './JsonPrettyViewer';
 
@@ -208,9 +209,10 @@ function extractQuickBodyFields(bodyText: string): QuickBodyField[] {
 export interface SatuSehatExplorerProps {
   ssEnv: 'staging' | 'production';
   activeConfig: SatuSehatEnvConfig;
+  otherEnvConfigured?: boolean;
   sending: boolean;
   fetchingToken: boolean;
-  onFetchToken: (silent?: boolean) => Promise<string | null>;
+  onFetchToken: (silent?: boolean) => Promise<SatuSehatTokenResult>;
   onOpenSettings: () => void;
   onExecuteRequest: (params: {
     targetUrl: string;
@@ -223,6 +225,7 @@ export interface SatuSehatExplorerProps {
 export const SatuSehatExplorer: React.FC<SatuSehatExplorerProps> = ({
   ssEnv,
   activeConfig,
+  otherEnvConfigured = false,
   sending,
   fetchingToken,
   onFetchToken,
@@ -405,10 +408,9 @@ export const SatuSehatExplorer: React.FC<SatuSehatExplorerProps> = ({
 
   const fullTargetUrl = useMemo(() => {
     if (currentOp.isExampleOnly) return 'Contoh Response Dokumentasi (Offline)';
-    const base = (currentOp.isAuthEndpoint ? activeConfig.authUrl : activeConfig.baseUrl).replace(
-      /\/$/,
-      ''
-    );
+    const base = currentOp.isAuthEndpoint
+      ? activeConfig.authUrl.trim().replace(/\/+$/, '').replace(/\/accesstoken$/i, '')
+      : activeConfig.baseUrl.trim().replace(/\/+$/, '');
     return `${base}${resolvedPath}${resolvedQueryString}`;
   }, [currentOp, activeConfig.authUrl, activeConfig.baseUrl, resolvedPath, resolvedQueryString]);
 
@@ -476,6 +478,16 @@ export const SatuSehatExplorer: React.FC<SatuSehatExplorerProps> = ({
     ]);
   };
 
+  const handleFetchTokenWithViewer = async () => {
+    const res = await onFetchToken(false);
+    setResponseSource('live');
+    setResponseTone(res.ok ? 'success' : 'error');
+    setResponseStatusBadge(
+      `${res.httpCode} ${res.ok ? 'TOKEN READY' : 'ERR'} · ${res.elapsedMs}ms`
+    );
+    setResponseData(res.data);
+  };
+
   const handleSend = async () => {
     if (currentOp.isExampleOnly) {
       await applyExampleForOp(currentOp, selectedExampleIdx);
@@ -483,17 +495,7 @@ export const SatuSehatExplorer: React.FC<SatuSehatExplorerProps> = ({
     }
 
     if (currentOp.isAuthEndpoint) {
-      const token = await onFetchToken(false);
-      if (token) {
-        setResponseSource('live');
-        setResponseTone('success');
-        setResponseStatusBadge('200 OK · Token Ready');
-        setResponseData({
-          access_token: token,
-          status: 'Approved',
-          environment: ssEnv,
-        });
-      }
+      await handleFetchTokenWithViewer();
       return;
     }
 
@@ -664,7 +666,7 @@ export const SatuSehatExplorer: React.FC<SatuSehatExplorerProps> = ({
             <button
               type="button"
               disabled={fetchingToken || sending}
-              onClick={() => onFetchToken(false)}
+              onClick={() => void handleFetchTokenWithViewer()}
               className="font-label text-label-sm text-light-primary dark:text-dark-primary hover:underline whitespace-nowrap shrink-0 disabled:opacity-50"
             >
               {fetchingToken ? 'Mengambil...' : tokenActive ? 'Refresh Token' : 'Ambil Token'}
@@ -1113,13 +1115,37 @@ export const SatuSehatExplorer: React.FC<SatuSehatExplorerProps> = ({
 
             {/* O-Auth2 Info */}
             {currentOp.isAuthEndpoint && (
-              <div className="rounded bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant p-gutter-sm flex flex-col gap-1 text-body-sm">
-                <p className="font-medium text-light-on-surface dark:text-dark-on-surface">
-                  Kredensial OAuth2 ({ssEnv === 'staging' ? 'Staging' : 'Production'})
+              <div className="rounded bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant p-gutter-sm flex flex-col gap-1.5 text-body-sm">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="font-medium text-light-on-surface dark:text-dark-on-surface">
+                    Kredensial OAuth2 ({ssEnv === 'staging' ? 'Staging' : 'Production'})
+                  </p>
+                  <button
+                    type="button"
+                    onClick={onOpenSettings}
+                    className="font-label text-[11px] text-light-primary dark:text-dark-primary hover:underline shrink-0"
+                  >
+                    Atur Keys
+                  </button>
+                </div>
+                <p className="font-mono text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant break-all">
+                  Endpoint: {activeConfig.authUrl.trim().replace(/\/+$/, '').replace(/\/accesstoken$/i, '')}/accesstoken?grant_type=client_credentials
                 </p>
                 <p className="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                  Client ID: {activeConfig.clientId ? `${activeConfig.clientId.slice(0, 12)}...` : 'Belum diisi (klik Keys)'}
+                  Client ID:{' '}
+                  {activeConfig.clientId.trim()
+                    ? `${activeConfig.clientId.trim().slice(0, 12)}... (Secret: ${
+                        activeConfig.clientSecret.trim() ? 'terisi' : 'kosong'
+                      })`
+                    : 'Belum diisi (klik Atur Keys)'}
                 </p>
+                {!activeConfig.clientId.trim() && otherEnvConfigured && (
+                  <p className="font-body text-[12px] text-light-warning dark:text-dark-warning">
+                    Kredensial saat ini terdeteksi hanya terisi di tab{' '}
+                    {ssEnv === 'production' ? 'Staging' : 'Production'}. Buka Keys lalu isi tab{' '}
+                    {ssEnv === 'production' ? 'Production' : 'Staging'}.
+                  </p>
+                )}
               </div>
             )}
 

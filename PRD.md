@@ -1,77 +1,73 @@
 # Product Requirements Document (PRD)
-**Nama Proyek:** WorkKit (Modular Personal Utility Suite)
-**Platform:** Android (Native Kotlin / Jetpack Compose)
-**Target Pengguna:** Internal / Personal Work Tool (Single User)
-**Versi Dokumen:** 1.0.0
+**Nama Proyek:** WorkKit / WorkBench (Modular Personal Utility Suite)
+**Platform:** Web SPA (React + TypeScript + Vite + Express) & Android APK (Capacitor + Native Android)
+**Target Pengguna:** Internal / Personal Work Tool & Integrator Kesehatan
+**Versi Dokumen:** 1.1.1
+**Terakhir Diperbarui:** 2026-12-12
 
 ---
 
 ## 1. Latar Belakang & Tujuan Produk
-Aplikasi ini dibangun sebagai wadah terpusat (*all-in-one container*) untuk berbagai alat bantu kerja harian di perangkat Android. Daripada menginstal banyak aplikasi terpisah yang penuh iklan atau memiliki alur kerja lambat, aplikasi ini menyediakan antarmuka langsung ke fungsi inti dengan arsitektur modular agar mudah ditambahkan fitur baru di masa mendatang.
+Aplikasi ini dibangun sebagai wadah terpusat (*all-in-one workbench*) untuk alat bantu kerja harian di perangkat Android maupun desktop browser: pengunduhan dan pengolahan media lokal serta pengujian API layanan kesehatan Indonesia (**SATUSEHAT FHIR R4** dan **BPJS Kesehatan**). Daripada berpindah-pindah antar aplikasi terpisah, WorkBench menyediakan antarmuka terpadu yang cepat, bebas iklan, dan modular.
 
 ### Prinsip Pengembangan:
-* **Zero Bloat:** Tidak ada layar pembuka (*splash screen*) yang lama, tidak ada sistem login yang tidak perlu, dan langsung masuk ke daftar alat.
-* **Local-First Processing:** Pemrosesan media (kompresi dan editing) berjalan secara lokal di perangkat menggunakan akselerasi perangkat keras (*hardware acceleration*).
-* **Extensible Architecture:** Setiap alat berdiri sebagai modul independen sehingga penambahan integrasi API (seperti BPJS/SatuSehat) tidak merusak modul media yang sudah ada.
+* **Zero Bloat:** Langsung masuk ke dashboard modul utilitas tanpa layar login atau onboarding berlebih.
+* **Local-First Processing:** Pemrosesan media (kompresi dan editing) berjalan lokal di perangkat/browser; pada Android menggunakan akselerasi perangkat keras (`Media3 Transformer`) dan layanan latar belakang (`WorkKitForegroundService`).
+* **User-Friendly API Testing:** Pengujian API kesehatan yang kompleks (seperti FHIR R4 dan BPJS terenkripsi) disederhanakan melalui form parameter pintar, pengisian variabel otomatis, dan tampilan respon yang mudah dibaca manusia maupun JSON rapi.
+* **Extensible Architecture:** Setiap alat berdiri sebagai modul independen dengan log eksekusi dan pengaturan terpusat.
 
 ---
 
 ## 2. Arsitektur & Stack Teknologi
-Mengingat pengembangan dilakukan dengan bantuan Google AI Studio untuk menghasilkan kode Android yang bersih dan modern:
-* **Bahasa & UI:** Kotlin dengan Jetpack Compose (Material 3).
-* **Arsitektur:** MVVM (Model-View-ViewModel) dengan *Single-Activity Architecture* dan *Navigation Compose*.
-* **Media Engine:** `Media3 Transformer` (Native Android) atau `FFmpegKit` untuk manipulasi video/audio tanpa bergantung pada server eksternal.
-* **Networking (Fase Berikutnya):** `Retrofit` + `OkHttp` + `Kotlinx Serialization` (mendukung interceptor untuk *custom headers* dan enkripsi khas API kesehatan).
-* **Background Task:** `WorkManager` dengan *Foreground Service* (notifikasi progres) agar proses download dan render video tidak terhenti saat layar mati.
+* **Frontend:** React 19, TypeScript, Vite 6, Tailwind CSS v4 (desain sistem Google Stitch WorkBench dengan mode Terang & Gelap).
+* **Backend Proxy (Web/Dev):** Express (`server.ts`) pada port 3000 untuk media inspect/stream proxy (`/api/videograb/*`) serta CORS-safe API proxy dan dekripsi BPJS (`/api/health/proxy`, `/api/health/decrypt-bpjs`).
+* **Mobile Runtime (Android APK):** Capacitor v9 dengan bridge native (`WorkKitNativePlugin` termasuk `httpRequest` via `HttpURLConnection` agar API Explorer bebas kendala CORS WebView), `WorkKitForegroundService`, `Media3 Transformer` (encoding MP4 H.264+AAC seekable), Android `MediaStore`, dan Chaquopy Python 3.11 + `yt-dlp` untuk ekstraksi media langsung di perangkat.
+* **Penyimpanan Lokal & CI Versioning:** `localStorage` untuk preferensi tema, pengaturan kredensial BPJS/SATUSEHAT per environment, dan variabel sesi Postman (`Org_id`, `Patient_id`, `Encounter_uuid`, dll.). Build Android APK dikelola otomatis oleh GitHub Actions dengan `versionCode` monotonik, sinkronisasi `latest` release tag, dan penandatanganan keystore persisten (`.github/signing/debug.keystore` + Actions cache).
 
 ---
 
-## 3. Spesifikasi Fungsional (MVP - Fase 1)
+## 3. Spesifikasi Fungsional
 
 ### Modul 1: VideoGrab (Media Downloader & Audio Extractor)
-Alat untuk mengunduh media dari tautan web langsung ke penyimpanan lokal (`/Downloads/WorkKit/`).
-* **Input:** Kolom teks URL dengan tombol *Paste* cepat dari clipboard dan tombol *Clear*.
-* **Deteksi Otomatis:** Mengenali jenis tautan (YouTube, sosial media umum, atau *direct link* `.mp4`).
-* **Opsi Format:**
-  * Jika URL terdeteksi sebagai YouTube: Tampilkan opsi pilihan **Video (MP4 - Resolusi Terbaik)** atau **Audio Only (MP3 - 192kbps/320kbps)**.
-  * Jika URL non-YouTube: Unduh video asli.
-* **Manajemen Antrean:** Menampilkan daftar unduhan aktif beserta persentase progres, ukuran file, dan status (Berhasil/Gagal).
+Alat untuk memeriksa dan mengunduh media dari tautan web ke penyimpanan perangkat (`Movies/WorkKit` atau `Music/WorkKit`).
+* **Input:** Kolom URL dengan tombol *Paste* (via `@capacitor/clipboard` / browser clipboard) dan *Clear*.
+* **Inspect-First Flow:** Memeriksa metadata dan daftar resolusi video (`1080p`, `720p`, `480p`, `360p`) atau format audio (`MP3`/`M4A`) beserta estimasi ukuran sebelum mengunduh.
+* **Eksekusi Latar Belakang:** Pada Android APK berjalan di dalam `WorkKitForegroundService` dengan dukungan resume sync dan notifikasi progres.
 
 ### Modul 2: Video Compressor (Visually Lossless)
-Alat untuk memperkecil ukuran file video tanpa menurunkan ketajaman visual secara signifikan.
-* **Input:** Pemilih file sistem Android (*Photo Picker* atau *Document Tree* untuk akses file manager).
-* **Preset Kompresi:**
-  * *Balanced (Rekomendasi):* Menggunakan codec H.265 (HEVC) dengan CRF (Constant Rate Factor) 23–24. Mengurangi ukuran hingga 50-70% dengan kualitas visual nyaris identik.
-  * *High Fidelity:* Codec H.264/H.265 dengan CRF 18–20 untuk detail maksimal.
-  * *Custom Bitrate:* Input manual target resolusi (misal: pertahankan resolusi asli) dan target bitrate.
-* **Pratinjau Komparasi:** Menampilkan perbandingan ukuran file sebelum dan estimasi sesudah kompresi sebelum proses dimulai.
+Alat untuk memperkecil ukuran file video tanpa mengorbankan ketajaman visual secara signifikan.
+* **Input:** Pemilih galeri maupun native File Manager (`ACTION_OPEN_DOCUMENT`).
+* **Preset Kompresi:** `Balanced`, `High Fidelity`, dan `Custom` (target resolusi/bitrate) dengan pratinjau estimasi ukuran hasil.
+* **Output:** Menghasilkan MP4 standar yang dapat di-seek penuh (`Media3 Transformer` di Android, `MediaRecorder` di browser).
 
-### Modul 3: Video Editor (Trim & Merge)
-Alat penyuntingan cepat untuk memotong bagian yang tidak perlu atau menggabungkan beberapa klip.
-* **Mode 1: Trim (Potong):**
-  * Pemutar video mini dengan *range slider* (titik awal dan titik akhir).
-  * Opsi *Fast Trim* (tanpa re-encoding jika memungkinkan) untuk pemrosesan instan.
-* **Mode 2: Merge (Gabung):**
-  * Memilih 2 atau lebih video dari penyimpanan.
-  * Fitur *drag-and-drop* untuk mengatur urutan klip.
-  * Penyesuaian otomatis aspek rasio/resolusi agar penggabungan tidak gagal jika spesifikasi klip berbeda.
+### Modul 3: Video Editor (Unified Trim & Merge)
+Alat penyuntingan cepat untuk memotong dan menggabungkan beberapa klip video sekaligus dalam satu timeline.
+* **Unified Timeline:** Setiap klip dapat dipotong (*trim*) secara independen, diduplikasi (untuk mengambil beberapa segmen dari video yang sama), diatur urutannya, dipratinjau di player `16:9`, lalu digabung menjadi satu file MP4.
+
+### Modul 4: SATUSEHAT & BPJS API Explorer *(Diperbarui di v1.1.0)*
+Modul terpadu untuk pengujian dan eksplorasi API **SATUSEHAT FHIR R4** (berbasis Postman Collection resmi Kemenkes) dan **BPJS Kesehatan**.
+
+#### A. SATUSEHAT FHIR R4 Postman Explorer
+* **Katalog Lengkap Postman Collection:** Mencakup **193 endpoint** dalam **35 kategori/resource** (`Patient`, `Practitioner`, `Organization`, `Location`, `Encounter`, `Condition`, `Observation - TTV`, `Composition`, `Procedure`, `Medication`, `MedicationRequest`, `MedicationDispense`, `DiagnosticReport`, `AllergyIntolerance`, `ClinicalImpression`, `Immunization`, `ServiceRequest`, `Specimen`, `RelatedPerson`, `CarePlan`, `EpisodeOfCare`, `ImagingStudy`, `QuestionnaireResponse`, `Coverage`, `CoverageEligibilityRequest/Response`, `Account`, `ChargeItem`, `Invoice`, `Claim`, `ClaimResponse`, `PaymentReconciliation`, `PaymentNotice`, `O-Auth2`, `Error Response`).
+* **Navigasi & Pencarian:** Chip resource horizontal, dropdown operasi terkelompok (`subGroup`), pencarian kata kunci instan di seluruh 193 endpoint, serta toggle environment **Prod** (*default*) dan **Staging**.
+* **Kemudahan Input Parameter:**
+  * Pemisahan otomatis prefix sistem identifier (mis. `https://fhir.kemkes.go.id/id/nik|`, `nik-ibu|`, `passport|`, `ihs-number|`) agar pengguna cukup mengetik nomor NIK/ID.
+  * Kontrol khusus sesuai tipe parameter: toggle tombol `Female` / `Male` untuk `gender`, input teks + date picker kalender untuk `birthdate`/`date`/`collected`, dan checkbox aktif/nonaktif pada tiap query parameter serta tombol `+ Tambah Parameter`.
+  * **Variabel Sesi Otomatis:** Mengelola placeholder seperti `{{Org_id}}`, `{{Patient_id}}`, `{{Encounter_uuid}}`, `{{Practitioner_id}}`, `{{Location_id}}`, `{{Account_id}}` secara persisten dan otomatis menyinkronkan `Org_id` dari Settings.
+  * **Body Editor Ganda (`POST`/`PUT`/`PATCH`):** Mode **Form Cepat** (mengekstrak field penting seperti `status`, `subject.reference`, `name`, `birthDate`, `gender`, `code`, `period`, dll.) dan mode **JSON Body** dengan tombol `Isi Variabel`, `Rapikan JSON`, dan `Reset`.
+* **OAuth2 Otomatis & Diagnostik:** Manajemen kredensial `Production` (*default*) & `Staging` terpisah dengan sinkronisasi tab Settings, tombol `Ambil/Refresh Token` yang menampilkan hasil langsung di Response Viewer, auto-refresh token sebelum request dikirim, serta diagnostik `401`/error yang jelas.
+* **Dual-Mode Response Viewer & Contoh Postman:**
+  * **Friendly View:** Mengubah respon FHIR `Bundle`, resource tunggal, `OperationOutcome`, dan token OAuth2 menjadi kartu informasi ringkas yang mudah dibaca, dilengkapi tombol **Pakai ID** untuk langsung menyimpan IHS Number/UUID ke variabel sesi.
+  * **Pretty JSON:** Penampil JSON terformat dengan pewarnaan sintaks (*syntax highlighting*) Light/Dark mode, nomor baris, filter pencarian baris JSON, toggle *Word Wrap*, tombol *Copy JSON*, dan ekspor file `.json`.
+  * **Contoh Koleksi Postman:** Memuat contoh respon resmi dari Postman Collection secara *lazy* (`public/data/satusehatExamples.json`) agar struktur request dan response dapat dipelajari bahkan sebelum terhubung ke server live.
+
+#### B. BPJS Kesehatan & Custom Endpoint
+* **Auto-Signature & Decryption:** Otomatis menghasilkan `X-timestamp` (UTC), `X-signature` (HMAC-SHA256), serta mendekripsi payload respon terenkripsi (AES-256-CBC + LZ-String) baik lewat backend proxy maupun Web Crypto di browser.
+* **Custom Endpoint:** Pengujian endpoint HTTP bebas (`GET`/`POST`) dengan penampil **Pretty JSON**.
 
 ---
 
-## 4. Roadmap Pengembangan (Fase 2)
-
-### Modul 4: Health API Client (BPJS & SatuSehat Explorer)
-Modul khusus untuk pengujian dan pengambilan data dari layanan web kesehatan.
-* **Manajemen Kredensial (Environment):** Penyimpanan terenkripsi (`EncryptedSharedPreferences`) untuk menyimpan `ConsID`, `SecretKey`, `UserKey` (BPJS), serta `ClientID` dan `ClientSecret` (SatuSehat OAuth2).
-* **Katalog Endpoint:** Daftar *request* yang dikelompokkan berdasarkan layanan (misal: VClaim, Antrean, Patient, Encounter).
-* **Auto-Signature & Decryption:**
-  * Otomatis menghasilkan *timestamp* (UTC) dan *HMAC-SHA256 signature* untuk header BPJS.
-  * Otomatis melakukan dekripsi *response* (LZ-String / AES-256-CBC) sehingga output langsung terbaca dalam format JSON yang rapi.
-* **JSON Viewer & Export:** Menampilkan hasil respon dengan *syntax highlighting*, fitur pencarian *key/value*, dan tombol *Copy* atau *Save as .json*.
-
----
-
-## 5. Non-Functional Requirements
-* **Perizinan (Permissions):** Menggunakan *Scoped Storage* (Android 10+) sehingga tidak memerlukan izin akses seluruh penyimpanan yang rumit, cukup izin baca media dan notifikasi.
-* **Penyimpanan Output:** Semua hasil proses disimpan dalam folder terstruktur (`Movies/WorkKit` untuk video, `Music/WorkKit` untuk MP3) dan otomatis terdaftar di *MediaStore* agar langsung muncul di galeri.
-* **Penanganan Error:** Pesan error teknis yang jelas (misal: menampilkan kode HTTP atau log singkat kegagalan FFmpeg) untuk memudahkan *debugging* mandiri.
+## 4. Non-Functional Requirements
+* **Responsif Multi-Layar:** Tata letak mobile-first (`<= 480px`) yang selaras dengan layar Android APK, sekaligus meluas menjadi workspace 2 kolom pada layar desktop (`md:` / `lg:`) untuk modul SATUSEHAT API Explorer.
+* **Dual-Theme & Kontras Tinggi:** Mendukung mode Terang (*default*) dan Gelap dengan kepatuhan kontras WCAG AA, angka tabular (`tabular-nums`), dan target sentuh minimal `36px–48px`.
+* **Penyimpanan & Privasi Lokal:** Kredensial API disimpan secara lokal di perangkat pengguna (`localStorage`) dan diteruskan hanya ke proxy/endpoint tujuan saat pengguna menjalankan permintaan.

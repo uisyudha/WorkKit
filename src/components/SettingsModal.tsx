@@ -5,16 +5,18 @@ interface SettingsModalProps {
   settings: WorkKitSettings;
   onSave: (next: WorkKitSettings) => void;
   onClose: () => void;
+  initialSatuSehatEnv?: 'staging' | 'production';
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   settings,
   onSave,
   onClose,
+  initialSatuSehatEnv = 'production',
 }) => {
   const [draft, setDraft] = useState<WorkKitSettings>(settings);
   const [showSecrets, setShowSecrets] = useState(false);
-  const [ssEnv, setSsEnv] = useState<'staging' | 'production'>('staging');
+  const [ssEnv, setSsEnv] = useState<'staging' | 'production'>(initialSatuSehatEnv);
 
   const updateSatuSehatField = (
     field: 'baseUrl' | 'authUrl' | 'organizationId' | 'clientId' | 'clientSecret' | 'accessToken',
@@ -36,7 +38,30 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    onSave(draft);
+    const cleanSs = (cfg: WorkKitSettings['satuSehat']['production']) => ({
+      ...cfg,
+      baseUrl: cfg.baseUrl.trim().replace(/\/+$/, ''),
+      authUrl: cfg.authUrl.trim().replace(/\/+$/, '').replace(/\/accesstoken$/i, ''),
+      organizationId: cfg.organizationId.trim(),
+      clientId: cfg.clientId.trim(),
+      clientSecret: cfg.clientSecret.trim(),
+      accessToken: cfg.accessToken.trim(),
+    });
+    onSave({
+      ...draft,
+      apiBaseUrl: draft.apiBaseUrl.trim().replace(/\/+$/, ''),
+      bpjs: {
+        ...draft.bpjs,
+        baseUrl: draft.bpjs.baseUrl.trim().replace(/\/+$/, ''),
+        consId: draft.bpjs.consId.trim(),
+        secretKey: draft.bpjs.secretKey.trim(),
+        userKey: draft.bpjs.userKey.trim(),
+      },
+      satuSehat: {
+        staging: cleanSs(draft.satuSehat.staging),
+        production: cleanSs(draft.satuSehat.production),
+      },
+    });
     onClose();
   };
 
@@ -136,17 +161,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               >
                 <button
                   type="button"
-                  onClick={() => setSsEnv('staging')}
-                  className={`px-2 py-0.5 rounded-sm font-label text-label-sm transition-colors ${
-                    ssEnv === 'staging'
-                      ? 'bg-light-warning-container dark:bg-dark-warning-container text-light-on-warning-container dark:text-dark-on-warning-container'
-                      : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
-                  }`}
-                >
-                  Staging
-                </button>
-                <button
-                  type="button"
                   onClick={() => setSsEnv('production')}
                   className={`px-2 py-0.5 rounded-sm font-label text-label-sm transition-colors ${
                     ssEnv === 'production'
@@ -154,7 +168,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
                   }`}
                 >
-                  Production
+                  Production{draft.satuSehat.production.clientId.trim() ? ' ✓' : ''}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSsEnv('staging')}
+                  className={`px-2 py-0.5 rounded-sm font-label text-label-sm transition-colors ${
+                    ssEnv === 'staging'
+                      ? 'bg-light-warning-container dark:bg-dark-warning-container text-light-on-warning-container dark:text-dark-on-warning-container'
+                      : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
+                  }`}
+                >
+                  Staging{draft.satuSehat.staging.clientId.trim() ? ' ✓' : ''}
                 </button>
               </div>
             </div>

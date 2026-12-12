@@ -427,20 +427,75 @@ export const FhirFriendlyViewer: React.FC<FhirFriendlyViewerProps> = ({ data, on
     );
   }
 
-  // Generic error wrapper
-  if (typeof obj.error === 'string' && !obj.resourceType) {
+  // Generic / OAuth2 / Gateway error wrapper
+  const faultObj = asObj(obj.fault);
+  const faultDetail = faultObj ? asObj(faultObj.detail) : null;
+  const diagnosticObj = asObj(obj.diagnostic);
+  const hasOAuthOrGenericError =
+    !obj.resourceType &&
+    (typeof obj.error === 'string' ||
+      typeof obj.Error === 'string' ||
+      typeof obj.ErrorCode === 'string' ||
+      Boolean(faultObj));
+
+  if (hasOAuthOrGenericError) {
+    const primaryMsg =
+      str(obj.error_description) ||
+      (faultObj ? str(faultObj.faultstring) : '') ||
+      str(obj.Error) ||
+      str(obj.error) ||
+      'Terjadi kesalahan saat menghubungi server.';
+    const errorCode =
+      (faultDetail ? str(faultDetail.errorcode) : '') ||
+      str(obj.ErrorCode) ||
+      (typeof obj.error === 'string' && obj.error !== primaryMsg ? obj.error : '');
+    const targetText = str(obj.target) || (diagnosticObj ? str(diagnosticObj.targetUrl) : '');
+    const causes = diagnosticObj ? asArr(diagnosticObj.possibleCauses).map(str).filter(Boolean) : [];
+
     return (
-      <div className="rounded bg-light-error-container/50 dark:bg-dark-error-container/40 border border-light-error/40 dark:border-dark-error/40 p-gutter-md flex flex-col gap-gutter-xs">
-        <p className="font-title text-title-md text-light-on-error-container dark:text-dark-on-error-container">
-          Permintaan Gagal
-        </p>
-        <p className="font-body text-body-sm text-light-on-error-container dark:text-dark-on-error-container">
-          {obj.error}
-        </p>
-        {str(obj.target) && (
-          <p className="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant break-all">
-            {str(obj.target)}
+      <div className="rounded bg-light-error-container/50 dark:bg-dark-error-container/40 border border-light-error/40 dark:border-dark-error/40 p-gutter-md flex flex-col gap-gutter-sm">
+        <div className="flex items-start justify-between gap-2">
+          <p className="font-title text-title-md text-light-on-error-container dark:text-dark-on-error-container">
+            Permintaan Gagal
           </p>
+          {errorCode && (
+            <span className="font-mono text-[11px] px-2 py-0.5 rounded-sm bg-light-error/15 dark:bg-dark-error/20 text-light-on-error-container dark:text-dark-on-error-container">
+              {errorCode}
+            </span>
+          )}
+        </div>
+
+        <p className="font-body text-body-sm text-light-on-error-container dark:text-dark-on-error-container">
+          {primaryMsg}
+        </p>
+
+        {targetText && (
+          <p className="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant break-all">
+            {targetText}
+          </p>
+        )}
+
+        {diagnosticObj && (
+          <div className="pt-gutter-xs border-t border-light-error/25 dark:border-dark-error/25 flex flex-col gap-1.5 text-[12px]">
+            <div className="flex flex-wrap gap-x-4 gap-y-1 font-mono text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+              {str(diagnosticObj.environment) && (
+                <span>Env: {str(diagnosticObj.environment).toUpperCase()}</span>
+              )}
+              {str(diagnosticObj.clientIdPrefix) && (
+                <span>Client ID: {str(diagnosticObj.clientIdPrefix)}</span>
+              )}
+              {str(diagnosticObj.transport) && (
+                <span>Transport: {str(diagnosticObj.transport)}</span>
+              )}
+            </div>
+            {causes.length > 0 && (
+              <ul className="list-disc pl-4 flex flex-col gap-0.5 font-body text-[12px] text-light-on-error-container dark:text-dark-on-error-container">
+                {causes.map((c, idx) => (
+                  <li key={idx}>{c}</li>
+                ))}
+              </ul>
+            )}
+          </div>
         )}
       </div>
     );

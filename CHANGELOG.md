@@ -2,6 +2,40 @@
 
 All notable changes to **WorkKit / WorkBench** are documented in this file.
 
+## [1.1.1] - 2026-12-12
+
+### Added
+- **Native Android HTTP Bridge (`WorkKitNativePlugin.httpRequest` & `nativeHttpRequest`)**: Added a dedicated background-threaded `java.net.HttpURLConnection` Capacitor bridge for API Explorer requests on Android APK builds, bypassing WebView CORS and `Origin: https://localhost` restrictions without requiring an external proxy server.
+- **OAuth2 401 Diagnostics & Tab Indicators**: Added structured diagnostic details in `HealthApiView` and `FhirFriendlyViewer` (showing active environment, normalized target URL, Client ID prefix/length, transport mode, and Kemkes cooldown/mismatch hints) plus checkmarks (`✓`) on `SettingsModal` environment tabs indicating where credentials are configured.
+
+### Changed
+- **SATUSEHAT & API Explorer Default Environment**: Changed the default environment from Staging/Sandbox to **Production** (`Prod`) across `HealthApiView` and `SettingsModal`, placed `Prod` first in the toggle, and synced `SettingsModal` to open on whichever environment tab is active in `SatuSehatExplorer`.
+
+### Fixed
+- **GitHub Actions APK Update & Keystore Persistence (`.github/workflows/build-apk.yml` & `.github/scripts/patch-android-gradle.mjs`)**:
+  - Added `concurrency` serialization (`cancel-in-progress: false`), `actions/cache@v4` keystore backup (`workbench-debug-keystore-v1`), and a 3-attempt `git fetch` + `git rebase -X theirs` push-retry loop when committing `releases/WorkBench-debug.apk` and `.github/signing/debug.keystore` (replacing the silent `continue-on-error: true` push that previously discarded new keystores on race conditions and broke in-place APK updates).
+  - Updated release publishing to force-move the `latest` Git tag (`git tag -f latest HEAD && git push -f origin latest`), enabled `overwrite_files: true`, printed `APK_CERT_SHA256` in release notes, and guarded Gradle `signingConfigs` injection against duplicate blocks.
+- **SATUSEHAT Production Token Request & Response Display**:
+  - Trimmed pasted credentials/URLs on save in `SettingsModal`, stripped trailing slashes and accidental `/accesstoken` suffixes from `authUrl`, encoded `client_id`/`client_secret` via `encodeURIComponent`, and normalized forwarded headers in `server.ts` `/api/health/proxy`.
+  - Connected both the `Ambil Token` quick button and `O-Auth2 -> Generate Token` operation in `SatuSehatExplorer` directly to its Response Viewer so live `200` and `401` results always update immediately.
+
+## [1.1.0] - 2026-12-12
+
+### Added
+- **SATUSEHAT FHIR R4 Postman API Explorer (`SatuSehatExplorer`)**:
+  - Extracted the complete SATUSEHAT Postman Collection into `src/data/satusehatCatalog.json` (193 endpoints across 35 groups: `Patient`, `Practitioner`, `Organization`, `Location`, `Encounter`, `Condition`, `Observation - TTV`, `Composition`, `Procedure`, `Medication`, `MedicationRequest`, `MedicationDispense`, `DiagnosticReport`, `AllergyIntolerance`, `ClinicalImpression`, `Immunization`, `ServiceRequest`, `Specimen`, `RelatedPerson`, `CarePlan`, `EpisodeOfCare`, `ImagingStudy`, `QuestionnaireResponse`, `Coverage`, `CoverageEligibilityRequest`, `CoverageEligibilityResponse`, `Account`, `ChargeItem`, `Invoice`, `Claim`, `ClaimResponse`, `PaymentReconciliation`, `PaymentNotice`, `O-Auth2`, and `Error Response`) plus lazy-loaded official response examples in `public/data/satusehatExamples.json`.
+  - **Quick Search & Resource Chips**: Instant keyword search across all 193 endpoints, horizontal FHIR R4 resource tabs, grouped operation dropdown (`optgroup`), and live URI preview with one-click copy.
+  - **Simplified Parameter Inputs**: Automatic `system|value` prefix splitting for `identifier` parameters (with quick system selector for `NIK`, `NIK Ibu`, `Passport`, `IHS`), `Female | Male` segmented toggle for `gender`, dual text + native calendar picker for date fields (`birthdate`, `date`, `collected`), per-parameter enable/disable checkboxes, custom parameter rows, and persistent session context variables (`{{Org_id}}`, `{{Patient_id}}`, `{{Encounter_uuid}}`, `{{Practitioner_id}}`, `{{Location_id}}`, `{{Account_id}}`).
+  - **Dual-Mode Request Body Editor**: `Form Cepat` (auto-extracted key clinical/demographic FHIR fields synced live with JSON) alongside `JSON Body` with one-click variable injection, JSON beautify, and template reset.
+- **Friendly FHIR R4 Viewer (`FhirFriendlyViewer`)**:
+  - Human-readable summary cards for `Bundle`, individual FHIR R4 resources, `OperationOutcome` errors, and OAuth2 token responses, complete with one-click **Pakai ID** buttons to capture returned resource IDs directly into session variables.
+- **Syntax-Highlighted Pretty JSON Viewer (`JsonPrettyViewer`)**:
+  - Tokenized syntax coloring for Light & Dark modes, tabular line numbers, live JSON line filtering with match count, word-wrap toggle, clipboard copy, and `.json` file export.
+
+### Changed
+- **API Explorer Layout & Default (`HealthApiView`)**: Set **SATUSEHAT** as the default active provider tab, added full `PUT`/`PATCH`/`DELETE` method and `application/json-patch+json` / `application/fhir+json` header support, and expanded the SATUSEHAT workspace responsively for 2-column desktop viewing while retaining the compact WorkBench mobile layout.
+- **WorkBench Home Card (`DashboardGrid`)**: Updated the API module card label to **SATUSEHAT & BPJS** (`FHIR R4 Postman & VClaim API`).
+
 ## [1.0.1] - 2026-12-11
 
 ### Fixed

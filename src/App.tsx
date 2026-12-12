@@ -29,6 +29,7 @@ export function App() {
   const [activeTool, setActiveTool] = useState<ToolId | null>(null);
   const [homeTab, setHomeTab] = useState<HomeTab>('tools');
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsSatuSehatEnv, setSettingsSatuSehatEnv] = useState<'staging' | 'production'>('production');
   const [exitToastVisible, setExitToastVisible] = useState(false);
   const [swipeOffset, setSwipeOffset] = useState(0);
 
@@ -208,7 +209,10 @@ export function App() {
     setHomeTab(tab);
   };
 
-  const handleOpenSettings = () => {
+  const handleOpenSettings = (ssEnvOverride?: 'staging' | 'production') => {
+    if (ssEnvOverride) {
+      setSettingsSatuSehatEnv(ssEnvOverride);
+    }
     pushWebHistory({ activeTool, homeTab, settingsOpen: true });
     setSettingsOpen(true);
   };
@@ -335,7 +339,7 @@ export function App() {
           activeTab={homeTab}
           onChangeTab={handleChangeTab}
           onSelectTool={handleSelectTool}
-          onOpenSettings={handleOpenSettings}
+          onOpenSettings={() => handleOpenSettings()}
           isDark={isDark}
           onToggleTheme={() => setIsDark((d) => !d)}
           activeTasks={activeTasks}
@@ -394,6 +398,7 @@ export function App() {
       {settingsOpen && (
         <SettingsModal
           settings={settings}
+          initialSatuSehatEnv={settingsSatuSehatEnv}
           onSave={handleSaveSettings}
           onClose={handleBackFromUI}
         />

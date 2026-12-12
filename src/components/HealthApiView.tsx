@@ -1,15 +1,26 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
 import LZString from 'lz-string';
 import { TopBar } from './TopBar';
 import { SatuSehatExplorer } from './SatuSehatExplorer';
 import { JsonPrettyViewer } from './JsonPrettyViewer';
 import { AppLogEntry, RecentTaskSummary, WorkKitSettings } from '../types';
+import { isNativeBridgeAvailable, nativeHttpRequest } from '../utils/nativeBridge';
+
+export interface SatuSehatTokenResult {
+  token: string | null;
+  ok: boolean;
+  httpCode: number;
+  elapsedMs: number;
+  data: unknown;
+  targetUrl: string;
+}
 
 interface HealthApiViewProps {
   onBack: () => void;
   settings: WorkKitSettings;
   onUpdateSettings: (next: WorkKitSettings) => void;
-  onOpenSettings: () => void;
+  onOpenSettings: (ssEnv?: 'staging' | 'production') => void;
   onTaskStateChange: (running: boolean) => void;
   onAddLog: (module: AppLogEntry['module'], message: string, level?: AppLogEntry['level']) => void;
   onUpdateRecentTask: (summary: RecentTaskSummary) => void;
@@ -68,7 +79,7 @@ export const HealthApiView: React.FC<HealthApiViewProps> = ({
   onAddLog,
   onUpdateRecentTask,
 }) => {
-  const [env, setEnv] = useState<'sandbox' | 'production'>('sandbox');
+  const [env, setEnv] = useState<'sandbox' | 'production'>('production');
   const [provider, setProvider] = useState<ProviderTab>('satusehat');
   const [method, setMethod] = useState<'GET' | 'POST'>('GET');
   const [endpointPath, setEndpointPath] = useState('/Peserta/nik/3201012405900001/tglSEP/2026-12-10');
@@ -127,7 +138,7 @@ export const HealthApiView: React.FC<HealthApiViewProps> = ({
         : `/${resolvedEndpointPath}`;
       return `${base}${normalizedPath}`;
     }
-    const ssBase = activeSatuSehat.baseUrl.replace(/\/$/, '');
+    const ssBase = activeSatuSehat.baseUrl.trim().replace(/\/+$/, '');
     const normalizedPath = resolvedEndpointPath.startsWith('/')
       ? resolvedEndpointPath
       : `/${resolvedEndpointPath}`;
@@ -140,44 +151,72 @@ export const HealthApiView: React.FC<HealthApiViewProps> = ({
     reqHeaders: Record<string, string>,
     reqBody?: unknown
   ): Promise<{ httpCode: number; elapsedMs: number; finalData: unknown }> => {
-    const apiBase = settings.apiBaseUrl ? settings.apiBaseUrl.replace(/\/$/, '') : '';
-    let usedProxy = false;
+    const apiBase = settings.apiBaseUrl ? settings.apiBaseUrl.trim().replace(/\/+$/, '') : '';
+    const shouldTryProxy = !Capacitor.isNativePlatform() || Boolean(apiBase);
+    let handled = false;
     let httpCode = 200;
     let elapsedMs = 0;
     let finalData: unknown = null;
 
-    try {
-      const proxyResp = await fetch(`${apiBase}/api/health/proxy`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          url: targetUrl,
-          method: reqMethod,
-          headers: reqHeaders,
-          body: reqBody,
-        }),
-      });
+    if (shouldTryProxy) {
+      try {
+        const proxyResp = await fetch(`${apiBase}/api/health/proxy`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            url: targetUrl,
+            method: reqMethod,
+            headers: reqHeaders,
+            body: reqBody,
+          }),
+        });
 
-      const proxyCt = proxyResp.headers.get('content-type') || '';
-      if (proxyCt.includes('application/json')) {
-        usedProxy = true;
-        const payload = await proxyResp.json();
-        httpCode = payload.status || proxyResp.status;
-        elapsedMs = payload.elapsedMs ?? 0;
-        finalData = payload.data ?? payload;
+        const proxyCt = proxyResp.headers.get('content-type') || '';
+        if (proxyCt.includes('application/json')) {
+          handled = true;
+          const payload = await proxyResp.json();
+          httpCode = payload.status || proxyResp.status;
+          elapsedMs = payload.elapsedMs ?? 0;
+          finalData = payload.data ?? payload;
+        }
+      } catch {
+        // Fallback to native Android bridge or direct fetch below
       }
-    } catch {
-      // Fallback to direct request below
     }
 
-    if (!usedProxy) {
+    const serializedBody =
+      reqMethod !== 'GET' && reqBody !== undefined
+        ? typeof reqBody === 'string'
+          ? reqBody
+          : JSON.stringify(reqBody)
+        : undefined;
+
+    if (!handled && isNativeBridgeAvailable()) {
+      const nativeRes = await nativeHttpRequest({
+        url: targetUrl,
+        method: reqMethod,
+        headers: reqHeaders,
+        body: serializedBody,
+      });
+      if (nativeRes) {
+        handled = true;
+        httpCode = nativeRes.status || (nativeRes.error ? 502 : 200);
+        elapsedMs = nativeRes.elapsedMs;
+        if (nativeRes.error) {
+          finalData = { error: nativeRes.error, status: nativeRes.status, target: targetUrl };
+        } else {
+          const bodyStr = nativeRes.body ?? '';
+          try {
+            finalData = JSON.parse(bodyStr);
+          } catch {
+            finalData = bodyStr;
+          }
+        }
+      }
+    }
+
+    if (!handled) {
       const started = performance.now();
-      const serializedBody =
-        reqMethod !== 'GET' && reqBody !== undefined
-          ? typeof reqBody === 'string'
-            ? reqBody
-            : JSON.stringify(reqBody)
-          : undefined;
       const directResp = await fetch(targetUrl, {
         method: reqMethod,
         headers: reqHeaders,
@@ -196,20 +235,59 @@ export const HealthApiView: React.FC<HealthApiViewProps> = ({
     return { httpCode, elapsedMs, finalData };
   };
 
-  const fetchSatuSehatToken = async (silent = false): Promise<string | null> => {
+  const fetchSatuSehatToken = async (silent = false): Promise<SatuSehatTokenResult> => {
     const clientId = activeSatuSehat.clientId.trim();
     const clientSecret = activeSatuSehat.clientSecret.trim();
-    const authBase = activeSatuSehat.authUrl.trim().replace(/\/$/, '');
+    const authBase = activeSatuSehat.authUrl
+      .trim()
+      .replace(/\/+$/, '')
+      .replace(/\/accesstoken$/i, '');
+    const tokenUrl = authBase
+      ? `${authBase}/accesstoken?grant_type=client_credentials`
+      : 'https://api-satusehat.kemkes.go.id/oauth2/v1/accesstoken?grant_type=client_credentials';
+
+    const otherEnv: 'staging' | 'production' = ssEnv === 'production' ? 'staging' : 'production';
+    const otherConfigured = Boolean(
+      settings.satuSehat[otherEnv].clientId.trim() &&
+        settings.satuSehat[otherEnv].clientSecret.trim()
+    );
 
     if (!clientId || !clientSecret || !authBase) {
+      const errData = {
+        error: `Client ID, Client Secret, atau Auth URL untuk environment ${
+          ssEnv === 'production' ? 'PRODUCTION' : 'STAGING'
+        } belum lengkap.`,
+        diagnostic: {
+          environment: ssEnv,
+          targetUrl: tokenUrl,
+          clientIdPrefix: clientId ? `${clientId.slice(0, 8)}...` : '(kosong)',
+          possibleCauses: [
+            `Klik tombol Keys untuk mengisi kredensial SATUSEHAT ${
+              ssEnv === 'production' ? 'Production' : 'Staging'
+            }.`,
+            ...(otherConfigured
+              ? [
+                  `Kredensial saat ini terdeteksi tersimpan di tab ${
+                    otherEnv === 'staging' ? 'Staging' : 'Production'
+                  }, bukan ${ssEnv === 'production' ? 'Production' : 'Staging'}.`,
+                ]
+              : []),
+          ],
+        },
+      };
       if (!silent) {
         setStatusOk(false);
         setStatusBadge('Missing Keys');
-        setResponsePayload({
-          error: `Client ID, Client Secret, dan OAuth2 Auth URL untuk ${ssEnv === 'staging' ? 'Staging' : 'Production'} belum diisi di Settings.`,
-        });
+        setResponsePayload(errData);
       }
-      return null;
+      return {
+        token: null,
+        ok: false,
+        httpCode: 400,
+        elapsedMs: 0,
+        data: errData,
+        targetUrl: tokenUrl,
+      };
     }
 
     setFetchingToken(true);
@@ -217,11 +295,9 @@ export const HealthApiView: React.FC<HealthApiViewProps> = ({
       onTaskStateChange(true);
     }
 
-    const tokenUrl = `${authBase}/accesstoken?grant_type=client_credentials`;
-    const formBody = new URLSearchParams({
-      client_id: clientId,
-      client_secret: clientSecret,
-    }).toString();
+    const formBody = `client_id=${encodeURIComponent(clientId)}&client_secret=${encodeURIComponent(
+      clientSecret
+    )}`;
 
     try {
       const { httpCode, elapsedMs, finalData } = await executeProxiedOrDirect(
@@ -248,7 +324,10 @@ export const HealthApiView: React.FC<HealthApiViewProps> = ({
             ...settings.satuSehat,
             [ssEnv]: {
               ...activeSatuSehat,
-              organizationId: effectiveOrgId || activeSatuSehat.organizationId,
+              authUrl: authBase,
+              clientId,
+              clientSecret,
+              organizationId: effectiveOrgId || activeSatuSehat.organizationId.trim(),
               accessToken: tokenObj.access_token,
               tokenExpiresAt: expiresAt,
             },
@@ -266,29 +345,91 @@ export const HealthApiView: React.FC<HealthApiViewProps> = ({
           setStatusBadge(`${httpCode} TOKEN • ${elapsedMs}ms`);
           setResponsePayload(finalData);
         }
-        return tokenObj.access_token;
+        return {
+          token: tokenObj.access_token,
+          ok: true,
+          httpCode,
+          elapsedMs,
+          data: finalData,
+          targetUrl: tokenUrl,
+        };
       }
+
+      const transportLabel =
+        Capacitor.isNativePlatform() && !settings.apiBaseUrl.trim()
+          ? 'native-android-http'
+          : 'server-proxy-or-fetch';
+
+      const diagnostic = {
+        environment: ssEnv,
+        targetUrl: tokenUrl,
+        clientIdPrefix: `${clientId.slice(0, 8)}... (len ${clientId.length})`,
+        secretLength: clientSecret.length,
+        transport: transportLabel,
+        ...(httpCode === 401
+          ? {
+              possibleCauses: [
+                `Pastikan Client ID & Client Secret memang milik environment ${
+                  ssEnv === 'production' ? 'PRODUCTION' : 'STAGING'
+                } (kredensial Staging tidak berlaku di Production dan sebaliknya).`,
+                'SATUSEHAT menerapkan penalti blokir sementara (~1 menit) setelah percobaan 401 — tunggu 60 detik sebelum mencoba Generate Token lagi.',
+                'Periksa tidak ada spasi tambahan atau karakter terpotong saat copy-paste Client Secret.',
+              ],
+            }
+          : {}),
+      };
+
+      const enrichedData =
+        finalData && typeof finalData === 'object' && !Array.isArray(finalData)
+          ? { ...(finalData as Record<string, unknown>), diagnostic }
+          : {
+              error: `HTTP ${httpCode} dari server OAuth2 SATUSEHAT`,
+              rawResponse: finalData,
+              diagnostic,
+            };
 
       if (!silent) {
         setStatusOk(false);
         setStatusBadge(`${httpCode} ERR • ${elapsedMs}ms`);
-        setResponsePayload(finalData);
+        setResponsePayload(enrichedData);
       }
       onAddLog(
         'API Explorer',
         `SATUSEHAT (${ssEnv}) OAuth token failed (${httpCode})`,
         'error'
       );
-      return null;
+      return {
+        token: null,
+        ok: false,
+        httpCode,
+        elapsedMs,
+        data: enrichedData,
+        targetUrl: tokenUrl,
+      };
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'OAuth token request failed';
+      const errData = {
+        error: msg,
+        diagnostic: {
+          environment: ssEnv,
+          targetUrl: tokenUrl,
+          clientIdPrefix: `${clientId.slice(0, 8)}...`,
+        },
+      };
       if (!silent) {
         setStatusOk(false);
         setStatusBadge('ERR • Token');
-        setResponsePayload({ error: msg, target: tokenUrl });
+        setResponsePayload(errData);
       }
       onAddLog('API Explorer', msg, 'error');
-      return null;
+      return {
+        token: null,
+        ok: false,
+        httpCode: 502,
+        elapsedMs: 0,
+        data: errData,
+        targetUrl: tokenUrl,
+      };
     } finally {
       setFetchingToken(false);
       if (!silent) {
@@ -324,9 +465,9 @@ export const HealthApiView: React.FC<HealthApiViewProps> = ({
           typeof activeSatuSehat.tokenExpiresAt === 'number' &&
           activeSatuSehat.tokenExpiresAt <= Date.now() + 15_000;
         if ((!token || isExpired) && activeSatuSehat.clientId && activeSatuSehat.clientSecret) {
-          const freshToken = await fetchSatuSehatToken(true);
-          if (freshToken) {
-            token = freshToken;
+          const tokenRes = await fetchSatuSehatToken(true);
+          if (tokenRes.token) {
+            token = tokenRes.token;
           }
         }
         if (token) {
@@ -442,9 +583,9 @@ export const HealthApiView: React.FC<HealthApiViewProps> = ({
         typeof activeSatuSehat.tokenExpiresAt === 'number' &&
         activeSatuSehat.tokenExpiresAt <= Date.now() + 15_000;
       if ((!token || isExpired) && activeSatuSehat.clientId && activeSatuSehat.clientSecret) {
-        const freshToken = await fetchSatuSehatToken(true);
-        if (freshToken) {
-          token = freshToken;
+        const tokenRes = await fetchSatuSehatToken(true);
+        if (tokenRes.token) {
+          token = tokenRes.token;
         }
       }
       if (token) {
@@ -517,18 +658,6 @@ export const HealthApiView: React.FC<HealthApiViewProps> = ({
           >
             <button
               type="button"
-              aria-pressed={env === 'sandbox'}
-              onClick={() => setEnv('sandbox')}
-              className={`px-gutter-sm py-0.5 rounded-full font-label text-label-sm transition-colors duration-100 ${
-                env === 'sandbox'
-                  ? 'bg-light-warning-container dark:bg-dark-warning-container text-light-on-warning-container dark:text-dark-on-warning-container'
-                  : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface'
-              }`}
-            >
-              {provider === 'satusehat' ? 'Staging' : 'Sandbox'}
-            </button>
-            <button
-              type="button"
               aria-pressed={env === 'production'}
               onClick={() => setEnv('production')}
               className={`px-gutter-sm py-0.5 rounded-full font-label text-label-sm transition-colors duration-100 ${
@@ -538,6 +667,18 @@ export const HealthApiView: React.FC<HealthApiViewProps> = ({
               }`}
             >
               {provider === 'satusehat' ? 'Prod' : 'Production'}
+            </button>
+            <button
+              type="button"
+              aria-pressed={env === 'sandbox'}
+              onClick={() => setEnv('sandbox')}
+              className={`px-gutter-sm py-0.5 rounded-full font-label text-label-sm transition-colors duration-100 ${
+                env === 'sandbox'
+                  ? 'bg-light-warning-container dark:bg-dark-warning-container text-light-on-warning-container dark:text-dark-on-warning-container'
+                  : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface'
+              }`}
+            >
+              {provider === 'satusehat' ? 'Staging' : 'Sandbox'}
             </button>
           </div>
         }
@@ -581,10 +722,14 @@ export const HealthApiView: React.FC<HealthApiViewProps> = ({
           <SatuSehatExplorer
             ssEnv={ssEnv}
             activeConfig={activeSatuSehat}
+            otherEnvConfigured={Boolean(
+              settings.satuSehat[ssEnv === 'production' ? 'staging' : 'production'].clientId.trim() &&
+                settings.satuSehat[ssEnv === 'production' ? 'staging' : 'production'].clientSecret.trim()
+            )}
             sending={sending}
             fetchingToken={fetchingToken}
             onFetchToken={fetchSatuSehatToken}
-            onOpenSettings={onOpenSettings}
+            onOpenSettings={() => onOpenSettings(ssEnv)}
             onExecuteRequest={executeSatuSehatRequest}
           />
         ) : (
@@ -629,7 +774,7 @@ export const HealthApiView: React.FC<HealthApiViewProps> = ({
                     </span>
                     <button
                       type="button"
-                      onClick={onOpenSettings}
+                      onClick={() => onOpenSettings()}
                       className="font-mono text-[11px] text-light-primary dark:text-dark-primary hover:underline"
                     >
                       Keys

@@ -24,11 +24,17 @@ import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -520,5 +526,89 @@ public class WorkKitNativePlugin extends Plugin {
             name = (last != null && !last.isEmpty()) ? last : ("video_" + System.currentTimeMillis() + ".mp4");
         }
         return name;
+    }
+
+    @PluginMethod
+    public void httpRequest(PluginCall call) {
+        String targetUrl = call.getString("url", "");
+        String method = call.getString("method", "GET");
+        JSObject headersObj = call.getObject("headers", new JSObject());
+        String body = call.getString("body", null);
+
+        if (targetUrl == null || targetUrl.trim().isEmpty()) {
+            call.reject("URL is required");
+            return;
+        }
+
+        final String safeMethod = (method != null && !method.trim().isEmpty())
+            ? method.trim().toUpperCase()
+            : "GET";
+
+        executor.execute(() -> {
+            long started = System.currentTimeMillis();
+            HttpURLConnection conn = null;
+            try {
+                URL url = new URL(targetUrl.trim());
+                conn = (HttpURLConnection) url.openConnection();
+                conn.setConnectTimeout(15000);
+                conn.setReadTimeout(20000);
+                conn.setInstanceFollowRedirects(true);
+                conn.setRequestMethod(safeMethod);
+
+                if (headersObj != null) {
+                    Iterator<String> keys = headersObj.keys();
+                    while (keys.hasNext()) {
+                        String key = keys.next();
+                        String val = headersObj.optString(key, "");
+                        if (key != null && !key.trim().isEmpty() && !val.isEmpty()) {
+                            conn.setRequestProperty(key, val);
+                        }
+                    }
+                }
+
+                if (!"GET".equals(safeMethod) && !"HEAD".equals(safeMethod) && body != null) {
+                    conn.setDoOutput(true);
+                    byte[] payload = body.getBytes(StandardCharsets.UTF_8);
+                    conn.setFixedLengthStreamingMode(payload.length);
+                    try (OutputStream os = conn.getOutputStream()) {
+                        os.write(payload);
+                    }
+                }
+
+                int status = conn.getResponseCode();
+                String statusText = conn.getResponseMessage();
+                InputStream stream = status >= 400 ? conn.getErrorStream() : conn.getInputStream();
+                StringBuilder sb = new StringBuilder();
+                if (stream != null) {
+                    try (BufferedReader reader = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8))) {
+                        String line;
+                        while ((line = reader.readLine()) != null) {
+                            if (sb.length() > 0) sb.append('\n');
+                            sb.append(line);
+                        }
+                    }
+                }
+
+                long elapsedMs = System.currentTimeMillis() - started;
+                JSObject ret = new JSObject();
+                ret.put("status", status);
+                ret.put("statusText", statusText != null ? statusText : "");
+                ret.put("elapsedMs", elapsedMs);
+                ret.put("body", sb.toString());
+                call.resolve(ret);
+            } catch (Throwable err) {
+                long elapsedMs = System.currentTimeMillis() - started;
+                JSObject ret = new JSObject();
+                ret.put("status", 502);
+                ret.put("statusText", "Network Error");
+                ret.put("elapsedMs", elapsedMs);
+                ret.put("error", err.getMessage() != null ? err.getMessage() : "Native HTTP request failed");
+                call.resolve(ret);
+            } finally {
+                if (conn != null) {
+                    conn.disconnect();
+                }
+            }
+        });
     }
 }
