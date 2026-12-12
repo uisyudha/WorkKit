@@ -1,18 +1,21 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import LZString from 'lz-string';
 import { TopBar } from './TopBar';
+import { SatuSehatExplorer } from './SatuSehatExplorer';
+import { JsonPrettyViewer } from './JsonPrettyViewer';
 import { AppLogEntry, RecentTaskSummary, WorkKitSettings } from '../types';
 
 interface HealthApiViewProps {
   onBack: () => void;
   settings: WorkKitSettings;
+  onUpdateSettings: (next: WorkKitSettings) => void;
   onOpenSettings: () => void;
   onTaskStateChange: (running: boolean) => void;
   onAddLog: (module: AppLogEntry['module'], message: string, level?: AppLogEntry['level']) => void;
   onUpdateRecentTask: (summary: RecentTaskSummary) => void;
 }
 
-type ProviderTab = 'bpjs' | 'satusehat' | 'custom';
+type ProviderTab = 'satusehat' | 'bpjs' | 'custom';
 
 async function computeBpjsSignature(consId: string, secretKey: string, timestamp: string): Promise<string> {
   if (!consId || !secretKey) return '';
@@ -59,25 +62,35 @@ async function decryptBpjsInBrowser(
 export const HealthApiView: React.FC<HealthApiViewProps> = ({
   onBack,
   settings,
+  onUpdateSettings,
   onOpenSettings,
   onTaskStateChange,
   onAddLog,
   onUpdateRecentTask,
 }) => {
   const [env, setEnv] = useState<'sandbox' | 'production'>('sandbox');
-  const [provider, setProvider] = useState<ProviderTab>('bpjs');
+  const [provider, setProvider] = useState<ProviderTab>('satusehat');
   const [method, setMethod] = useState<'GET' | 'POST'>('GET');
   const [endpointPath, setEndpointPath] = useState('/Peserta/nik/3201012405900001/tglSEP/2026-12-10');
+  const [requestBody, setRequestBody] = useState('');
   const [consIdInput, setConsIdInput] = useState(() => settings.bpjs.consId || '29481');
   const [tglSepInput, setTglSepInput] = useState('2026-12-10');
+  const ssEnv: 'staging' | 'production' = env === 'production' ? 'production' : 'staging';
+  const activeSatuSehat = settings.satuSehat[ssEnv];
+  const [orgIdInput, setOrgIdInput] = useState(() => activeSatuSehat.organizationId || '');
+  const [fetchingToken, setFetchingToken] = useState(false);
   const [sending, setSending] = useState(false);
   const [statusBadge, setStatusBadge] = useState<string>('Ready');
   const [statusOk, setStatusOk] = useState<boolean | null>(null);
   const [copied, setCopied] = useState(false);
   const [responsePayload, setResponsePayload] = useState<unknown>({
     metaData: { code: '200', message: 'Ready to query' },
-    info: 'Configure ConsID/SecretKey or SATUSEHAT token in Settings, then tap Send Request.',
+    info: 'Configure BPJS or SATUSEHAT (Staging/Production) keys in Settings, then tap Send Request.',
   });
+
+  useEffect(() => {
+    setOrgIdInput(activeSatuSehat.organizationId || '');
+  }, [ssEnv, activeSatuSehat.organizationId]);
 
   const handleProviderChange = (next: ProviderTab) => {
     setProvider(next);
@@ -93,28 +106,199 @@ export const HealthApiView: React.FC<HealthApiViewProps> = ({
     }
   };
 
+  const effectiveOrgId = orgIdInput.trim() || activeSatuSehat.organizationId.trim();
+
+  const resolvedEndpointPath = useMemo(() => {
+    if (provider !== 'satusehat') return endpointPath;
+    return endpointPath.replace(/\{\{org_id\}\}/gi, effectiveOrgId || '{org_id}');
+  }, [endpointPath, provider, effectiveOrgId]);
+
   const fullTargetUrl = useMemo(() => {
-    if (endpointPath.startsWith('http://') || endpointPath.startsWith('https://')) {
-      return endpointPath;
+    if (resolvedEndpointPath.startsWith('http://') || resolvedEndpointPath.startsWith('https://')) {
+      return resolvedEndpointPath;
     }
     if (provider === 'bpjs') {
       const base =
         env === 'production'
           ? 'https://apijkn.bpjs-kesehatan.go.id/vclaim-rest'
           : settings.bpjs.baseUrl.replace(/\/$/, '');
-      const normalizedPath = endpointPath.startsWith('/') ? endpointPath : `/${endpointPath}`;
+      const normalizedPath = resolvedEndpointPath.startsWith('/')
+        ? resolvedEndpointPath
+        : `/${resolvedEndpointPath}`;
       return `${base}${normalizedPath}`;
     }
-    const ssBase =
-      env === 'production'
-        ? 'https://api-satusehat.kemkes.go.id/fhir-r4/v1'
-        : settings.satuSehat.baseUrl.replace(/\/$/, '');
-    const normalizedPath = endpointPath.startsWith('/') ? endpointPath : `/${endpointPath}`;
+    const ssBase = activeSatuSehat.baseUrl.replace(/\/$/, '');
+    const normalizedPath = resolvedEndpointPath.startsWith('/')
+      ? resolvedEndpointPath
+      : `/${resolvedEndpointPath}`;
     return `${ssBase}${normalizedPath}`;
-  }, [endpointPath, provider, env, settings.bpjs.baseUrl, settings.satuSehat.baseUrl]);
+  }, [resolvedEndpointPath, provider, env, settings.bpjs.baseUrl, activeSatuSehat.baseUrl]);
+
+  const executeProxiedOrDirect = async (
+    targetUrl: string,
+    reqMethod: string,
+    reqHeaders: Record<string, string>,
+    reqBody?: unknown
+  ): Promise<{ httpCode: number; elapsedMs: number; finalData: unknown }> => {
+    const apiBase = settings.apiBaseUrl ? settings.apiBaseUrl.replace(/\/$/, '') : '';
+    let usedProxy = false;
+    let httpCode = 200;
+    let elapsedMs = 0;
+    let finalData: unknown = null;
+
+    try {
+      const proxyResp = await fetch(`${apiBase}/api/health/proxy`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          url: targetUrl,
+          method: reqMethod,
+          headers: reqHeaders,
+          body: reqBody,
+        }),
+      });
+
+      const proxyCt = proxyResp.headers.get('content-type') || '';
+      if (proxyCt.includes('application/json')) {
+        usedProxy = true;
+        const payload = await proxyResp.json();
+        httpCode = payload.status || proxyResp.status;
+        elapsedMs = payload.elapsedMs ?? 0;
+        finalData = payload.data ?? payload;
+      }
+    } catch {
+      // Fallback to direct request below
+    }
+
+    if (!usedProxy) {
+      const started = performance.now();
+      const serializedBody =
+        reqMethod !== 'GET' && reqBody !== undefined
+          ? typeof reqBody === 'string'
+            ? reqBody
+            : JSON.stringify(reqBody)
+          : undefined;
+      const directResp = await fetch(targetUrl, {
+        method: reqMethod,
+        headers: reqHeaders,
+        body: serializedBody,
+      });
+      elapsedMs = Math.round(performance.now() - started);
+      httpCode = directResp.status;
+      const text = await directResp.text();
+      try {
+        finalData = JSON.parse(text);
+      } catch {
+        finalData = text;
+      }
+    }
+
+    return { httpCode, elapsedMs, finalData };
+  };
+
+  const fetchSatuSehatToken = async (silent = false): Promise<string | null> => {
+    const clientId = activeSatuSehat.clientId.trim();
+    const clientSecret = activeSatuSehat.clientSecret.trim();
+    const authBase = activeSatuSehat.authUrl.trim().replace(/\/$/, '');
+
+    if (!clientId || !clientSecret || !authBase) {
+      if (!silent) {
+        setStatusOk(false);
+        setStatusBadge('Missing Keys');
+        setResponsePayload({
+          error: `Client ID, Client Secret, dan OAuth2 Auth URL untuk ${ssEnv === 'staging' ? 'Staging' : 'Production'} belum diisi di Settings.`,
+        });
+      }
+      return null;
+    }
+
+    setFetchingToken(true);
+    if (!silent) {
+      onTaskStateChange(true);
+    }
+
+    const tokenUrl = `${authBase}/accesstoken?grant_type=client_credentials`;
+    const formBody = new URLSearchParams({
+      client_id: clientId,
+      client_secret: clientSecret,
+    }).toString();
+
+    try {
+      const { httpCode, elapsedMs, finalData } = await executeProxiedOrDirect(
+        tokenUrl,
+        'POST',
+        {
+          Accept: 'application/json',
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        formBody
+      );
+
+      const tokenObj =
+        finalData && typeof finalData === 'object'
+          ? (finalData as { access_token?: string; expires_in?: string | number })
+          : null;
+
+      if (httpCode >= 200 && httpCode < 300 && tokenObj?.access_token) {
+        const expiresInSec = Number(tokenObj.expires_in) || 3599;
+        const expiresAt = Date.now() + expiresInSec * 1000;
+        const nextSettings: WorkKitSettings = {
+          ...settings,
+          satuSehat: {
+            ...settings.satuSehat,
+            [ssEnv]: {
+              ...activeSatuSehat,
+              organizationId: effectiveOrgId || activeSatuSehat.organizationId,
+              accessToken: tokenObj.access_token,
+              tokenExpiresAt: expiresAt,
+            },
+          },
+        };
+        onUpdateSettings(nextSettings);
+        onAddLog(
+          'API Explorer',
+          `SATUSEHAT (${ssEnv}) token refreshed (${elapsedMs}ms)`,
+          'success'
+        );
+
+        if (!silent) {
+          setStatusOk(true);
+          setStatusBadge(`${httpCode} TOKEN • ${elapsedMs}ms`);
+          setResponsePayload(finalData);
+        }
+        return tokenObj.access_token;
+      }
+
+      if (!silent) {
+        setStatusOk(false);
+        setStatusBadge(`${httpCode} ERR • ${elapsedMs}ms`);
+        setResponsePayload(finalData);
+      }
+      onAddLog(
+        'API Explorer',
+        `SATUSEHAT (${ssEnv}) OAuth token failed (${httpCode})`,
+        'error'
+      );
+      return null;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'OAuth token request failed';
+      if (!silent) {
+        setStatusOk(false);
+        setStatusBadge('ERR • Token');
+        setResponsePayload({ error: msg, target: tokenUrl });
+      }
+      onAddLog('API Explorer', msg, 'error');
+      return null;
+    } finally {
+      setFetchingToken(false);
+      if (!silent) {
+        onTaskStateChange(false);
+      }
+    }
+  };
 
   const handleSendRequest = async () => {
-    if (sending) return;
+    if (sending || fetchingToken) return;
     setSending(true);
     onTaskStateChange(true);
     onUpdateRecentTask({ label: `${provider.toUpperCase()} API query`, status: 'running' });
@@ -122,7 +306,6 @@ export const HealthApiView: React.FC<HealthApiViewProps> = ({
     const ts = String(Math.floor(Date.now() / 1000));
     const effectiveConsId = consIdInput.trim() || settings.bpjs.consId;
     const headers: Record<string, string> = { Accept: 'application/json' };
-    const apiBase = settings.apiBaseUrl ? settings.apiBaseUrl.replace(/\/$/, '') : '';
 
     try {
       if (provider === 'bpjs') {
@@ -133,53 +316,44 @@ export const HealthApiView: React.FC<HealthApiViewProps> = ({
         if (settings.bpjs.userKey) headers['user_key'] = settings.bpjs.userKey;
       } else if (provider === 'satusehat') {
         headers['Accept'] = 'application/fhir+json';
-        if (settings.satuSehat.accessToken) {
-          headers['Authorization'] = `Bearer ${settings.satuSehat.accessToken}`;
+        if (method === 'POST') {
+          headers['Content-Type'] = 'application/fhir+json';
+        }
+        let token = activeSatuSehat.accessToken;
+        const isExpired =
+          typeof activeSatuSehat.tokenExpiresAt === 'number' &&
+          activeSatuSehat.tokenExpiresAt <= Date.now() + 15_000;
+        if ((!token || isExpired) && activeSatuSehat.clientId && activeSatuSehat.clientSecret) {
+          const freshToken = await fetchSatuSehatToken(true);
+          if (freshToken) {
+            token = freshToken;
+          }
+        }
+        if (token) {
+          headers['Authorization'] = `Bearer ${token}`;
         }
       }
 
-      let httpCode = 200;
-      let elapsedMs = 0;
-      let finalData: unknown = null;
-      let usedProxy = false;
-
-      // Try backend proxy first; safely ignore HTML SPA fallbacks in standalone APK
-      try {
-        const proxyResp = await fetch(`${apiBase}/api/health/proxy`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            url: fullTargetUrl,
-            method,
-            headers,
-          }),
-        });
-
-        const proxyCt = proxyResp.headers.get('content-type') || '';
-        if (proxyCt.includes('application/json')) {
-          usedProxy = true;
-          const payload = await proxyResp.json();
-          httpCode = payload.status || proxyResp.status;
-          elapsedMs = payload.elapsedMs ?? 0;
-          finalData = payload.data ?? payload;
-        }
-      } catch {
-        // Fallback to direct request below
+      if (provider !== 'satusehat' && method === 'POST') {
+        headers['Content-Type'] = 'application/json';
       }
 
-      // Direct client-side request fallback when running standalone in Capacitor APK
-      if (!usedProxy) {
-        const started = performance.now();
-        const directResp = await fetch(fullTargetUrl, { method, headers });
-        elapsedMs = Math.round(performance.now() - started);
-        httpCode = directResp.status;
-        const text = await directResp.text();
+      let parsedPostBody: unknown = undefined;
+      if (method === 'POST' && requestBody.trim()) {
         try {
-          finalData = JSON.parse(text);
+          parsedPostBody = JSON.parse(requestBody);
         } catch {
-          finalData = text;
+          parsedPostBody = requestBody;
         }
       }
+
+      const { httpCode, elapsedMs, finalData: rawFinalData } = await executeProxiedOrDirect(
+        fullTargetUrl,
+        method,
+        headers,
+        parsedPostBody
+      );
+      let finalData = rawFinalData;
 
       const elapsed = `${elapsedMs}ms`;
       const ok = httpCode >= 200 && httpCode < 300;
@@ -238,6 +412,76 @@ export const HealthApiView: React.FC<HealthApiViewProps> = ({
     }
   };
 
+  const executeSatuSehatRequest = async ({
+    targetUrl,
+    method: reqMethod,
+    body,
+    operationName,
+  }: {
+    targetUrl: string;
+    method: string;
+    body?: unknown;
+    operationName: string;
+  }): Promise<{ httpCode: number; elapsedMs: number; data: unknown }> => {
+    setSending(true);
+    onTaskStateChange(true);
+    onUpdateRecentTask({ label: `SATUSEHAT · ${operationName}`, status: 'running' });
+
+    const headers: Record<string, string> = {
+      Accept: 'application/fhir+json',
+    };
+    if (reqMethod === 'PATCH') {
+      headers['Content-Type'] = 'application/json-patch+json';
+    } else if (['POST', 'PUT'].includes(reqMethod)) {
+      headers['Content-Type'] = 'application/fhir+json';
+    }
+
+    try {
+      let token = activeSatuSehat.accessToken;
+      const isExpired =
+        typeof activeSatuSehat.tokenExpiresAt === 'number' &&
+        activeSatuSehat.tokenExpiresAt <= Date.now() + 15_000;
+      if ((!token || isExpired) && activeSatuSehat.clientId && activeSatuSehat.clientSecret) {
+        const freshToken = await fetchSatuSehatToken(true);
+        if (freshToken) {
+          token = freshToken;
+        }
+      }
+      if (token) {
+        headers['Authorization'] = `Bearer ${token}`;
+      }
+
+      const { httpCode, elapsedMs, finalData } = await executeProxiedOrDirect(
+        targetUrl,
+        reqMethod,
+        headers,
+        body
+      );
+
+      const ok = httpCode >= 200 && httpCode < 300;
+      onAddLog(
+        'API Explorer',
+        `${reqMethod} ${targetUrl} -> ${httpCode} (${elapsedMs}ms)`,
+        ok ? 'success' : 'error'
+      );
+      onUpdateRecentTask({
+        label: `SATUSEHAT ${httpCode}`,
+        sizeLabel: `${elapsedMs}ms`,
+        status: ok ? 'success' : 'error',
+      });
+
+      return { httpCode, elapsedMs, data: finalData };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Request failed';
+      onAddLog('API Explorer', msg, 'error');
+      onUpdateRecentTask({ label: 'SATUSEHAT request failed', status: 'error' });
+      return { httpCode: 502, elapsedMs: 0, data: { error: msg, target: targetUrl } };
+    } finally {
+      setSending(false);
+      onTaskStateChange(false);
+    }
+  };
+
   const formattedJson = useMemo(() => {
     return typeof responsePayload === 'string'
       ? responsePayload
@@ -254,10 +498,16 @@ export const HealthApiView: React.FC<HealthApiViewProps> = ({
     }
   };
 
+  const ssTokenReady = Boolean(activeSatuSehat.accessToken);
+
   return (
-    <div className="min-h-screen max-w-[420px] mx-auto flex flex-col bg-light-surface dark:bg-dark-surface sm:border-x sm:border-light-outline-variant/60 dark:sm:border-dark-outline-variant/60 transition-colors duration-200">
+    <div
+      className={`min-h-screen ${
+        provider === 'satusehat' ? 'max-w-[480px] md:max-w-[920px] xl:max-w-[1180px]' : 'max-w-[460px]'
+      } mx-auto flex flex-col bg-light-surface dark:bg-dark-surface sm:border-x sm:border-light-outline-variant/60 dark:sm:border-dark-outline-variant/60 transition-colors duration-200`}
+    >
       <TopBar
-        title="API Explorer"
+        title={provider === 'satusehat' ? 'SATUSEHAT' : 'API Explorer'}
         onBack={onBack}
         rightSlot={
           <div
@@ -275,7 +525,7 @@ export const HealthApiView: React.FC<HealthApiViewProps> = ({
                   : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface'
               }`}
             >
-              Sandbox
+              {provider === 'satusehat' ? 'Staging' : 'Sandbox'}
             </button>
             <button
               type="button"
@@ -287,142 +537,164 @@ export const HealthApiView: React.FC<HealthApiViewProps> = ({
                   : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface'
               }`}
             >
-              Production
+              {provider === 'satusehat' ? 'Prod' : 'Production'}
             </button>
           </div>
         }
       />
 
       <main className="flex-1 px-page-margin py-gutter-lg flex flex-col gap-gutter-lg">
-        {/* Zone 1: Provider Selector & Endpoint Bar */}
-        <section aria-label="Provider and endpoint" className="flex flex-col gap-gutter-md">
-          <div
-            role="tablist"
-            aria-label="API Provider"
-            className="grid grid-cols-3 gap-gutter-xs p-gutter-xs rounded bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant"
-          >
-            {(
-              [
-                { id: 'bpjs', label: 'BPJS' },
-                { id: 'satusehat', label: 'SATUSEHAT' },
-                { id: 'custom', label: 'Custom Endpoint' },
-              ] as const
-            ).map((tab) => {
-              const selected = provider === tab.id;
-              return (
+        {/* Provider Selector */}
+        <div
+          role="tablist"
+          aria-label="API Provider"
+          className="grid grid-cols-3 gap-gutter-xs p-gutter-xs rounded bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant max-w-[460px] w-full"
+        >
+          {(
+            [
+              { id: 'satusehat', label: 'SATUSEHAT' },
+              { id: 'bpjs', label: 'BPJS' },
+              { id: 'custom', label: 'Custom Endpoint' },
+            ] as const
+          ).map((tab) => {
+            const selected = provider === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={selected}
+                onClick={() => handleProviderChange(tab.id)}
+                className={`min-h-[36px] px-gutter-xs py-gutter-xs rounded-sm font-label text-label-sm truncate transition-colors duration-100 ${
+                  selected
+                    ? 'bg-light-primary-container dark:bg-dark-primary-container text-light-on-primary-container dark:text-dark-on-primary-container'
+                    : 'bg-transparent text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface'
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {provider === 'satusehat' ? (
+          <SatuSehatExplorer
+            ssEnv={ssEnv}
+            activeConfig={activeSatuSehat}
+            sending={sending}
+            fetchingToken={fetchingToken}
+            onFetchToken={fetchSatuSehatToken}
+            onOpenSettings={onOpenSettings}
+            onExecuteRequest={executeSatuSehatRequest}
+          />
+        ) : (
+          <>
+            {/* BPJS & Custom Endpoint Flow */}
+            <section aria-label="Provider and endpoint" className="flex flex-col gap-gutter-md">
+              <div className="flex items-center gap-gutter-sm min-h-[44px] px-gutter-md rounded bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant focus-within:border-light-primary dark:focus-within:border-dark-primary">
                 <button
-                  key={tab.id}
                   type="button"
-                  role="tab"
-                  aria-selected={selected}
-                  onClick={() => handleProviderChange(tab.id)}
-                  className={`min-h-[36px] px-gutter-xs py-gutter-xs rounded-sm font-label text-label-sm truncate transition-colors duration-100 ${
-                    selected
-                      ? 'bg-light-primary-container dark:bg-dark-primary-container text-light-on-primary-container dark:text-dark-on-primary-container'
-                      : 'bg-transparent text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface'
+                  onClick={() => setMethod((m) => (m === 'GET' ? 'POST' : 'GET'))}
+                  className="px-gutter-sm py-0.5 rounded-sm bg-light-secondary-container dark:bg-dark-secondary-container text-light-primary dark:text-dark-primary font-mono text-mono-sm shrink-0"
+                >
+                  {method}
+                </button>
+                <input
+                  type="text"
+                  aria-label="Endpoint path"
+                  value={endpointPath}
+                  onChange={(e) => setEndpointPath(e.target.value)}
+                  className="w-full bg-transparent border-0 p-0 font-mono text-mono-md text-light-on-surface dark:text-dark-on-surface focus:ring-0 focus:outline-none"
+                />
+              </div>
+
+              {method === 'POST' && (
+                <textarea
+                  aria-label="JSON request body"
+                  placeholder='{"resourceType": "..."}'
+                  rows={3}
+                  value={requestBody}
+                  onChange={(e) => setRequestBody(e.target.value)}
+                  className="w-full p-gutter-sm rounded bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface focus:border-light-primary dark:focus:border-dark-primary focus:outline-none"
+                />
+              )}
+            </section>
+
+            {provider === 'bpjs' && (
+              <section aria-label="Parameters and headers" className="grid grid-cols-2 gap-gutter-sm">
+                <label className="flex flex-col gap-gutter-xs">
+                  <div className="flex items-center justify-between">
+                    <span className="font-label text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                      X-cons-id
+                    </span>
+                    <button
+                      type="button"
+                      onClick={onOpenSettings}
+                      className="font-mono text-[11px] text-light-primary dark:text-dark-primary hover:underline"
+                    >
+                      Keys
+                    </button>
+                  </div>
+                  <input
+                    type="text"
+                    value={consIdInput}
+                    onChange={(e) => setConsIdInput(e.target.value)}
+                    className="w-full min-h-[40px] px-gutter-sm py-gutter-xs rounded bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface focus:border-light-primary dark:focus:border-dark-primary focus:ring-1 focus:ring-light-primary dark:focus:ring-dark-primary focus:outline-none"
+                  />
+                </label>
+                <label className="flex flex-col gap-gutter-xs">
+                  <span className="font-label text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                    tglSEP
+                  </span>
+                  <input
+                    type="text"
+                    value={tglSepInput}
+                    onChange={(e) => setTglSepInput(e.target.value)}
+                    className="w-full min-h-[40px] px-gutter-sm py-gutter-xs rounded bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface tabular-nums focus:border-light-primary dark:focus:border-dark-primary focus:ring-1 focus:ring-light-primary dark:focus:ring-dark-primary focus:outline-none"
+                  />
+                </label>
+              </section>
+            )}
+
+            <button
+              type="button"
+              disabled={sending || fetchingToken}
+              onClick={handleSendRequest}
+              className="w-full inline-flex items-center justify-center gap-gutter-sm min-h-[48px] px-gutter-lg py-gutter-md rounded bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-lg hover:opacity-90 active:opacity-80 disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-light-primary dark:focus-visible:outline-dark-primary transition-colors duration-100"
+            >
+              <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
+                send
+              </span>
+              <span>{sending ? 'Sending...' : 'Send Request'}</span>
+            </button>
+
+            <article className="flex-1 bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-md p-gutter-md flex flex-col gap-gutter-sm">
+              <header className="flex items-center justify-between gap-gutter-sm">
+                <span
+                  className={`px-gutter-sm py-0.5 rounded-full font-mono text-mono-sm tabular-nums ${
+                    statusOk === false
+                      ? 'bg-light-error-container dark:bg-dark-error-container text-light-on-error-container dark:text-dark-on-error-container'
+                      : 'bg-light-success-container dark:bg-dark-success-container text-light-on-success-container dark:text-dark-on-success-container'
                   }`}
                 >
-                  {tab.label}
+                  {statusBadge}
+                </span>
+                <button
+                  type="button"
+                  onClick={handleCopyJson}
+                  className="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-sm bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-primary dark:text-dark-primary font-label text-label-sm hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high transition-colors duration-100"
+                >
+                  <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
+                    content_copy
+                  </span>
+                  <span>{copied ? 'Copied' : 'Copy JSON'}</span>
                 </button>
-              );
-            })}
-          </div>
+              </header>
 
-          {/* Request Method + Endpoint Bar */}
-          <div className="flex items-center gap-gutter-sm min-h-[44px] px-gutter-md rounded bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant focus-within:border-light-primary dark:focus-within:border-dark-primary">
-            <button
-              type="button"
-              onClick={() => setMethod((m) => (m === 'GET' ? 'POST' : 'GET'))}
-              className="px-gutter-sm py-0.5 rounded-sm bg-light-secondary-container dark:bg-dark-secondary-container text-light-primary dark:text-dark-primary font-mono text-mono-sm shrink-0"
-            >
-              {method}
-            </button>
-            <input
-              type="text"
-              aria-label="Endpoint path"
-              value={endpointPath}
-              onChange={(e) => setEndpointPath(e.target.value)}
-              className="w-full bg-transparent border-0 p-0 font-mono text-mono-md text-light-on-surface dark:text-dark-on-surface focus:ring-0 focus:outline-none"
-            />
-          </div>
-        </section>
-
-        {/* Zone 2: Parameter & Header Inputs */}
-        <section aria-label="Parameters and headers" className="grid grid-cols-2 gap-gutter-sm">
-          <label className="flex flex-col gap-gutter-xs">
-            <div className="flex items-center justify-between">
-              <span className="font-label text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                X-cons-id
-              </span>
-              <button
-                type="button"
-                onClick={onOpenSettings}
-                className="font-mono text-[11px] text-light-primary dark:text-dark-primary hover:underline"
-              >
-                Keys
-              </button>
-            </div>
-            <input
-              type="text"
-              value={consIdInput}
-              onChange={(e) => setConsIdInput(e.target.value)}
-              className="w-full min-h-[40px] px-gutter-sm py-gutter-xs rounded bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface focus:border-light-primary dark:focus:border-dark-primary focus:ring-1 focus:ring-light-primary dark:focus:ring-dark-primary focus:outline-none"
-            />
-          </label>
-          <label className="flex flex-col gap-gutter-xs">
-            <span className="font-label text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">
-              tglSEP
-            </span>
-            <input
-              type="text"
-              value={tglSepInput}
-              onChange={(e) => setTglSepInput(e.target.value)}
-              className="w-full min-h-[40px] px-gutter-sm py-gutter-xs rounded bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface tabular-nums focus:border-light-primary dark:focus:border-dark-primary focus:ring-1 focus:ring-light-primary dark:focus:ring-dark-primary focus:outline-none"
-            />
-          </label>
-        </section>
-
-        {/* Send Request Button */}
-        <button
-          type="button"
-          disabled={sending}
-          onClick={handleSendRequest}
-          className="w-full inline-flex items-center justify-center gap-gutter-sm min-h-[48px] px-gutter-lg py-gutter-md rounded bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-lg hover:opacity-90 active:opacity-80 disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-light-primary dark:focus-visible:outline-dark-primary transition-colors duration-100"
-        >
-          <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
-            send
-          </span>
-          <span>{sending ? 'Sending...' : 'Send Request'}</span>
-        </button>
-
-        {/* Zone 3: Monospace Response Viewer Card */}
-        <article className="flex-1 bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-md p-gutter-md flex flex-col gap-gutter-sm">
-          <header className="flex items-center justify-between gap-gutter-sm">
-            <span
-              className={`px-gutter-sm py-0.5 rounded-full font-mono text-mono-sm tabular-nums ${
-                statusOk === false
-                  ? 'bg-light-error-container dark:bg-dark-error-container text-light-on-error-container dark:text-dark-on-error-container'
-                  : 'bg-light-success-container dark:bg-dark-success-container text-light-on-success-container dark:text-dark-on-success-container'
-              }`}
-            >
-              {statusBadge}
-            </span>
-            <button
-              type="button"
-              onClick={handleCopyJson}
-              className="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-sm bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-primary dark:text-dark-primary font-label text-label-sm hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high transition-colors duration-100"
-            >
-              <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
-                content_copy
-              </span>
-              <span>{copied ? 'Copied' : 'Copy JSON'}</span>
-            </button>
-          </header>
-
-          <pre className="flex-1 max-h-72 bg-light-surface-container dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant rounded p-gutter-md font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface overflow-auto leading-relaxed">
-            <code>{formattedJson}</code>
-          </pre>
-        </article>
+              <JsonPrettyViewer data={responsePayload} maxHeightClass="max-h-80" />
+            </article>
+          </>
+        )}
       </main>
     </div>
   );

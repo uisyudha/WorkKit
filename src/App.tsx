@@ -383,6 +383,7 @@ export function App() {
         <HealthApiView
           onBack={handleBackFromUI}
           settings={settings}
+          onUpdateSettings={handleSaveSettings}
           onOpenSettings={handleOpenSettings}
           onTaskStateChange={(running) => setTaskRunning('health-api', running)}
           onAddLog={addLog}

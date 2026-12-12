@@ -14,12 +14,40 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 }) => {
   const [draft, setDraft] = useState<WorkKitSettings>(settings);
   const [showSecrets, setShowSecrets] = useState(false);
+  const [ssEnv, setSsEnv] = useState<'staging' | 'production'>('staging');
+
+  const updateSatuSehatField = (
+    field: 'baseUrl' | 'authUrl' | 'organizationId' | 'clientId' | 'clientSecret' | 'accessToken',
+    value: string
+  ) => {
+    setDraft((prev) => ({
+      ...prev,
+      satuSehat: {
+        ...prev.satuSehat,
+        [ssEnv]: {
+          ...prev.satuSehat[ssEnv],
+          [field]: value,
+        },
+      },
+    }));
+  };
+
+  const activeSsDraft = draft.satuSehat[ssEnv];
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     onSave(draft);
     onClose();
   };
+
+  const appVersion =
+    typeof __APP_VERSION__ !== 'undefined'
+      ? __APP_VERSION__
+      : import.meta.env.VITE_APP_VERSION || '1.0.1';
+  const appBuild =
+    typeof __APP_BUILD__ !== 'undefined'
+      ? __APP_BUILD__
+      : import.meta.env.VITE_APP_BUILD || 'local';
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs">
@@ -28,7 +56,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           <div>
             <h2 className="font-headline text-headline-md">Settings</h2>
             <p className="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-              v{__APP_VERSION__} ({__APP_BUILD__}) · Output paths &amp; API keys
+              v{appVersion} ({appBuild}) · Healthcare API keys
             </p>
           </div>
           <button
@@ -43,46 +71,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="space-y-2.5">
-            <span className="block font-label text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">
-              Output &amp; Proxy
-            </span>
-            <label className="block space-y-1">
-              <span className="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                Backend Proxy URL (Optional for APK)
-              </span>
-              <input
-                type="url"
-                placeholder="https://your-workkit-server.example.com"
-                value={draft.apiBaseUrl}
-                onChange={(e) => setDraft({ ...draft, apiBaseUrl: e.target.value.trim() })}
-                className="w-full min-h-[40px] px-gutter-sm rounded bg-light-surface-container dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-sm focus:border-light-primary dark:focus:border-dark-primary focus:outline-none"
-              />
-            </label>
-            <label className="block space-y-1">
-              <span className="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                Video Output
-              </span>
-              <input
-                type="text"
-                value={draft.videoOutputDir}
-                onChange={(e) => setDraft({ ...draft, videoOutputDir: e.target.value })}
-                className="w-full min-h-[40px] px-gutter-sm rounded bg-light-surface-container dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-sm focus:border-light-primary dark:focus:border-dark-primary focus:outline-none"
-              />
-            </label>
-            <label className="block space-y-1">
-              <span className="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                Audio Output
-              </span>
-              <input
-                type="text"
-                value={draft.audioOutputDir}
-                onChange={(e) => setDraft({ ...draft, audioOutputDir: e.target.value })}
-                className="w-full min-h-[40px] px-gutter-sm rounded bg-light-surface-container dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-sm focus:border-light-primary dark:focus:border-dark-primary focus:outline-none"
-              />
-            </label>
-          </div>
-
-          <div className="space-y-2.5 border-t border-light-outline-variant dark:border-dark-outline-variant pt-4">
             <div className="flex items-center justify-between">
               <span className="font-label text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">
                 BPJS Kesehatan
@@ -137,30 +125,118 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </div>
 
           <div className="space-y-2.5 border-t border-light-outline-variant dark:border-dark-outline-variant pt-4">
-            <span className="block font-label text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">
-              SATUSEHAT FHIR
-            </span>
-            <input
-              type="url"
-              placeholder="FHIR Base URL"
-              value={draft.satuSehat.baseUrl}
-              onChange={(e) =>
-                setDraft({ ...draft, satuSehat: { ...draft.satuSehat, baseUrl: e.target.value } })
-              }
-              className="w-full min-h-[40px] px-gutter-sm rounded bg-light-surface-container dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-sm"
-            />
-            <input
-              type={showSecrets ? 'text' : 'password'}
-              placeholder="Bearer Access Token"
-              value={draft.satuSehat.accessToken}
-              onChange={(e) =>
-                setDraft({
-                  ...draft,
-                  satuSehat: { ...draft.satuSehat, accessToken: e.target.value },
-                })
-              }
-              className="w-full min-h-[40px] px-gutter-sm rounded bg-light-surface-container dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-sm"
-            />
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-label text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                SATUSEHAT FHIR
+              </span>
+              <div
+                role="group"
+                aria-label="SATUSEHAT environment"
+                className="inline-flex items-center p-0.5 rounded bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant"
+              >
+                <button
+                  type="button"
+                  onClick={() => setSsEnv('staging')}
+                  className={`px-2 py-0.5 rounded-sm font-label text-label-sm transition-colors ${
+                    ssEnv === 'staging'
+                      ? 'bg-light-warning-container dark:bg-dark-warning-container text-light-on-warning-container dark:text-dark-on-warning-container'
+                      : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
+                  }`}
+                >
+                  Staging
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSsEnv('production')}
+                  className={`px-2 py-0.5 rounded-sm font-label text-label-sm transition-colors ${
+                    ssEnv === 'production'
+                      ? 'bg-light-primary-container dark:bg-dark-primary-container text-light-on-primary-container dark:text-dark-on-primary-container'
+                      : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
+                  }`}
+                >
+                  Production
+                </button>
+              </div>
+            </div>
+
+            <label className="block space-y-1">
+              <span className="block font-mono text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                Base URL Endpoint ({ssEnv === 'staging' ? 'Staging' : 'Production'})
+              </span>
+              <input
+                type="url"
+                placeholder="https://api-satusehat-stg.dto.kemkes.go.id/fhir-r4/v1"
+                value={activeSsDraft.baseUrl}
+                onChange={(e) => updateSatuSehatField('baseUrl', e.target.value)}
+                className="w-full min-h-[40px] px-gutter-sm rounded bg-light-surface-container dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-sm"
+              />
+            </label>
+
+            <label className="block space-y-1">
+              <span className="block font-mono text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                OAuth2 Auth URL
+              </span>
+              <input
+                type="url"
+                placeholder="https://api-satusehat-stg.dto.kemkes.go.id/oauth2/v1"
+                value={activeSsDraft.authUrl}
+                onChange={(e) => updateSatuSehatField('authUrl', e.target.value)}
+                className="w-full min-h-[40px] px-gutter-sm rounded bg-light-surface-container dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-sm"
+              />
+            </label>
+
+            <label className="block space-y-1">
+              <span className="block font-mono text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                Organization ID
+              </span>
+              <input
+                type="text"
+                placeholder="Organization ID"
+                value={activeSsDraft.organizationId}
+                onChange={(e) => updateSatuSehatField('organizationId', e.target.value)}
+                className="w-full min-h-[40px] px-gutter-sm rounded bg-light-surface-container dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-sm"
+              />
+            </label>
+
+            <div className="grid grid-cols-2 gap-gutter-sm">
+              <label className="block space-y-1">
+                <span className="block font-mono text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                  Client ID
+                </span>
+                <input
+                  type="text"
+                  placeholder="Client ID"
+                  value={activeSsDraft.clientId}
+                  onChange={(e) => updateSatuSehatField('clientId', e.target.value)}
+                  className="w-full min-h-[40px] px-gutter-sm rounded bg-light-surface-container dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-sm"
+                />
+              </label>
+              <label className="block space-y-1">
+                <span className="block font-mono text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                  Client Secret
+                </span>
+                <input
+                  type={showSecrets ? 'text' : 'password'}
+                  placeholder="Client Secret"
+                  value={activeSsDraft.clientSecret}
+                  onChange={(e) => updateSatuSehatField('clientSecret', e.target.value)}
+                  className="w-full min-h-[40px] px-gutter-sm rounded bg-light-surface-container dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-sm"
+                />
+              </label>
+            </div>
+
+            <label className="block space-y-1">
+              <span className="block font-mono text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                Bearer Access Token (Opsional / Auto-fetch)
+              </span>
+              <input
+                type={showSecrets ? 'text' : 'password'}
+                placeholder="Bearer Access Token"
+                value={activeSsDraft.accessToken}
+                onChange={(e) => updateSatuSehatField('accessToken', e.target.value)}
+                className="w-full min-h-[40px] px-gutter-sm rounded bg-light-surface-container dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-sm"
+              />
+            </label>
           </div>
 
           <div className="flex justify-end gap-gutter-sm pt-2">

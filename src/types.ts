@@ -54,6 +54,16 @@ export interface VideoMetadata {
 
 export type CompressionPreset = 'balanced' | 'high-fidelity' | 'custom';
 
+export interface SatuSehatEnvConfig {
+  baseUrl: string;
+  authUrl: string;
+  organizationId: string;
+  clientId: string;
+  clientSecret: string;
+  accessToken: string;
+  tokenExpiresAt?: number;
+}
+
 export interface WorkKitSettings {
   apiBaseUrl: string;
   videoOutputDir: string;
@@ -66,9 +76,7 @@ export interface WorkKitSettings {
     userKey: string;
   };
   satuSehat: {
-    baseUrl: string;
-    clientId: string;
-    clientSecret: string;
-    accessToken: string;
+    staging: SatuSehatEnvConfig;
+    production: SatuSehatEnvConfig;
   };
 }

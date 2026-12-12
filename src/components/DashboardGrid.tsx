@@ -59,8 +59,8 @@ const TOOLS: ToolCardDef[] = [
   },
   {
     id: 'health-api',
-    title: 'BPJS & SATUSEHAT',
-    description: 'API query & payload check',
+    title: 'SATUSEHAT & BPJS',
+    description: 'FHIR R4 Postman & VClaim API',
     icon: 'api',
     badgeText: 'Modular',
     badgeVariant: 'outline-accent',

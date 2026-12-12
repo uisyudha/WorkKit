@@ -209,7 +209,12 @@ app.post('/api/health/proxy', async (req, res) => {
     const upstream = await fetch(parsed.toString(), {
       method: safeMethod,
       headers,
-      body: safeMethod !== 'GET' && body !== undefined ? JSON.stringify(body) : undefined,
+      body:
+        safeMethod !== 'GET' && body !== undefined
+          ? typeof body === 'string'
+            ? body
+            : JSON.stringify(body)
+          : undefined,
       signal: AbortSignal.timeout(12000),
     });
 
