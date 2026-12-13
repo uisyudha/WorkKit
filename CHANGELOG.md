@@ -2,6 +2,13 @@
 
 All notable changes to **WorkKit / WorkBench** are documented in this file.
 
+## [1.1.4] - 2026-12-13
+
+### Fixed
+- **Genuine Software-Encoder Fallback (`WorkKitForegroundService` & `CompressorView`)**:
+  - Replaced `EncoderSelector.DEFAULT.selectEncoderInfos(mimeType)` (which in Media3 excludes software codecs whenever hardware codecs exist) with `EncoderUtil.getSupportedEncoders(mimeType)` filtered by `!EncoderUtil.isHardwareAccelerated(...) || isSoftwareCodec(...)`, ensuring the software fallback (`c2.android.hevc.encoder` / `c2.android.avc.encoder`) genuinely runs instead of silently repeating the hardware encoder when 1080p hardware CBR clamps bitrate (e.g. `239 MB → 214 MB`).
+  - Tightened post-export overshoot verification to `1.25×` target bitrate/size and added automatic fallback from software HEVC to strict **H.264 SW CBR** (`c2.android.avc.encoder`) if Android's software HEVC encoder still exceeds the target bitrate, plus MP4 container overhead allowance (`0.96×`) and `encoderInfo` diagnostic logging.
+
 ## [1.1.3] - 2026-12-12
 
 ### Fixed

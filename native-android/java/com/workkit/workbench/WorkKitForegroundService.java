@@ -40,6 +40,7 @@ import androidx.media3.transformer.EditedMediaItem;
 import androidx.media3.transformer.EditedMediaItemSequence;
 import androidx.media3.transformer.Effects;
 import androidx.media3.transformer.EncoderSelector;
+import androidx.media3.transformer.EncoderUtil;
 import androidx.media3.transformer.ExportException;
 import androidx.media3.transformer.ExportResult;
 import androidx.media3.transformer.ProgressHolder;
@@ -115,6 +116,7 @@ public class WorkKitForegroundService extends Service {
         public volatile String filename = "";
         public volatile String title = "";
         public volatile String mimeType = "";
+        public volatile String encoderInfo = "";
         public volatile String error = "";
     }
 
@@ -658,20 +660,19 @@ public class WorkKitForegroundService extends Service {
                 @NonNull
                 @Override
                 public ImmutableList<MediaCodecInfo> selectEncoderInfos(@NonNull String mimeType) {
-                    ImmutableList<MediaCodecInfo> all = EncoderSelector.DEFAULT.selectEncoderInfos(mimeType);
+                    // EncoderSelector.DEFAULT excludes software encoders on devices with hardware codecs;
+                    // EncoderUtil.getSupportedEncoders returns both hardware and software encoders.
+                    ImmutableList<MediaCodecInfo> all = EncoderUtil.getSupportedEncoders(mimeType);
                     List<MediaCodecInfo> sw = new ArrayList<>();
-                    List<MediaCodecInfo> hw = new ArrayList<>();
                     for (MediaCodecInfo info : all) {
-                        if (isSoftwareCodec(info)) {
+                        if (!EncoderUtil.isHardwareAccelerated(info, mimeType) || isSoftwareCodec(info)) {
                             sw.add(info);
-                        } else {
-                            hw.add(info);
                         }
                     }
-                    ImmutableList.Builder<MediaCodecInfo> ordered = ImmutableList.builder();
-                    ordered.addAll(sw);
-                    ordered.addAll(hw);
-                    return ordered.build();
+                    if (!sw.isEmpty()) {
+                        return ImmutableList.copyOf(sw);
+                    }
+                    return all;
                 }
             });
         }
@@ -706,9 +707,9 @@ public class WorkKitForegroundService extends Service {
                     mainHandler.removeCallbacks(pollRef[0]);
                 }
 
-                // If hardware encoder ignored our target bitrate (or Media3 transmuxed), retry
-                // automatically with the software encoder in CBR mode to guarantee target size.
-                if (forceTranscode && bitrateBps > 0 && !useSoftwareEncoder) {
+                // If hardware (or SW HEVC) encoder ignored our target bitrate (or Media3 transmuxed),
+                // retry automatically with software encoder / strict H.264 CBR to guarantee target size.
+                if (forceTranscode && bitrateBps > 0) {
                     long actualVideoBitrate = exportResult.averageVideoBitrate;
                     long outBytes = outFile.length();
                     long durationMs = exportResult.durationMs;
@@ -717,41 +718,78 @@ public class WorkKitForegroundService extends Service {
                         : 0L;
                     boolean transmuxed = exportResult.videoEncoderName == null;
                     boolean bitrateIgnored =
-                        (actualVideoBitrate > 0 && actualVideoBitrate > (long) (bitrateBps * 1.40)) ||
-                        (expectedTotalBytes > 0 && outBytes > (long) (expectedTotalBytes * 1.40));
+                        (actualVideoBitrate > 0 && actualVideoBitrate > (long) (bitrateBps * 1.25)) ||
+                        (expectedTotalBytes > 0 && outBytes > (long) (expectedTotalBytes * 1.25));
 
                     if (transmuxed || bitrateIgnored) {
-                        if (outFile.exists()) {
-                            outFile.delete();
+                        if (!useSoftwareEncoder) {
+                            if (outFile.exists()) {
+                                outFile.delete();
+                            }
+                            snapshot.progress = 1;
+                            updateNotificationDirectly(
+                                appCtx,
+                                mediaTitle,
+                                "Mengompres ulang presisi (encoder software)...",
+                                "convert",
+                                1
+                            );
+                            startTransformAttempt(
+                                appCtx,
+                                stagingDir,
+                                composition,
+                                bitrateBps,
+                                audioBitrateBps,
+                                true,
+                                codecMode,
+                                true,
+                                true,
+                                triedFallbackCodec,
+                                finalFilename,
+                                taskId,
+                                targetDir,
+                                mediaTitle,
+                                snapshot
+                            );
+                            return;
+                        } else if (useHevc && !triedFallbackCodec) {
+                            if (outFile.exists()) {
+                                outFile.delete();
+                            }
+                            snapshot.progress = 1;
+                            updateNotificationDirectly(
+                                appCtx,
+                                mediaTitle,
+                                "Mengompres presisi dengan H.264 SW CBR...",
+                                "convert",
+                                1
+                            );
+                            startTransformAttempt(
+                                appCtx,
+                                stagingDir,
+                                composition,
+                                bitrateBps,
+                                audioBitrateBps,
+                                true,
+                                "h264",
+                                true,
+                                true,
+                                true,
+                                finalFilename,
+                                taskId,
+                                targetDir,
+                                mediaTitle,
+                                snapshot
+                            );
+                            return;
                         }
-                        snapshot.progress = 1;
-                        updateNotificationDirectly(
-                            appCtx,
-                            mediaTitle,
-                            "Mengompres ulang presisi (encoder software)...",
-                            "convert",
-                            1
-                        );
-                        startTransformAttempt(
-                            appCtx,
-                            stagingDir,
-                            composition,
-                            bitrateBps,
-                            audioBitrateBps,
-                            true,
-                            codecMode,
-                            true,
-                            true,
-                            triedFallbackCodec,
-                            finalFilename,
-                            taskId,
-                            targetDir,
-                            mediaTitle,
-                            snapshot
-                        );
-                        return;
                     }
                 }
+
+                final String usedEncoderName = exportResult.videoEncoderName != null
+                    ? exportResult.videoEncoderName
+                    : "transmux";
+                final long usedAvgBitrate = exportResult.averageVideoBitrate;
 
                 downloadExecutor.execute(() -> {
                     try {
@@ -768,6 +806,7 @@ public class WorkKitForegroundService extends Service {
                         snapshot.filename = finalFilename;
                         snapshot.title = mediaTitle;
                         snapshot.mimeType = "video/mp4";
+                        snapshot.encoderInfo = usedEncoderName + (usedAvgBitrate > 0 ? (" @ " + (usedAvgBitrate / 1000) + " kbps") : "");
 
                         DownloadCallback cb = taskCallbacks.remove(taskId);
                         if (cb != null) {
@@ -968,7 +1007,7 @@ public class WorkKitForegroundService extends Service {
                         );
                         return;
                     }
-                    if (useHevc && !triedFallbackCodec) {
+                    if (useSoftwareEncoder && useHevc && !triedFallbackCodec) {
                         startTransformAttempt(
                             appCtx,
                             stagingDir,
@@ -977,8 +1016,48 @@ public class WorkKitForegroundService extends Service {
                             audioBitrateBps,
                             forceTranscode,
                             "h264",
+                            useCbr,
+                            true,
+                            true,
+                            finalFilename,
+                            taskId,
+                            targetDir,
+                            mediaTitle,
+                            snapshot
+                        );
+                        return;
+                    }
+                    if (useSoftwareEncoder && useCbr) {
+                        startTransformAttempt(
+                            appCtx,
+                            stagingDir,
+                            composition,
+                            bitrateBps,
+                            audioBitrateBps,
+                            forceTranscode,
+                            codecMode,
                             false,
-                            useSoftwareEncoder,
+                            true,
+                            true,
+                            finalFilename,
+                            taskId,
+                            targetDir,
+                            mediaTitle,
+                            snapshot
+                        );
+                        return;
+                    }
+                    if (!forceTranscode && useHevc && !triedFallbackCodec) {
+                        startTransformAttempt(
+                            appCtx,
+                            stagingDir,
+                            composition,
+                            bitrateBps,
+                            audioBitrateBps,
+                            false,
+                            "h264",
+                            false,
+                            false,
                             true,
                             finalFilename,
                             taskId,

@@ -111,6 +111,9 @@ export const CompressorView: React.FC<CompressorViewProps> = ({
             if (typeof snap.totalBytes === 'number' && snap.totalBytes > 0) {
               setOutputSizeBytes(snap.totalBytes);
             }
+            if (snap.encoderInfo) {
+              onAddLog('Compressor', `Encoder used: ${snap.encoderInfo}`, 'info');
+            }
             setProcessing(false);
             onTaskStateChange(false);
           } else if (snap.status === 'failed') {
@@ -230,8 +233,8 @@ export const CompressorView: React.FC<CompressorViewProps> = ({
     const parsedMb = Math.max(0.5, Number(customTargetMb) || 1);
     const desiredTotalBytes =
       preset === 'custom'
-        ? Math.min(video.sizeBytes * 0.95, parsedMb * 1024 * 1024)
-        : video.sizeBytes * presetMeta.ratio;
+        ? Math.min(video.sizeBytes * 0.95, parsedMb * 1024 * 1024 * 0.96)
+        : video.sizeBytes * presetMeta.ratio * 0.97;
 
     const desiredTotalBps = Math.max(200_000, Math.round((desiredTotalBytes * 8) / duration));
     const ratioVsSource = desiredTotalBytes / Math.max(1, video.sizeBytes);
@@ -319,7 +322,7 @@ export const CompressorView: React.FC<CompressorViewProps> = ({
 
         onAddLog(
           'Compressor',
-          `Compressed ${video.name} (${targetDims.width}x${targetDims.height}, ${videoCodec.toUpperCase()}) -> ${sizeStr} (${res.publicPath})`,
+          `Compressed ${video.name} (${targetDims.width}x${targetDims.height}, ${videoCodec.toUpperCase()}${res.encoderInfo ? `, ${res.encoderInfo}` : ''}) -> ${sizeStr} (${res.publicPath})`,
           'success'
         );
         onUpdateRecentTask({
@@ -619,7 +622,7 @@ export const CompressorView: React.FC<CompressorViewProps> = ({
 
             {showResolutionTip && (
               <p className="rounded bg-light-warning-container/60 dark:bg-dark-warning-container/30 px-gutter-sm py-1.5 font-body text-[12px] text-light-on-warning-container dark:text-dark-warning">
-                Bitrate target cukup ketat untuk resolusi {sourceShortSide}p. Pertimbangkan menurunkan resolusi ke 720p atau 480p agar gambar tidak pecah.
+                Bitrate target cukup ketat untuk resolusi {sourceShortSide}p. Bila encoder hardware HP mengabaikan bitrate rendah, sistem otomatis beralih ke encoder software presisi (lebih lama). Turunkan ke 720p atau 480p untuk hasil cepat &amp; lebih tajam.
               </p>
             )}
           </article>

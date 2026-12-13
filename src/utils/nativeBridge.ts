@@ -47,6 +47,7 @@ export interface NativeDownloadTaskState {
   filename?: string;
   title?: string;
   mimeType?: string;
+  encoderInfo?: string;
   error?: string;
 }
 
@@ -114,6 +115,7 @@ export interface WorkKitNativePlugin {
     filename: string;
     sizeBytes: number;
     mimeType: string;
+    encoderInfo?: string;
   }>;
   pickFromFiles(options: { multiple?: boolean }): Promise<{
     cancelled: boolean;
@@ -232,7 +234,7 @@ export async function runNativeVideoTransform(options: {
   onProgress: (pct: number) => void;
   onTaskId?: (taskId: string) => void;
   onClipStaged?: (index: number, nativePath: string) => void;
-}): Promise<{ publicPath: string; filename: string; sizeBytes: number; mimeType: string }> {
+}): Promise<{ publicPath: string; filename: string; sizeBytes: number; mimeType: string; encoderInfo?: string }> {
   const taskId = `tr_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
   options.onTaskId?.(taskId);
 
@@ -280,6 +282,7 @@ export async function runNativeVideoTransform(options: {
       filename: res.filename,
       sizeBytes: res.sizeBytes,
       mimeType: res.mimeType || 'video/mp4',
+      encoderInfo: res.encoderInfo || undefined,
     };
   } finally {
     if (listenerHandle) {

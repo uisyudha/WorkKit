@@ -254,6 +254,7 @@ public class WorkKitNativePlugin extends Plugin {
         ret.put("filename", snap.filename);
         ret.put("title", snap.title);
         ret.put("mimeType", snap.mimeType);
+        ret.put("encoderInfo", snap.encoderInfo);
         ret.put("error", snap.error);
         call.resolve(ret);
     }
@@ -387,6 +388,7 @@ public class WorkKitNativePlugin extends Plugin {
                 ret.put("filename", snapshot.filename);
                 ret.put("sizeBytes", snapshot.totalBytes);
                 ret.put("mimeType", snapshot.mimeType);
+                ret.put("encoderInfo", snapshot.encoderInfo);
                 call.resolve(ret);
             }
 
