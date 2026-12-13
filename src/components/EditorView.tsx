@@ -110,6 +110,23 @@ export const EditorView: React.FC<EditorViewProps> = ({
     };
   }, [onTaskStateChange]);
 
+  useEffect(() => {
+    if (!isNativeBridgeAvailable() || !processing) return;
+    const tid = activeTaskIdRef.current;
+    if (!tid) return;
+    const timer = window.setInterval(() => {
+      void WorkKitNative.getDownloadTaskState({ taskId: tid })
+        .then((snap) => {
+          if (!snap.found || snap.status !== 'downloading' || typeof snap.progress !== 'number') return;
+          const pct = Math.max(0, Math.min(99, snap.progress));
+          setProgress((prev) => Math.max(prev, pct));
+          onUpdateMediaQueue?.(tid, { progress: pct });
+        })
+        .catch(() => {});
+    }, 750);
+    return () => window.clearInterval(timer);
+  }, [onUpdateMediaQueue, processing]);
+
   // Lazily extract thumbnail strip when user selects a clip whose frames aren't loaded yet
   useEffect(() => {
     if (!activeClip || activeClip.frames.length > 0) return;
@@ -356,7 +373,9 @@ export const EditorView: React.FC<EditorViewProps> = ({
           };
         });
 
+        activeTaskIdRef.current = queueId;
         const res = await runNativeVideoTransform({
+          taskId: queueId,
           clips: transformClips,
           targetWidth: isMerge ? evenTargetW : 0,
           targetHeight: isMerge ? evenTargetH : 0,
@@ -365,11 +384,8 @@ export const EditorView: React.FC<EditorViewProps> = ({
           targetDir: settings.videoOutputDir,
           title: bgTitle,
           onProgress: (pct) => {
-            setProgress(pct);
+            setProgress((prev) => Math.max(prev, pct));
             onUpdateMediaQueue?.(queueId, { progress: pct });
-          },
-          onTaskId: (tid) => {
-            activeTaskIdRef.current = tid;
           },
           onClipStaged: (idx, nativePath) => {
             setClips((prev) => prev.map((c, i) => (i === idx ? { ...c, nativePath } : c)));

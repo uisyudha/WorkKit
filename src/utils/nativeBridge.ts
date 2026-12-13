@@ -201,20 +201,28 @@ function arrayBufferToBase64(buffer: ArrayBuffer): string {
   return btoa(parts.join(''));
 }
 
-export async function stageBlobToNativeCache(file: Blob, filename: string): Promise<string> {
+export async function stageBlobToNativeCache(
+  file: Blob,
+  filename: string,
+  onProgress?: (fraction: number) => void
+): Promise<string> {
   const { uploadId } = await WorkKitNative.beginSaveMedia({ filename });
   const chunkSize = 512 * 1024;
+  const totalSize = Math.max(1, file.size);
   for (let offset = 0; offset < file.size; offset += chunkSize) {
-    const slice = file.slice(offset, Math.min(file.size, offset + chunkSize));
+    const end = Math.min(file.size, offset + chunkSize);
+    const slice = file.slice(offset, end);
     const buf = await slice.arrayBuffer();
     const chunkBase64 = arrayBufferToBase64(buf);
     await WorkKitNative.appendSaveMediaChunk({ uploadId, chunkBase64 });
+    onProgress?.(Math.min(1, end / totalSize));
   }
   const { stagedPath } = await WorkKitNative.finishStageMedia({ uploadId });
   return stagedPath;
 }
 
 export async function runNativeVideoTransform(options: {
+  taskId?: string;
   clips: Array<{
     name: string;
     file?: Blob;
@@ -235,8 +243,19 @@ export async function runNativeVideoTransform(options: {
   onTaskId?: (taskId: string) => void;
   onClipStaged?: (index: number, nativePath: string) => void;
 }): Promise<{ publicPath: string; filename: string; sizeBytes: number; mimeType: string; encoderInfo?: string }> {
-  const taskId = `tr_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  const taskId = options.taskId || `tr_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
   options.onTaskId?.(taskId);
+
+  const clipsToStage = options.clips.filter((c) => !c.nativePath).length;
+  let stagedCount = 0;
+  let lastReportedPct = 0;
+  const emitPct = (pct: number) => {
+    const clamped = Math.max(lastReportedPct, Math.min(99, Math.round(pct)));
+    if (clamped !== lastReportedPct) {
+      lastReportedPct = clamped;
+      options.onProgress(clamped);
+    }
+  };
 
   const resolvedClips: Array<{ path: string; startMs?: number; endMs?: number }> = [];
   for (let i = 0; i < options.clips.length; i++) {
@@ -246,7 +265,12 @@ export async function runNativeVideoTransform(options: {
       if (!c.file) {
         throw new Error(`Missing source file for ${c.name}`);
       }
-      nativePath = await stageBlobToNativeCache(c.file, c.name);
+      const clipIndex = stagedCount;
+      nativePath = await stageBlobToNativeCache(c.file, c.name, (fraction) => {
+        const overall = (clipIndex + fraction) / Math.max(1, clipsToStage);
+        emitPct(Math.max(1, Math.round(overall * 8)));
+      });
+      stagedCount += 1;
       options.onClipStaged?.(i, nativePath);
     }
     resolvedClips.push({
@@ -256,11 +280,16 @@ export async function runNativeVideoTransform(options: {
     });
   }
 
+  const baseOffset = clipsToStage > 0 ? 8 : 0;
   let listenerHandle: PluginListenerHandle | null = null;
   try {
     listenerHandle = await WorkKitNative.addListener('videograbProgress', (ev) => {
       if (ev.taskId === taskId) {
-        options.onProgress(ev.progress);
+        const mapped =
+          baseOffset > 0
+            ? baseOffset + Math.round((ev.progress * (99 - baseOffset)) / 100)
+            : ev.progress;
+        emitPct(mapped);
       }
     });
 

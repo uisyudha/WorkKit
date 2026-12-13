@@ -2,7 +2,7 @@
 **Nama Proyek:** WorkKit / WorkBench (Modular Personal Utility Suite)
 **Platform:** Web SPA (React + TypeScript + Vite + Express) & Android APK (Capacitor + Native Android)
 **Target Pengguna:** Internal / Personal Work Tool & Integrator Kesehatan
-**Versi Dokumen:** 1.1.5
+**Versi Dokumen:** 1.1.6
 **Terakhir Diperbarui:** 2026-12-13
 
 ---
@@ -34,13 +34,13 @@ Alat untuk memeriksa dan mengunduh media dari tautan web ke penyimpanan perangka
 * **Inspect-First Flow:** Memeriksa metadata dan daftar resolusi video (`1080p`, `720p`, `480p`, `360p`) atau format audio (`MP3`/`M4A`) beserta estimasi ukuran sebelum mengunduh.
 * **Eksekusi Latar Belakang:** Pada Android APK berjalan di dalam `WorkKitForegroundService` dengan dukungan resume sync dan notifikasi progres.
 
-### Modul 2: Video Compressor *(Diperbarui di v1.1.5)*
+### Modul 2: Video Compressor *(Diperbarui di v1.1.6)*
 Alat untuk memperkecil ukuran file video secara signifikan (mis. 239–300 MB menjadi ~100 MB atau lebih kecil) dengan kontrol resolusi dan bitrate yang presisi.
 * **Input:** Pemilih galeri maupun native File Manager (`ACTION_OPEN_DOCUMENT`), menampilkan dimensi asli, durasi, dan bitrate sumber.
 * **Kontrol Resolusi Output:** Memilih antara **Original** (tetap di resolusi asli sambil menekan bitrate) atau menurunkan ke **720p**, **480p**, atau **360p** sesuai rasio aspek (mendukung orientasi landscape maupun portrait tanpa *upscaling*).
-* **Target Kompresi & Pre-Flight Probe 1-Pass:** Preset dinamis berbasis ukuran & durasi file (`Balanced ~50%`, `Small ~33%` sebagai *default*, `Max ~20%`, dan `Custom MB`), pilihan codec **H.265 (HEVC)** atau **H.264**, serta *pre-flight probe* cepat 6 detik untuk memilih encoder tercepat yang mematuhi target bitrate (`HW HEVC` → `HW H.264` → `SW H.264 CBR` ringan) dalam satu kali encoding penuh tanpa *double-pass* dan tanpa beban berlebih SW HEVC 1080p.
-* **Persistensi & Queue:** Progres (%) dan hasil kompresi tersimpan di state aplikasi saat berpindah menu dan tampil real-time di tab **Queue** maupun kartu modul.
-* **Output:** Menghasilkan MP4 standar yang dapat di-seek penuh (`Media3 Transformer` di Android, `MediaRecorder` di browser).
+* **Target Kompresi & Pre-Flight Probe CBR Presisi:** Preset dinamis berbasis ukuran & durasi file (`Balanced ~50%`, `Small ~33%` sebagai *default*, `Max ~20%`, dan `Custom MB`), pilihan codec **H.265 (HEVC)** atau **H.264**, serta *pre-flight probe* cepat 6 detik dengan prioritas encoder CBR (`HW HEVC → HW H.264 → SW H.264 CBR → SW HEVC CBR`) dan *alignment fallback* agar mode `BITRATE_MODE_CBR` tetap aktif tanpa lonjakan bitrate VMAF-70 Android 12+.
+* **Persistensi & Queue Real-Time:** Progres (%) mulai dari *staging* file, pemilihan encoder, hingga encoding dan hasil kompresi tersimpan di state aplikasi serta disinkronkan real-time (event + polling) ke tab **Queue** dan kartu modul.
+* **Output:** Menghasilkan MP4 standar yang dapat di-seek penuh (`Media3 Transformer` di Android, `MediaRecorder` di browser) lengkap dengan log diagnostic encoder (`[CBR]`/`[VBR]` & bitrate).
 
 ### Modul 3: Video Editor (Unified Trim & Merge)
 Alat penyuntingan cepat untuk memotong dan menggabungkan beberapa klip video sekaligus dalam satu timeline.

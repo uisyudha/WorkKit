@@ -514,6 +514,61 @@ public class WorkKitForegroundService extends Service {
         return name.startsWith("omx.google.") || name.startsWith("c2.android.") || name.contains(".sw.");
     }
 
+    private static boolean supportsCbr(MediaCodecInfo info, String mimeType) {
+        try {
+            MediaCodecInfo.CodecCapabilities caps = info.getCapabilitiesForType(mimeType);
+            if (caps == null) return false;
+            MediaCodecInfo.EncoderCapabilities encCaps = caps.getEncoderCapabilities();
+            return encCaps != null && encCaps.isBitrateModeSupported(MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    @UnstableApi
+    private static EncoderSelector buildEncoderSelector(final boolean softwareOnly, final boolean preferCbr) {
+        return new EncoderSelector() {
+            @NonNull
+            @Override
+            public ImmutableList<MediaCodecInfo> selectEncoderInfos(@NonNull String mimeType) {
+                ImmutableList<MediaCodecInfo> all = EncoderUtil.getSupportedEncoders(mimeType);
+                List<MediaCodecInfo> roleMatched = new ArrayList<>();
+                for (MediaCodecInfo info : all) {
+                    boolean isSw = !EncoderUtil.isHardwareAccelerated(info, mimeType) || isSoftwareCodec(info);
+                    if (softwareOnly == isSw) {
+                        roleMatched.add(info);
+                    }
+                }
+                List<MediaCodecInfo> base = roleMatched.isEmpty() ? all : roleMatched;
+                if (!preferCbr) {
+                    return ImmutableList.copyOf(base);
+                }
+                List<MediaCodecInfo> cbrFirst = new ArrayList<>();
+                List<MediaCodecInfo> nonCbr = new ArrayList<>();
+                for (MediaCodecInfo info : base) {
+                    if (supportsCbr(info, mimeType)) {
+                        cbrFirst.add(info);
+                    } else {
+                        nonCbr.add(info);
+                    }
+                }
+                cbrFirst.addAll(nonCbr);
+                return ImmutableList.copyOf(cbrFirst);
+            }
+        };
+    }
+
+    private void emitSnapshotProgress(String taskId, DownloadTaskSnapshot snapshot, int pct) {
+        int clamped = Math.max(0, Math.min(99, pct));
+        if (clamped > snapshot.progress) {
+            snapshot.progress = clamped;
+            DownloadCallback cb = taskCallbacks.get(taskId);
+            if (cb != null) {
+                cb.onProgress(taskId, clamped, clamped, 100);
+            }
+        }
+    }
+
     @SuppressWarnings("UnsafeOptInUsageError")
     @UnstableApi
     private void runTransformJob(
@@ -551,9 +606,10 @@ public class WorkKitForegroundService extends Service {
             final int evenHeight = requestedHeight > 0 ? Math.max(144, (requestedHeight / 2) * 2) : 0;
             final List<Effect> videoEffects = new ArrayList<>();
             if (forceTranscode) {
-                // Cap >30fps sources to 30fps and add a 0.2% imperceptible Contrast effect so Media3
-                // never treats Original resolution as a no-op transmux and always enforces bitrate.
-                videoEffects.add(FrameDropEffect.createDefaultFrameDropEffect(30f));
+                // Cap fps (24fps for aggressive bitrates <750kbps, 30fps otherwise) and add a 0.2%
+                // imperceptible Contrast effect so Media3 never transmuxes Original resolution.
+                float targetFps = (bitrateBps > 0 && bitrateBps < 750_000) ? 24f : 30f;
+                videoEffects.add(FrameDropEffect.createDefaultFrameDropEffect(targetFps));
                 videoEffects.add(new Contrast(0.002f));
             }
             if (evenWidth > 0 && evenHeight > 0) {
@@ -640,8 +696,9 @@ public class WorkKitForegroundService extends Service {
                         new EditedMediaItemSequence(Collections.singletonList(probeEdited))
                     ).build();
 
-                    updateNotificationDirectly(appCtx, mediaTitle, "Memilih encoder tercepat yang presisi...", "convert", 1);
-                    probeHardwareBitrateAndStart(
+                    updateNotificationDirectly(appCtx, mediaTitle, "Memilih encoder tercepat yang presisi...", "convert", 2);
+                    emitSnapshotProgress(taskId, snapshot, 2);
+                    probeEncoderAndStart(
                         appCtx,
                         stagingDir,
                         probeComposition,
@@ -649,6 +706,7 @@ public class WorkKitForegroundService extends Service {
                         bitrateBps,
                         audioBitrateBps,
                         initialCodec,
+                        false,
                         finalFilename,
                         taskId,
                         targetDir,
@@ -691,7 +749,7 @@ public class WorkKitForegroundService extends Service {
 
     @SuppressWarnings("UnsafeOptInUsageError")
     @UnstableApi
-    private void probeHardwareBitrateAndStart(
+    private void probeEncoderAndStart(
         final Context appCtx,
         final File stagingDir,
         final Composition probeComposition,
@@ -699,6 +757,7 @@ public class WorkKitForegroundService extends Service {
         final int bitrateBps,
         final int audioBitrateBps,
         final String probeCodec,
+        final boolean probeSoftware,
         final String finalFilename,
         final String taskId,
         final String targetDir,
@@ -712,9 +771,19 @@ public class WorkKitForegroundService extends Service {
 
         final boolean isHevc = "hevc".equalsIgnoreCase(probeCodec);
         final String targetMime = isHevc ? MimeTypes.VIDEO_H265 : MimeTypes.VIDEO_H264;
+        final int probePct = probeSoftware ? (isHevc ? 7 : 5) : (isHevc ? 2 : 4);
+        emitSnapshotProgress(taskId, snapshot, probePct);
+        updateNotificationDirectly(
+            appCtx,
+            mediaTitle,
+            "Menguji encoder " + (isHevc ? "HEVC" : "H.264") + (probeSoftware ? " SW" : " HW") + "...",
+            "convert",
+            probePct
+        );
 
         DefaultEncoderFactory.Builder encoderBuilder = new DefaultEncoderFactory.Builder(appCtx)
-            .setEnableFallback(true);
+            .setEnableFallback(true)
+            .setVideoEncoderSelector(buildEncoderSelector(probeSoftware, true));
         VideoEncoderSettings videoSettings = new VideoEncoderSettings.Builder()
             .setBitrate(bitrateBps)
             .setBitrateMode(MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR)
@@ -727,36 +796,22 @@ public class WorkKitForegroundService extends Service {
         }
 
         final AtomicBoolean probeFinished = new AtomicBoolean(false);
-        final Transformer.Listener probeListener = new Transformer.Listener() {
+        final Transformer[] probeRef = new Transformer[1];
+        final Runnable[] watchdogRef = new Runnable[1];
+
+        final Runnable advanceProbeOrFallback = new Runnable() {
             @Override
-            public void onCompleted(@NonNull Composition comp, @NonNull ExportResult exportResult) {
-                if (!probeFinished.compareAndSet(false, true)) return;
-                long outBytes = probeOut.length();
-                if (probeOut.exists()) {
-                    probeOut.delete();
-                }
-
-                long durMs = Math.max(1000L, exportResult.durationMs);
-                long expectedBytes = ((long) (bitrateBps + Math.max(64_000, audioBitrateBps)) * durMs) / 8000L;
-                long actualBps = exportResult.averageVideoBitrate;
-                boolean transmuxed = exportResult.videoEncoderName == null;
-                boolean overshot =
-                    (actualBps > 0 && actualBps > (long) (bitrateBps * 1.45)) ||
-                    (expectedBytes > 0 && outBytes > (long) (expectedBytes * 1.45));
-
-                if (!transmuxed && !overshot) {
-                    // Hardware encoder honored target bitrate cleanly — run 1 fast HW pass!
-                    startTransformAttempt(
+            public void run() {
+                if (!probeSoftware && isHevc) {
+                    probeEncoderAndStart(
                         appCtx,
                         stagingDir,
+                        probeComposition,
                         fullComposition,
                         bitrateBps,
                         audioBitrateBps,
-                        true,
-                        probeCodec,
-                        true,
+                        "h264",
                         false,
-                        !isHevc,
                         finalFilename,
                         taskId,
                         targetDir,
@@ -765,10 +820,8 @@ public class WorkKitForegroundService extends Service {
                     );
                     return;
                 }
-
-                if (isHevc) {
-                    // Test HW H.264 before falling back to software so we stay fast/cool if HW H.264 obeys CBR.
-                    probeHardwareBitrateAndStart(
+                if (!probeSoftware) {
+                    probeEncoderAndStart(
                         appCtx,
                         stagingDir,
                         probeComposition,
@@ -776,6 +829,7 @@ public class WorkKitForegroundService extends Service {
                         bitrateBps,
                         audioBitrateBps,
                         "h264",
+                        true,
                         finalFilename,
                         taskId,
                         targetDir,
@@ -784,48 +838,16 @@ public class WorkKitForegroundService extends Service {
                     );
                     return;
                 }
-
-                // Both HW encoders ignored low bitrate — run 1 single lightweight SW H.264 CBR pass directly.
-                updateNotificationDirectly(appCtx, mediaTitle, "Menggunakan encoder presisi (H.264 SW)...", "convert", 1);
-                startTransformAttempt(
-                    appCtx,
-                    stagingDir,
-                    fullComposition,
-                    bitrateBps,
-                    audioBitrateBps,
-                    true,
-                    "h264",
-                    true,
-                    true,
-                    true,
-                    finalFilename,
-                    taskId,
-                    targetDir,
-                    mediaTitle,
-                    snapshot
-                );
-            }
-
-            @Override
-            public void onError(
-                @NonNull Composition comp,
-                @NonNull ExportResult exportResult,
-                @NonNull ExportException exportException
-            ) {
-                if (!probeFinished.compareAndSet(false, true)) return;
-                if (probeOut.exists()) {
-                    probeOut.delete();
-                }
-
-                if (isHevc) {
-                    probeHardwareBitrateAndStart(
+                if (!isHevc) {
+                    probeEncoderAndStart(
                         appCtx,
                         stagingDir,
                         probeComposition,
                         fullComposition,
                         bitrateBps,
                         audioBitrateBps,
-                        "h264",
+                        "hevc",
+                        true,
                         finalFilename,
                         taskId,
                         targetDir,
@@ -834,8 +856,8 @@ public class WorkKitForegroundService extends Service {
                     );
                     return;
                 }
-
-                updateNotificationDirectly(appCtx, mediaTitle, "Menggunakan encoder presisi (H.264 SW)...", "convert", 1);
+                updateNotificationDirectly(appCtx, mediaTitle, "Menggunakan encoder H.264 SW CBR...", "convert", 8);
+                emitSnapshotProgress(taskId, snapshot, 8);
                 startTransformAttempt(
                     appCtx,
                     stagingDir,
@@ -856,6 +878,67 @@ public class WorkKitForegroundService extends Service {
             }
         };
 
+        final Transformer.Listener probeListener = new Transformer.Listener() {
+            @Override
+            public void onCompleted(@NonNull Composition comp, @NonNull ExportResult exportResult) {
+                if (!probeFinished.compareAndSet(false, true)) return;
+                if (watchdogRef[0] != null) {
+                    mainHandler.removeCallbacks(watchdogRef[0]);
+                }
+                long outBytes = probeOut.length();
+                if (probeOut.exists()) {
+                    probeOut.delete();
+                }
+
+                long durMs = Math.max(1000L, exportResult.durationMs);
+                long expectedBytes = ((long) (bitrateBps + Math.max(64_000, audioBitrateBps)) * durMs) / 8000L;
+                long actualBps = exportResult.averageVideoBitrate;
+                boolean transmuxed = exportResult.videoEncoderName == null;
+                boolean overshot =
+                    (actualBps > 0 && actualBps > (long) (bitrateBps * 1.40)) ||
+                    (expectedBytes > 0 && outBytes > (long) (expectedBytes * 1.40));
+
+                if (!transmuxed && !overshot) {
+                    startTransformAttempt(
+                        appCtx,
+                        stagingDir,
+                        fullComposition,
+                        bitrateBps,
+                        audioBitrateBps,
+                        true,
+                        probeCodec,
+                        true,
+                        probeSoftware,
+                        probeSoftware || !isHevc,
+                        finalFilename,
+                        taskId,
+                        targetDir,
+                        mediaTitle,
+                        snapshot
+                    );
+                    return;
+                }
+
+                advanceProbeOrFallback.run();
+            }
+
+            @Override
+            public void onError(
+                @NonNull Composition comp,
+                @NonNull ExportResult exportResult,
+                @NonNull ExportException exportException
+            ) {
+                if (!probeFinished.compareAndSet(false, true)) return;
+                if (watchdogRef[0] != null) {
+                    mainHandler.removeCallbacks(watchdogRef[0]);
+                }
+                if (probeOut.exists()) {
+                    probeOut.delete();
+                }
+                advanceProbeOrFallback.run();
+            }
+        };
+
         final Transformer probeTransformer = new Transformer.Builder(appCtx)
             .setLooper(Looper.getMainLooper())
             .setVideoMimeType(targetMime)
@@ -863,47 +946,31 @@ public class WorkKitForegroundService extends Service {
             .setEncoderFactory(encoderBuilder.build())
             .addListener(probeListener)
             .build();
+        probeRef[0] = probeTransformer;
+
+        watchdogRef[0] = () -> {
+            if (!probeFinished.compareAndSet(false, true)) return;
+            try {
+                if (probeRef[0] != null) {
+                    probeRef[0].cancel();
+                }
+            } catch (Throwable ignored) {
+            }
+            if (probeOut.exists()) {
+                probeOut.delete();
+            }
+            advanceProbeOrFallback.run();
+        };
 
         mainHandler.post(() -> {
             try {
                 probeTransformer.start(probeComposition, probeOut.getAbsolutePath());
+                mainHandler.postDelayed(watchdogRef[0], probeSoftware ? 20_000L : 12_000L);
             } catch (Throwable err) {
                 if (probeFinished.compareAndSet(false, true)) {
+                    mainHandler.removeCallbacks(watchdogRef[0]);
                     if (probeOut.exists()) probeOut.delete();
-                    if (isHevc) {
-                        probeHardwareBitrateAndStart(
-                            appCtx,
-                            stagingDir,
-                            probeComposition,
-                            fullComposition,
-                            bitrateBps,
-                            audioBitrateBps,
-                            "h264",
-                            finalFilename,
-                            taskId,
-                            targetDir,
-                            mediaTitle,
-                            snapshot
-                        );
-                    } else {
-                        startTransformAttempt(
-                            appCtx,
-                            stagingDir,
-                            fullComposition,
-                            bitrateBps,
-                            audioBitrateBps,
-                            true,
-                            "h264",
-                            true,
-                            true,
-                            true,
-                            finalFilename,
-                            taskId,
-                            targetDir,
-                            mediaTitle,
-                            snapshot
-                        );
-                    }
+                    advanceProbeOrFallback.run();
                 }
             }
         });
@@ -935,32 +1002,13 @@ public class WorkKitForegroundService extends Service {
 
         final boolean useHevc = "hevc".equalsIgnoreCase(codecMode);
         final String targetVideoMime = useHevc ? MimeTypes.VIDEO_H265 : MimeTypes.VIDEO_H264;
-        final String codecLabel = (useHevc ? "HEVC" : "H.264") + (useSoftwareEncoder ? " SW" : "");
+        final String codecLabel = (useHevc ? "HEVC" : "H.264") + (useSoftwareEncoder ? " SW" : "") + (useCbr ? " CBR" : "");
 
+        // Always allow fallback resolution/profile negotiation inside Media3 so 1920x1080
+        // does not throw ExportException and drop CBR down into VBR VMAF-70 floor.
         DefaultEncoderFactory.Builder encoderBuilder = new DefaultEncoderFactory.Builder(appCtx)
-            .setEnableFallback(!useSoftwareEncoder);
-
-        if (useSoftwareEncoder) {
-            encoderBuilder.setVideoEncoderSelector(new EncoderSelector() {
-                @NonNull
-                @Override
-                public ImmutableList<MediaCodecInfo> selectEncoderInfos(@NonNull String mimeType) {
-                    // EncoderSelector.DEFAULT excludes software encoders on devices with hardware codecs;
-                    // EncoderUtil.getSupportedEncoders returns both hardware and software encoders.
-                    ImmutableList<MediaCodecInfo> all = EncoderUtil.getSupportedEncoders(mimeType);
-                    List<MediaCodecInfo> sw = new ArrayList<>();
-                    for (MediaCodecInfo info : all) {
-                        if (!EncoderUtil.isHardwareAccelerated(info, mimeType) || isSoftwareCodec(info)) {
-                            sw.add(info);
-                        }
-                    }
-                    if (!sw.isEmpty()) {
-                        return ImmutableList.copyOf(sw);
-                    }
-                    return all;
-                }
-            });
-        }
+            .setEnableFallback(true)
+            .setVideoEncoderSelector(buildEncoderSelector(useSoftwareEncoder, useCbr));
 
         if (bitrateBps > 0) {
             int mode = useCbr
@@ -979,6 +1027,7 @@ public class WorkKitForegroundService extends Service {
             encoderBuilder.setRequestedAudioEncoderSettings(audioSettings);
         }
 
+        final int baseProgress = Math.max(1, Math.min(10, snapshot.progress));
         final AtomicBoolean finished = new AtomicBoolean(false);
         final ProgressHolder progressHolder = new ProgressHolder();
         final Transformer[] transformerRef = new Transformer[1];
@@ -1091,7 +1140,10 @@ public class WorkKitForegroundService extends Service {
                         snapshot.filename = finalFilename;
                         snapshot.title = mediaTitle;
                         snapshot.mimeType = "video/mp4";
-                        snapshot.encoderInfo = usedEncoderName + (usedAvgBitrate > 0 ? (" @ " + (usedAvgBitrate / 1000) + " kbps") : "");
+                        snapshot.encoderInfo =
+                            usedEncoderName +
+                            (useCbr ? " [CBR]" : " [VBR]") +
+                            (usedAvgBitrate > 0 ? (" @ " + (usedAvgBitrate / 1000) + " kbps") : "");
 
                         DownloadCallback cb = taskCallbacks.remove(taskId);
                         if (cb != null) {
@@ -1247,7 +1299,8 @@ public class WorkKitForegroundService extends Service {
                 try {
                     int state = transformerRef[0].getProgress(progressHolder);
                     if (state == Transformer.PROGRESS_STATE_AVAILABLE) {
-                        int pct = Math.max(1, Math.min(98, progressHolder.progress));
+                        int scaled = baseProgress + ((progressHolder.progress * (98 - baseProgress)) / 100);
+                        int pct = Math.max(baseProgress, Math.min(98, scaled));
                         if (pct != snapshot.progress) {
                             snapshot.progress = pct;
                             updateNotificationDirectly(appCtx, mediaTitle, pct + "% • Encoding MP4 (" + codecLabel + ")", "convert", pct);

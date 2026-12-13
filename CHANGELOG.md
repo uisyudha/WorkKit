@@ -2,6 +2,15 @@
 
 All notable changes to **WorkKit / WorkBench** are documented in this file.
 
+## [1.1.6] - 2026-12-13
+
+### Fixed
+- **Strict CBR Target Bitrate on Original 1080p & Software Fallback (`WorkKitForegroundService`)**:
+  - Enabled `.setEnableFallback(true)` on `DefaultEncoderFactory.Builder` across both hardware probes and software encoder attempts, stopping Media3 from throwing an alignment/capability `ExportException` on `1920×1080` CBR (`c2.android.avc.encoder`) and silently dropping down to `BITRATE_MODE_VBR` (which previously triggered Android 12+ VMAF-70 quality floor inflation to `1344 kbps` / `240.5 MB` despite a `100 MB` target).
+  - Added CBR-capable encoder prioritization (`supportsCbr` via `EncoderCapabilities.isBitrateModeSupported(BITRATE_MODE_CBR)`), extended the 6-second pre-flight probe (`probeEncoderAndStart`) with watchdog timeouts across `HW HEVC → HW H.264 → SW H.264 CBR → SW HEVC CBR`, capped aggressive low-bitrate (`< 750 kbps`) frame rates to `24 fps`, and surfaced explicit `[CBR]`/`[VBR]` mode tags inside `encoderInfo` logs.
+- **Queue Tab Live Progress Sync (`App`, `EditorView`, `nativeBridge`, `WorkKitForegroundService`)**:
+  - Assigned a single stable `taskId` up front instead of swapping `cmp_`/`tr_` queue IDs mid-flight, added chunked staging progress (`1%–8%`) when picking videos from Gallery, emitted pre-flight probe progress (`2%–8%`) from native service, and added 750ms `getDownloadTaskState` polling with monotonic progress updates so the **Queue** tab and Home badges never stay stuck at `0%`.
+
 ## [1.1.5] - 2026-12-13
 
 ### Added
