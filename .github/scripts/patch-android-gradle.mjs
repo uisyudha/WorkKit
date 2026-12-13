@@ -111,6 +111,15 @@ if (!gradle.includes('dev.ffmpegkit-maintained:ffmpeg-kit-full-gpl')) {
   }
 }
 
+const jsEngineDep = '    implementation "androidx.javascriptengine:javascriptengine:1.0.0"';
+if (!gradle.includes('androidx.javascriptengine:javascriptengine')) {
+  if (/dependencies\s*\{/.test(gradle)) {
+    gradle = gradle.replace(/(dependencies\s*\{)/, `$1\n${jsEngineDep}`);
+  } else {
+    gradle += `\n\ndependencies {\n${jsEngineDep}\n}\n`;
+  }
+}
+
 if (process.env.USE_CUSTOM_KEYSTORE === 'true') {
   const signingBlock = [
     '    signingConfigs {',
@@ -187,6 +196,7 @@ chaquopy {
             install "websockets"
             install "pycryptodomex"
             install "yt-dlp"
+            install "yt-dlp-ejs"
         }
     }
 }

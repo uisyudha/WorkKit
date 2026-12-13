@@ -2,6 +2,13 @@
 
 All notable changes to **WorkKit / WorkBench** are documented in this file.
 
+## [1.1.9] - 2026-12-13
+
+### Fixed
+- **Full-Speed VideoGrab Downloads via Native Android V8 JS Solver & Parallel Bounded HTTP Range Downloader (`WorkKitJsBridge`, `WorkKitForegroundService`, `videograb_extractor.py`, `patch-android-gradle.mjs`)**:
+  - **Root Cause 1 (Unsolved YouTube `n`-Challenge Throttling ~30–50 KB/s):** Chaquopy Python lacked a JavaScript runtime required by `yt-dlp-ejs`, leaving `n`-challenge parameters unsolved on `tv` / `web` streams while `android_vr` / `android` / `ios` hit PO-Token/403 walls in `yt-dlp 2026.12.12`. Added **`WorkKitJsBridge`** (using headless **`androidx.javascriptengine:javascriptengine:1.0.0`** V8 isolate with `ParcelFileDescriptor` payload streaming and an isolated `WebView` Blob-Worker fallback) wired to a custom **`AndroidWebV8JCP(EJSBaseJCP)`** provider inside `videograb_extractor.py` + `yt-dlp-ejs`.
+  - **Root Cause 2 (PO-Token-Gated Client Order & Single-Connection >10 MB CDN Throttle):** Reordered `_YT_CLIENT_PROFILES` to prioritize `tv_samsung`, `visionos`, `tv`, `tv_downgraded`, and `ios_producer` ahead of `android_vr`/`android`/`ios`. Added a direct-extraction fast path returning `n`/`sig`-decrypted URLs to Java **`WorkKitForegroundService`**, which downloads via **4 concurrent `HttpURLConnection` workers requesting bounded `2 MB` `Range` chunks** into `RandomAccessFile` (eliminating YouTube's >10 MB single-stream throttle cliff and Python GIL bottleneck), with `2 MB` `http_chunk_size` + `4` concurrent fragments on the `yt-dlp` fallback path.
+
 ## [1.1.8] - 2026-12-13
 
 ### Added

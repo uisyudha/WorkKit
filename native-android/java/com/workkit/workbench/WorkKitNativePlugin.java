@@ -143,9 +143,11 @@ public class WorkKitNativePlugin extends Plugin {
         }
         executor.execute(() -> {
             try {
-                Python py = WorkKitForegroundService.ensurePython(getContext());
+                final Context appCtx = getContext().getApplicationContext();
+                Python py = WorkKitForegroundService.ensurePython(appCtx);
                 PyObject mod = py.getModule("videograb_extractor");
-                String rawJson = mod.callAttr("inspect_url", url.trim()).toString();
+                Object jsBridge = new WorkKitForegroundService.JsEvalBridge(appCtx);
+                String rawJson = mod.callAttr("inspect_url", url.trim(), jsBridge).toString();
                 JSObject parsed = new JSObject(rawJson);
                 if (!parsed.optBoolean("ok", false)) {
                     call.reject(parsed.optString("error", "Failed to inspect URL"));

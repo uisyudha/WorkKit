@@ -1,11 +1,97 @@
 import json
 import mimetypes
 import os
+import threading
 import certifi
 import yt_dlp
 
 os.environ["SSL_CERT_FILE"] = certifi.where()
 os.environ["REQUESTS_CA_BUNDLE"] = certifi.where()
+
+_JS_EVAL_LOCK = threading.Lock()
+_DEFAULT_JS_EVALUATOR = None
+_THREAD_JS_EVALUATOR = threading.local()
+
+_YT_CLIENT_PROFILES = [
+    {"youtube": {"player_client": ["tv_samsung"]}},
+    {"youtube": {"player_client": ["visionos"]}},
+    {"youtube": {"player_client": ["tv"]}},
+    {"youtube": {"player_client": ["tv_downgraded"]}},
+    {"youtube": {"player_client": ["ios_producer"]}},
+    {},
+    {"youtube": {"player_client": ["web_safari"]}},
+    {"youtube": {"player_client": ["web_embedded"]}},
+    {"youtube": {"player_client": ["mweb"]}},
+    {"youtube": {"player_client": ["android_vr"]}},
+    {"youtube": {"player_client": ["android"]}},
+    {"youtube": {"player_client": ["ios"]}},
+]
+
+
+def _get_active_js_evaluator():
+    ev = getattr(_THREAD_JS_EVALUATOR, "fn", None)
+    if ev is not None:
+        return ev
+    return _DEFAULT_JS_EVALUATOR
+
+
+def _set_active_js_evaluator(bridge_obj):
+    global _DEFAULT_JS_EVALUATOR
+    prev_thread = getattr(_THREAD_JS_EVALUATOR, "fn", None)
+    with _JS_EVAL_LOCK:
+        prev_default = _DEFAULT_JS_EVALUATOR
+        fn = None
+        if bridge_obj is not None and hasattr(bridge_obj, "evalJs"):
+            fn = bridge_obj.evalJs
+        _THREAD_JS_EVALUATOR.fn = fn
+        if fn is not None:
+            _DEFAULT_JS_EVALUATOR = fn
+    return prev_thread, prev_default
+
+
+def _restore_active_js_evaluator(prev_state):
+    global _DEFAULT_JS_EVALUATOR
+    prev_thread, prev_default = prev_state
+    _THREAD_JS_EVALUATOR.fn = prev_thread
+    with _JS_EVAL_LOCK:
+        _DEFAULT_JS_EVALUATOR = prev_default
+
+
+try:
+    from yt_dlp.extractor.youtube.jsc._builtin.ejs import EJSBaseJCP
+    from yt_dlp.extractor.youtube.jsc.provider import (
+        JsChallengeProviderError,
+        register_preference,
+        register_provider,
+    )
+
+    @register_provider
+    class AndroidWebV8JCP(EJSBaseJCP):
+        PROVIDER_NAME = "android_v8"
+        JS_RUNTIME_NAME = "android_v8"
+
+        @property
+        def runtime_info(self):
+            return None
+
+        def is_available(self, /) -> bool:
+            return _get_active_js_evaluator() is not None and self._available
+
+        def _run_js_runtime(self, stdin: str, /) -> str:
+            evaluator = _get_active_js_evaluator()
+            if evaluator is None:
+                raise JsChallengeProviderError("Android V8 JS evaluator is not attached")
+            try:
+                out = evaluator(stdin)
+                return str(out or "").strip()
+            except Exception as exc:
+                raise JsChallengeProviderError(f"Android V8 JS eval failed: {exc}") from exc
+
+    @register_preference(AndroidWebV8JCP)
+    def _android_v8_preference(provider, requests) -> int:
+        return 950
+except Exception:
+    pass
 
 
 def _safe_filename(title: str) -> str:
@@ -140,9 +226,8 @@ def _pick_dash_pair(formats: list, max_h: int, preferred_v_id: str = ""):
         is_h264 = 1 if ("avc" in vcodec or "h264" in vcodec) else 0
         is_exact = 1 if h == max_h else 0
         is_pref = 1 if (preferred_v_id and str(f.get("format_id") or "") == str(preferred_v_id)) else 0
-        # If picking from <= max_h, prefer higher resolution closer to max_h; otherwise smallest above max_h
         height_score = h if under_or_equal else -h
-        return (is_exact, height_score, is_h264, is_pref, f.get("tbr") or 0)
+        return (is_pref, is_exact, height_score, is_h264, f.get("tbr") or 0)
 
     chosen_pool.sort(key=video_rank, reverse=True)
     audio_pool.sort(key=lambda x: (1 if "mp4a" in (x.get("acodec") or "").lower() else 0, x.get("abr") or x.get("tbr") or 0), reverse=True)
@@ -166,7 +251,6 @@ def _build_format_options(all_formats: list, duration_sec) -> list:
         if ext in ("m4a", "mp4") and size_bytes and size_bytes > best_audio_size:
             best_audio_size = size_bytes
 
-        # Present audio neatly in kbps buckets
         bucket_abr = abr if abr > 0 else 128
         key = (ext, bucket_abr)
         prev = audio_options_map.get(key)
@@ -288,27 +372,14 @@ def _build_format_options(all_formats: list, duration_sec) -> list:
     return cleaned
 
 
-def _collect_direct_candidates(url: str, mode: str, quality: str, preferred_format_id: str = "") -> list:
+def _collect_direct_candidates(url: str, mode: str, quality: str, preferred_format_id: str = "", max_profiles: int = 8) -> list:
     """Collect distinct direct HTTPS progressive & DASH pairs across multiple YouTube clients."""
     max_h = _max_height_from_quality(quality)
     min_h = max(100, int(max_h * 0.85))
-    client_profiles = [
-        {"youtube": {"player_client": ["android_vr"]}},
-        {"youtube": {"player_client": ["android"]}},
-        {"youtube": {"player_client": ["ios"]}},
-        {"youtube": {"player_client": ["mediaconnect"]}},
-        {"youtube": {"player_client": ["tv_simply"]}},
-        {"youtube": {"player_client": ["web_safari"]}},
-        {"youtube": {"player_client": ["web_embedded"]}},
-        {"youtube": {"player_client": ["tv"]}},
-        {"youtube": {"player_client": ["mweb"]}},
-        {},
-    ]
-
     candidates = []
     seen_urls = set()
 
-    for ex_args in client_profiles:
+    for ex_args in _YT_CLIENT_PROFILES[:max_profiles]:
         opts = {
             "quiet": True,
             "no_warnings": True,
@@ -325,11 +396,15 @@ def _collect_direct_candidates(url: str, mode: str, quality: str, preferred_form
                 info = ydl.extract_info(url, download=False)
                 if not info:
                     continue
+                is_youtube = "youtube" in (info.get("extractor_key") or "").lower()
                 formats = info.get("formats") or []
                 base_headers = info.get("http_headers") or {}
                 title = info.get("title") or "WorkKit Media"
                 vid_id = info.get("id") or "media"
                 safe_title = _safe_filename(title)
+
+                if not formats and _is_direct_https_format(info):
+                    formats = [info]
 
                 if mode == "mp3":
                     audio_fmts = [
@@ -338,6 +413,12 @@ def _collect_direct_candidates(url: str, mode: str, quality: str, preferred_form
                         and (f.get("acodec") or "none") != "none"
                         and (f.get("vcodec") or "none") == "none"
                     ]
+                    if not audio_fmts:
+                        audio_fmts = [
+                            f for f in formats
+                            if _is_direct_https_format(f)
+                            and (f.get("acodec") or "none") != "none"
+                        ]
                     audio_fmts.sort(
                         key=lambda x: (
                             1 if preferred_format_id and str(x.get("format_id") or "") == preferred_format_id else 0,
@@ -354,12 +435,20 @@ def _collect_direct_candidates(url: str, mode: str, quality: str, preferred_form
                             filename = f"{safe_title}_{vid_id}.{ext}"
                             candidates.append({
                                 "type": "progressive",
+                                "formatId": str(af.get("format_id") or ""),
                                 "streamUrl": u,
                                 "headers": af.get("http_headers") or base_headers,
                                 "filename": filename,
                                 "title": title,
                                 "mimeType": _guess_mime(filename, mode),
+                                "contentLength": int(af.get("filesize") or af.get("filesize_approx") or 0),
                             })
+                    if not is_youtube or (
+                        preferred_format_id and any(c.get("formatId") == preferred_format_id for c in candidates)
+                    ):
+                        break
+                    if len(candidates) >= 2 and not preferred_format_id:
+                        break
                     continue
 
                 prog_fmts = [
@@ -380,11 +469,13 @@ def _collect_direct_candidates(url: str, mode: str, quality: str, preferred_form
                         filename = f"{safe_title}_{vid_id}.{ext}"
                         candidates.append({
                             "type": "progressive",
+                            "formatId": str(pf.get("format_id") or ""),
                             "streamUrl": u,
                             "headers": pf.get("http_headers") or base_headers,
                             "filename": filename,
                             "title": title,
                             "mimeType": _guess_mime(filename, mode),
+                            "contentLength": int(pf.get("filesize") or pf.get("filesize_approx") or 0),
                         })
 
                 pair = _pick_dash_pair(formats, max_h, preferred_format_id)
@@ -398,6 +489,7 @@ def _collect_direct_candidates(url: str, mode: str, quality: str, preferred_form
                         filename = f"{safe_title}_{vid_id}.mp4"
                         candidates.append({
                             "type": "dash_pair",
+                            "formatId": str(vf.get("format_id") or ""),
                             "videoUrl": vu,
                             "videoHeaders": vf.get("http_headers") or base_headers,
                             "audioUrl": au,
@@ -419,14 +511,16 @@ def _collect_direct_candidates(url: str, mode: str, quality: str, preferred_form
                         filename = f"{safe_title}_{vid_id}.{ext}"
                         candidates.append({
                             "type": "progressive",
+                            "formatId": str(pf.get("format_id") or ""),
                             "streamUrl": u,
                             "headers": pf.get("http_headers") or base_headers,
                             "filename": filename,
                             "title": title,
                             "mimeType": _guess_mime(filename, mode),
+                            "contentLength": int(pf.get("filesize") or pf.get("filesize_approx") or 0),
                         })
 
-                if len(candidates) >= 16:
+                if not is_youtube or len(candidates) >= 4:
                     break
         except Exception:
             continue
@@ -434,73 +528,78 @@ def _collect_direct_candidates(url: str, mode: str, quality: str, preferred_form
     return candidates
 
 
-def inspect_url(url: str) -> str:
-    client_profiles = [
-        {"youtube": {"player_client": ["android_vr"]}},
-        {"youtube": {"player_client": ["android"]}},
-        {"youtube": {"player_client": ["ios"]}},
-        {"youtube": {"player_client": ["tv_simply"]}},
-        {"youtube": {"player_client": ["web_safari"]}},
-        {},
-    ]
+def inspect_url(url: str, js_bridge=None) -> str:
+    prev_js = _set_active_js_evaluator(js_bridge)
     last_err = "No media metadata found"
     merged_info = None
     all_formats = []
 
-    for ex_args in client_profiles:
-        opts = {
-            "quiet": True,
-            "no_warnings": True,
-            "noplaylist": True,
-            "skip_download": True,
-            "cachedir": False,
-            "socket_timeout": 15,
-        }
-        if ex_args:
-            opts["extractor_args"] = ex_args
-        try:
-            with yt_dlp.YoutubeDL(opts) as ydl:
-                info = ydl.extract_info(url, download=False)
-                if not info:
-                    continue
-                if merged_info is None:
-                    merged_info = info
-                fmts = info.get("formats") or []
-                if fmts:
-                    all_formats.extend(fmts)
-                elif info.get("url"):
-                    all_formats.append(info)
-
-                vid_heights = {int(f.get("height") or 0) for f in all_formats if (f.get("vcodec") or "none") != "none" and (f.get("height") or 0) > 0}
-                has_audio = any((f.get("acodec") or "none") != "none" and (f.get("vcodec") or "none") == "none" for f in all_formats)
-                if len(vid_heights) >= 2 and has_audio:
-                    break
-        except Exception as exc:
-            last_err = str(exc)
-
-    if merged_info is not None:
-        title = merged_info.get("title") or "WorkKit Media"
-        uploader = merged_info.get("uploader") or merged_info.get("channel") or merged_info.get("extractor_key") or "Media"
-        ext = merged_info.get("ext") or "mp4"
-        duration = merged_info.get("duration")
-        filesize = merged_info.get("filesize") or merged_info.get("filesize_approx")
-        options = _build_format_options(all_formats, duration)
-
-        return json.dumps(
-            {
-                "ok": True,
-                "title": title,
-                "author": uploader,
-                "duration": duration,
-                "ext": ext,
-                "contentLength": int(filesize) if filesize else None,
-                "extractor": merged_info.get("extractor_key") or "generic",
-                "filename": _safe_filename(title),
-                "formats": options,
+    try:
+        for ex_args in _YT_CLIENT_PROFILES[:8]:
+            opts = {
+                "quiet": True,
+                "no_warnings": True,
+                "noplaylist": True,
+                "skip_download": True,
+                "cachedir": False,
+                "socket_timeout": 15,
             }
-        )
+            if ex_args:
+                opts["extractor_args"] = ex_args
+            try:
+                with yt_dlp.YoutubeDL(opts) as ydl:
+                    info = ydl.extract_info(url, download=False)
+                    if not info:
+                        continue
+                    if merged_info is None:
+                        merged_info = info
+                    fmts = info.get("formats") or []
+                    if fmts:
+                        all_formats.extend(fmts)
+                    elif info.get("url"):
+                        all_formats.append(info)
 
-    return json.dumps({"ok": False, "error": last_err})
+                    is_youtube = "youtube" in (info.get("extractor_key") or "").lower()
+                    if not is_youtube:
+                        break
+
+                    vid_heights = {int(f.get("height") or 0) for f in all_formats if (f.get("vcodec") or "none") != "none" and (f.get("height") or 0) > 0}
+                    has_direct_audio = any(
+                        _is_direct_https_format(f)
+                        and (f.get("acodec") or "none") != "none"
+                        and (f.get("vcodec") or "none") == "none"
+                        for f in all_formats
+                    )
+                    if len(vid_heights) >= 2 and has_direct_audio:
+                        break
+            except Exception as exc:
+                last_err = str(exc)
+
+        if merged_info is not None:
+            title = merged_info.get("title") or "WorkKit Media"
+            uploader = merged_info.get("uploader") or merged_info.get("channel") or merged_info.get("extractor_key") or "Media"
+            ext = merged_info.get("ext") or "mp4"
+            duration = merged_info.get("duration")
+            filesize = merged_info.get("filesize") or merged_info.get("filesize_approx")
+            options = _build_format_options(all_formats, duration)
+
+            return json.dumps(
+                {
+                    "ok": True,
+                    "title": title,
+                    "author": uploader,
+                    "duration": duration,
+                    "ext": ext,
+                    "contentLength": int(filesize) if filesize else None,
+                    "extractor": merged_info.get("extractor_key") or "generic",
+                    "filename": _safe_filename(title),
+                    "formats": options,
+                }
+            )
+
+        return json.dumps({"ok": False, "error": last_err})
+    finally:
+        _restore_active_js_evaluator(prev_js)
 
 
 def _download_with_ytdlp_opts(url: str, opts: dict):
@@ -519,7 +618,7 @@ def _download_with_ytdlp_opts(url: str, opts: dict):
         return info, filepath
 
 
-def download_media(
+def download_media_ytdlp(
     url: str,
     output_dir: str,
     mode: str = "mp4",
@@ -528,7 +627,30 @@ def download_media(
     task_id: str = "",
     preferred_format_id: str = "",
 ) -> str:
+    return download_media(
+        url,
+        output_dir,
+        mode=mode,
+        quality=quality,
+        callback=callback,
+        task_id=task_id,
+        preferred_format_id=preferred_format_id,
+        allow_native_direct=False,
+    )
+
+
+def download_media(
+    url: str,
+    output_dir: str,
+    mode: str = "mp4",
+    quality: str = "1080p",
+    callback=None,
+    task_id: str = "",
+    preferred_format_id: str = "",
+    allow_native_direct: bool = True,
+) -> str:
     os.makedirs(output_dir, exist_ok=True)
+    prev_js = _set_active_js_evaluator(callback)
     last_pct = [-1]
     last_bytes = [0]
     stage_offset = [0]
@@ -571,166 +693,31 @@ def download_media(
             except Exception:
                 pass
 
-    if mode == "mp3":
-        client_profiles = [
-            {"youtube": {"player_client": ["android_vr"]}},
-            {"youtube": {"player_client": ["android"]}},
-            {"youtube": {"player_client": ["ios"]}},
-            {"youtube": {"player_client": ["mediaconnect"]}},
-            {"youtube": {"player_client": ["tv_simply"]}},
-            {"youtube": {"player_client": ["tv"]}},
-            {"youtube": {"player_client": ["web_safari"]}},
-            {},
-        ]
-    else:
-        client_profiles = [
-            {"youtube": {"player_client": ["android_vr"]}},
-            {"youtube": {"player_client": ["android"]}},
-            {"youtube": {"player_client": ["ios"]}},
-            {"youtube": {"player_client": ["mediaconnect"]}},
-            {"youtube": {"player_client": ["tv_simply"]}},
-            {"youtube": {"player_client": ["web_safari"]}},
-            {"youtube": {"player_client": ["web_embedded"]}},
-            {"youtube": {"player_client": ["tv"]}},
-            {"youtube": {"player_client": ["mweb"]}},
-            {},
-        ]
-
-    strict_fmt = _format_selector(mode, quality, preferred_format_id, strict_height=True)
-    max_h = _max_height_from_quality(quality)
-    last_error = "Extraction failed"
-
-    for ex_args in client_profiles:
+    try:
         if _is_cancelled():
             return json.dumps({"ok": False, "cancelled": True, "error": "Dibatalkan oleh pengguna"})
-        stage_offset[0] = 0
-        stage_span[0] = 100
-        opts = {
-            "quiet": True,
-            "no_warnings": True,
-            "noplaylist": True,
-            "cachedir": False,
-            "socket_timeout": 15,
-            "buffersize": 65536,
-            "format": strict_fmt,
-            "restrictfilenames": True,
-            "retries": 2,
-            "fragment_retries": 2,
-            "extractor_retries": 2,
-            "outtmpl": os.path.join(output_dir, "%(title).50B_%(id)s.%(ext)s"),
-            "progress_hooks": [progress_hook],
-        }
-        if ex_args:
-            opts["extractor_args"] = ex_args
 
-        try:
-            info, filepath = _download_with_ytdlp_opts(url, opts)
-            if info and filepath:
-                filename = os.path.basename(filepath)
-                return json.dumps(
-                    {
-                        "ok": True,
-                        "needsMux": False,
-                        "filePath": filepath,
-                        "filename": filename,
-                        "title": info.get("title") or filename,
-                        "sizeBytes": os.path.getsize(filepath),
-                        "mimeType": _guess_mime(filename, mode),
-                    }
-                )
-        except Exception as exc:
-            if _is_cancelled() or "DOWNLOAD_CANCELLED" in str(exc):
-                return json.dumps({"ok": False, "cancelled": True, "error": "Dibatalkan oleh pengguna"})
-            last_error = str(exc)
+        # Fast-path: extract direct HTTPS URL (with Android V8 n/sig challenge solved) so Java
+        # can download via multi-connection 2 MB bounded HTTP Range requests instead of single-socket Python.
+        if allow_native_direct:
+            direct_candidates = _collect_direct_candidates(url, mode, quality, preferred_format_id, max_profiles=5)
+            if direct_candidates:
+                if preferred_format_id:
+                    exact = [c for c in direct_candidates if c.get("formatId") == preferred_format_id]
+                    if exact:
+                        direct_candidates = exact + [c for c in direct_candidates if c not in exact]
+                return json.dumps({
+                    "ok": True,
+                    "needsNativeDownload": True,
+                    "candidate": direct_candidates[0],
+                    "alternateCandidates": direct_candidates[1:3],
+                })
 
-        if mode != "mp3":
-            try:
-                probe_opts = {
-                    "quiet": True,
-                    "no_warnings": True,
-                    "noplaylist": True,
-                    "skip_download": True,
-                    "cachedir": False,
-                    "socket_timeout": 15,
-                }
-                if ex_args:
-                    probe_opts["extractor_args"] = ex_args
+        strict_fmt = _format_selector(mode, quality, preferred_format_id, strict_height=True)
+        max_h = _max_height_from_quality(quality)
+        last_error = "Extraction failed"
 
-                with yt_dlp.YoutubeDL(probe_opts) as ydl:
-                    info = ydl.extract_info(url, download=False)
-                pair = _pick_dash_pair((info or {}).get("formats") or [], max_h, preferred_format_id) if info else None
-                if pair:
-                    vf, af = pair
-                    v_id = vf.get("format_id")
-                    a_id = af.get("format_id")
-                    if v_id and a_id:
-                        safe_title = _safe_filename(info.get("title") or "WorkKit_Video")
-                        vid_id = info.get("id") or "media"
-                        v_tpl = os.path.join(output_dir, f"{safe_title}_{vid_id}.part_video.%(ext)s")
-                        a_tpl = os.path.join(output_dir, f"{safe_title}_{vid_id}.part_audio.%(ext)s")
-
-                        stage_offset[0] = 0
-                        stage_span[0] = 75
-                        v_opts = {
-                            "quiet": True,
-                            "no_warnings": True,
-                            "noplaylist": True,
-                            "cachedir": False,
-                            "format": str(v_id),
-                            "socket_timeout": 15,
-                            "buffersize": 65536,
-                            "retries": 2,
-                            "outtmpl": v_tpl,
-                            "progress_hooks": [progress_hook],
-                        }
-                        if ex_args:
-                            v_opts["extractor_args"] = ex_args
-                        _, v_path = _download_with_ytdlp_opts(url, v_opts)
-
-                        if v_path and os.path.exists(v_path):
-                            stage_offset[0] = 75
-                            stage_span[0] = 24
-                            a_opts = {
-                                "quiet": True,
-                                "no_warnings": True,
-                                "noplaylist": True,
-                                "cachedir": False,
-                                "format": str(a_id),
-                                "socket_timeout": 15,
-                                "buffersize": 65536,
-                                "retries": 2,
-                                "outtmpl": a_tpl,
-                                "progress_hooks": [progress_hook],
-                            }
-                            if ex_args:
-                                a_opts["extractor_args"] = ex_args
-                            _, a_path = _download_with_ytdlp_opts(url, a_opts)
-
-                            if a_path and os.path.exists(a_path):
-                                return json.dumps(
-                                    {
-                                        "ok": True,
-                                        "needsMux": True,
-                                        "videoPath": v_path,
-                                        "audioPath": a_path,
-                                        "filename": f"{safe_title}_{vid_id}.mp4",
-                                        "title": info.get("title") or safe_title,
-                                        "mimeType": "video/mp4",
-                                    }
-                                )
-                            try:
-                                os.remove(v_path)
-                            except Exception:
-                                pass
-            except Exception as exc:
-                if _is_cancelled() or "DOWNLOAD_CANCELLED" in str(exc):
-                    return json.dumps({"ok": False, "cancelled": True, "error": "Dibatalkan oleh pengguna"})
-                last_error = str(exc)
-
-    # Final fallback: try relaxed single-file muxed download (with audio) if strict resolution + DASH mux failed
-    if mode != "mp3":
-        relaxed_fmt = _format_selector(mode, quality, "", strict_height=False)
-        for ex_args in client_profiles[:4]:
+        for ex_args in _YT_CLIENT_PROFILES:
             if _is_cancelled():
                 return json.dumps({"ok": False, "cancelled": True, "error": "Dibatalkan oleh pengguna"})
             stage_offset[0] = 0
@@ -741,8 +728,10 @@ def download_media(
                 "noplaylist": True,
                 "cachedir": False,
                 "socket_timeout": 15,
-                "buffersize": 65536,
-                "format": relaxed_fmt,
+                "buffersize": 131072,
+                "http_chunk_size": 2097152,
+                "concurrent_fragment_downloads": 4,
+                "format": strict_fmt,
                 "restrictfilenames": True,
                 "retries": 2,
                 "fragment_retries": 2,
@@ -752,6 +741,7 @@ def download_media(
             }
             if ex_args:
                 opts["extractor_args"] = ex_args
+
             try:
                 info, filepath = _download_with_ytdlp_opts(url, opts)
                 if info and filepath:
@@ -772,11 +762,147 @@ def download_media(
                     return json.dumps({"ok": False, "cancelled": True, "error": "Dibatalkan oleh pengguna"})
                 last_error = str(exc)
 
-    if _is_cancelled():
-        return json.dumps({"ok": False, "cancelled": True, "error": "Dibatalkan oleh pengguna"})
+            if mode != "mp3":
+                try:
+                    probe_opts = {
+                        "quiet": True,
+                        "no_warnings": True,
+                        "noplaylist": True,
+                        "skip_download": True,
+                        "cachedir": False,
+                        "socket_timeout": 15,
+                    }
+                    if ex_args:
+                        probe_opts["extractor_args"] = ex_args
 
-    candidates = _collect_direct_candidates(url, mode, quality, preferred_format_id)
-    payload = {"ok": False, "error": last_error}
-    if candidates:
-        payload["fallbackCandidates"] = candidates
-    return json.dumps(payload)
+                    with yt_dlp.YoutubeDL(probe_opts) as ydl:
+                        info = ydl.extract_info(url, download=False)
+                    pair = _pick_dash_pair((info or {}).get("formats") or [], max_h, preferred_format_id) if info else None
+                    if pair:
+                        vf, af = pair
+                        v_id = vf.get("format_id")
+                        a_id = af.get("format_id")
+                        if v_id and a_id:
+                            safe_title = _safe_filename(info.get("title") or "WorkKit_Video")
+                            vid_id = info.get("id") or "media"
+                            v_tpl = os.path.join(output_dir, f"{safe_title}_{vid_id}.part_video.%(ext)s")
+                            a_tpl = os.path.join(output_dir, f"{safe_title}_{vid_id}.part_audio.%(ext)s")
+
+                            stage_offset[0] = 0
+                            stage_span[0] = 75
+                            v_opts = {
+                                "quiet": True,
+                                "no_warnings": True,
+                                "noplaylist": True,
+                                "cachedir": False,
+                                "format": str(v_id),
+                                "socket_timeout": 15,
+                                "buffersize": 131072,
+                                "http_chunk_size": 2097152,
+                                "concurrent_fragment_downloads": 4,
+                                "retries": 2,
+                                "outtmpl": v_tpl,
+                                "progress_hooks": [progress_hook],
+                            }
+                            if ex_args:
+                                v_opts["extractor_args"] = ex_args
+                            _, v_path = _download_with_ytdlp_opts(url, v_opts)
+
+                            if v_path and os.path.exists(v_path):
+                                stage_offset[0] = 75
+                                stage_span[0] = 24
+                                a_opts = {
+                                    "quiet": True,
+                                    "no_warnings": True,
+                                    "noplaylist": True,
+                                    "cachedir": False,
+                                    "format": str(a_id),
+                                    "socket_timeout": 15,
+                                    "buffersize": 131072,
+                                    "http_chunk_size": 2097152,
+                                    "concurrent_fragment_downloads": 4,
+                                    "retries": 2,
+                                    "outtmpl": a_tpl,
+                                    "progress_hooks": [progress_hook],
+                                }
+                                if ex_args:
+                                    a_opts["extractor_args"] = ex_args
+                                _, a_path = _download_with_ytdlp_opts(url, a_opts)
+
+                                if a_path and os.path.exists(a_path):
+                                    return json.dumps(
+                                        {
+                                            "ok": True,
+                                            "needsMux": True,
+                                            "videoPath": v_path,
+                                            "audioPath": a_path,
+                                            "filename": f"{safe_title}_{vid_id}.mp4",
+                                            "title": info.get("title") or safe_title,
+                                            "mimeType": "video/mp4",
+                                        }
+                                    )
+                                try:
+                                    os.remove(v_path)
+                                except Exception:
+                                    pass
+                except Exception as exc:
+                    if _is_cancelled() or "DOWNLOAD_CANCELLED" in str(exc):
+                        return json.dumps({"ok": False, "cancelled": True, "error": "Dibatalkan oleh pengguna"})
+                    last_error = str(exc)
+
+        if mode != "mp3":
+            relaxed_fmt = _format_selector(mode, quality, "", strict_height=False)
+            for ex_args in _YT_CLIENT_PROFILES[:4]:
+                if _is_cancelled():
+                    return json.dumps({"ok": False, "cancelled": True, "error": "Dibatalkan oleh pengguna"})
+                stage_offset[0] = 0
+                stage_span[0] = 100
+                opts = {
+                    "quiet": True,
+                    "no_warnings": True,
+                    "noplaylist": True,
+                    "cachedir": False,
+                    "socket_timeout": 15,
+                    "buffersize": 131072,
+                    "http_chunk_size": 2097152,
+                    "concurrent_fragment_downloads": 4,
+                    "format": relaxed_fmt,
+                    "restrictfilenames": True,
+                    "retries": 2,
+                    "fragment_retries": 2,
+                    "extractor_retries": 2,
+                    "outtmpl": os.path.join(output_dir, "%(title).50B_%(id)s.%(ext)s"),
+                    "progress_hooks": [progress_hook],
+                }
+                if ex_args:
+                    opts["extractor_args"] = ex_args
+                try:
+                    info, filepath = _download_with_ytdlp_opts(url, opts)
+                    if info and filepath:
+                        filename = os.path.basename(filepath)
+                        return json.dumps(
+                            {
+                                "ok": True,
+                                "needsMux": False,
+                                "filePath": filepath,
+                                "filename": filename,
+                                "title": info.get("title") or filename,
+                                "sizeBytes": os.path.getsize(filepath),
+                                "mimeType": _guess_mime(filename, mode),
+                            }
+                        )
+                except Exception as exc:
+                    if _is_cancelled() or "DOWNLOAD_CANCELLED" in str(exc):
+                        return json.dumps({"ok": False, "cancelled": True, "error": "Dibatalkan oleh pengguna"})
+                    last_error = str(exc)
+
+        if _is_cancelled():
+            return json.dumps({"ok": False, "cancelled": True, "error": "Dibatalkan oleh pengguna"})
+
+        candidates = _collect_direct_candidates(url, mode, quality, preferred_format_id)
+        payload = {"ok": False, "error": last_error}
+        if candidates:
+            payload["fallbackCandidates"] = candidates
+        return json.dumps(payload)
+    finally:
+        _restore_active_js_evaluator(prev_js)

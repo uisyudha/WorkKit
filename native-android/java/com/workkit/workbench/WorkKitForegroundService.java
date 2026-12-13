@@ -64,6 +64,7 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.RandomAccessFile;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.ByteBuffer;
@@ -73,12 +74,16 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -144,7 +149,7 @@ public class WorkKitForegroundService extends Service {
     private static final Map<String, DownloadCallback> taskCallbacks = new ConcurrentHashMap<>();
     private static final Set<String> cancelledTaskIds = ConcurrentHashMap.newKeySet();
     private static final Map<String, Long> activeFfmpegSessionIds = new ConcurrentHashMap<>();
-    private static final Map<String, HttpURLConnection> activeHttpConnections = new ConcurrentHashMap<>();
+    private static final Map<String, Set<HttpURLConnection>> activeHttpConnections = new ConcurrentHashMap<>();
     private static final AtomicInteger activeJobs = new AtomicInteger(0);
     private static volatile long lastNotifyMs = 0L;
 
@@ -170,6 +175,21 @@ public class WorkKitForegroundService extends Service {
         return taskId != null && !taskId.isEmpty() && cancelledTaskIds.contains(taskId);
     }
 
+    private static void registerHttpConnection(String taskId, HttpURLConnection conn) {
+        if (taskId == null || taskId.isEmpty() || conn == null) return;
+        activeHttpConnections
+            .computeIfAbsent(taskId, k -> ConcurrentHashMap.newKeySet())
+            .add(conn);
+    }
+
+    private static void unregisterHttpConnection(String taskId, HttpURLConnection conn) {
+        if (taskId == null || taskId.isEmpty() || conn == null) return;
+        Set<HttpURLConnection> set = activeHttpConnections.get(taskId);
+        if (set != null) {
+            set.remove(conn);
+        }
+    }
+
     public static void cancelTask(Context ctx, String taskId) {
         if (taskId == null || taskId.isEmpty()) return;
         cancelledTaskIds.add(taskId);
@@ -182,12 +202,15 @@ public class WorkKitForegroundService extends Service {
             }
         }
 
-        final HttpURLConnection activeConn = activeHttpConnections.remove(taskId);
-        if (activeConn != null) {
+        final Set<HttpURLConnection> activeConns = activeHttpConnections.remove(taskId);
+        if (activeConns != null && !activeConns.isEmpty()) {
+            final List<HttpURLConnection> copy = new ArrayList<>(activeConns);
             new Thread(() -> {
-                try {
-                    activeConn.disconnect();
-                } catch (Throwable ignored) {
+                for (HttpURLConnection conn : copy) {
+                    try {
+                        conn.disconnect();
+                    } catch (Throwable ignored) {
+                    }
                 }
             }).start();
         }
@@ -453,6 +476,135 @@ public class WorkKitForegroundService extends Service {
             JSONObject json = new JSONObject(rawJson);
             if (json.optBoolean("cancelled", false)) {
                 throw new InterruptedException("Dibatalkan oleh pengguna");
+            }
+
+            if (json.optBoolean("ok", false) && json.optBoolean("needsNativeDownload", false)) {
+                List<JSONObject> fastList = new ArrayList<>();
+                JSONObject primaryCand = json.optJSONObject("candidate");
+                if (primaryCand != null) {
+                    fastList.add(primaryCand);
+                }
+                JSONArray altArr = json.optJSONArray("alternateCandidates");
+                if (altArr != null) {
+                    for (int i = 0; i < altArr.length(); i++) {
+                        JSONObject alt = altArr.optJSONObject(i);
+                        if (alt != null) {
+                            fastList.add(alt);
+                        }
+                    }
+                }
+
+                for (JSONObject cand : fastList) {
+                    if (isTaskCancelled(taskId)) {
+                        throw new InterruptedException("Dibatalkan oleh pengguna");
+                    }
+                    String candType = cand.optString("type", "progressive");
+                    String filename = cand.optString("filename", "workkit_media.mp4")
+                        .replaceAll("[^a-zA-Z0-9._-]", "_");
+                    String mimeType = cand.optString("mimeType", "video/mp4");
+                    String resolvedTitle = cand.optString("title", filename);
+                    long hintSize = cand.optLong("contentLength", 0L);
+
+                    File outFile = new File(stagingDir, filename);
+                    File tmpVid = new File(stagingDir, "nd_v_" + System.currentTimeMillis() + ".mp4");
+                    File tmpAud = new File(stagingDir, "nd_a_" + System.currentTimeMillis() + ".m4a");
+
+                    try {
+                        if ("dash_pair".equals(candType)) {
+                            String vUrl = cand.getString("videoUrl");
+                            String aUrl = cand.getString("audioUrl");
+                            JSONObject vHeaders = cand.optJSONObject("videoHeaders");
+                            JSONObject aHeaders = cand.optJSONObject("audioHeaders");
+
+                            downloadWithHttpUrlConnection(vUrl, vHeaders, tmpVid, bridge, taskId, 0, 75, 0L);
+                            downloadWithHttpUrlConnection(aUrl, aHeaders, tmpAud, bridge, taskId, 75, 23, 0L);
+                            updateNotificationDirectly(appCtx, mediaTitle, "Menggabungkan video & audio...", "download", 98);
+                            muxVideoAndAudio(tmpVid, tmpAud, outFile);
+                            tmpVid.delete();
+                            tmpAud.delete();
+                        } else {
+                            String streamUrl = cand.getString("streamUrl");
+                            JSONObject headersObj = cand.optJSONObject("headers");
+                            int maxSpan = ("mp3".equals(mode) && convertToMp3) ? 94 : 98;
+                            downloadWithHttpUrlConnection(streamUrl, headersObj, outFile, bridge, taskId, 0, maxSpan, hintSize);
+                        }
+
+                        if (isTaskCancelled(taskId)) {
+                            if (outFile.exists()) outFile.delete();
+                            throw new InterruptedException("Dibatalkan oleh pengguna");
+                        }
+
+                        if ("mp3".equals(mode) && convertToMp3 && !filename.toLowerCase().endsWith(".mp3")) {
+                            File converted = convertAudioToMp3(
+                                appCtx,
+                                stagingDir,
+                                outFile,
+                                filename,
+                                targetMp3Kbps,
+                                taskId,
+                                mediaTitle,
+                                snapshot
+                            );
+                            if (isTaskCancelled(taskId)) {
+                                if (outFile.exists()) outFile.delete();
+                                if (converted.exists()) converted.delete();
+                                throw new InterruptedException("Dibatalkan oleh pengguna");
+                            }
+                            if (converted != outFile && converted.exists() && converted.length() > 0) {
+                                outFile.delete();
+                                outFile = converted;
+                                filename = filename.replaceAll("\\.[^.]+$", "") + ".mp3";
+                                mimeType = "audio/mpeg";
+                            }
+                        }
+
+                        String publicPath = saveToPublicMediaStore(appCtx, outFile, filename, mimeType, targetDir);
+                        long sizeBytes = outFile.length();
+
+                        snapshot.status = "success";
+                        snapshot.progress = 100;
+                        snapshot.downloadedBytes = sizeBytes;
+                        snapshot.totalBytes = sizeBytes;
+                        snapshot.filePath = outFile.getAbsolutePath();
+                        snapshot.publicPath = publicPath;
+                        snapshot.filename = filename;
+                        snapshot.title = resolvedTitle;
+                        snapshot.mimeType = mimeType;
+
+                        DownloadCallback cb = taskCallbacks.remove(taskId);
+                        if (cb != null) {
+                            cb.onComplete(snapshot);
+                        }
+                        completeJob("Download Selesai", publicPath, true);
+                        return;
+                    } catch (Throwable candErr) {
+                        if (tmpVid.exists()) tmpVid.delete();
+                        if (tmpAud.exists()) tmpAud.delete();
+                        if (outFile.exists()) outFile.delete();
+                        if (isTaskCancelled(taskId)) {
+                            throw new InterruptedException("Dibatalkan oleh pengguna");
+                        }
+                    }
+                }
+
+                // Fallback to yt-dlp native downloader if direct parallel range download could not complete
+                rawJson = mod.callAttr(
+                    "download_media_ytdlp",
+                    url.trim(),
+                    stagingDir.getAbsolutePath(),
+                    mode,
+                    quality,
+                    bridge,
+                    taskId,
+                    preferredFormatId
+                ).toString();
+                if (isTaskCancelled(taskId)) {
+                    throw new InterruptedException("Dibatalkan oleh pengguna");
+                }
+                json = new JSONObject(rawJson);
+                if (json.optBoolean("cancelled", false)) {
+                    throw new InterruptedException("Dibatalkan oleh pengguna");
+                }
             }
 
             if (json.optBoolean("ok", false)) {
@@ -2012,6 +2164,19 @@ public class WorkKitForegroundService extends Service {
         }
     }
 
+    public static class JsEvalBridge {
+        private final Context appCtx;
+
+        public JsEvalBridge(Context appCtx) {
+            this.appCtx = appCtx.getApplicationContext();
+        }
+
+        @SuppressWarnings("unused")
+        public String evalJs(String script) throws Exception {
+            return WorkKitJsBridge.evalJs(appCtx, script);
+        }
+    }
+
     public static class ProgressBridge {
         private final Context appCtx;
         private final String mediaTitle;
@@ -2029,7 +2194,12 @@ public class WorkKitForegroundService extends Service {
         }
 
         @SuppressWarnings("unused")
-        public void emitProgress(String taskId, int progress, long downloadedBytes, long totalBytes) {
+        public String evalJs(String script) throws Exception {
+            return WorkKitJsBridge.evalJs(appCtx, script);
+        }
+
+        @SuppressWarnings("unused")
+        public synchronized void emitProgress(String taskId, int progress, long downloadedBytes, long totalBytes) {
             if (isTaskCancelled(taskId)) return;
             int monotonic = Math.max(snapshot.progress, Math.max(1, Math.min(99, progress)));
             snapshot.progress = monotonic;
@@ -2152,26 +2322,27 @@ public class WorkKitForegroundService extends Service {
         }
     }
 
-    private void downloadWithHttpUrlConnection(
+    private HttpURLConnection openGetConnection(
         String rawUrl,
         JSONObject headersObj,
-        File destFile,
-        ProgressBridge bridge,
-        String taskId,
-        int pctOffset,
-        int pctSpan
+        long rangeStart,
+        long rangeEnd
     ) throws Exception {
         String currentUrl = rawUrl;
-        HttpURLConnection conn = null;
         for (int redirect = 0; redirect < 5; redirect++) {
             URL url = new URL(currentUrl);
-            conn = (HttpURLConnection) url.openConnection();
+            HttpURLConnection conn = (HttpURLConnection) url.openConnection();
             conn.setInstanceFollowRedirects(false);
             conn.setConnectTimeout(15000);
-            conn.setReadTimeout(30000);
+            conn.setReadTimeout(25000);
             conn.setRequestMethod("GET");
             conn.setRequestProperty("Accept", "*/*");
             conn.setRequestProperty("Accept-Encoding", "identity");
+            if (rangeStart >= 0 && rangeEnd >= rangeStart) {
+                conn.setRequestProperty("Range", "bytes=" + rangeStart + "-" + rangeEnd);
+            } else if (rangeStart >= 0) {
+                conn.setRequestProperty("Range", "bytes=" + rangeStart + "-");
+            }
 
             boolean hasUa = false;
             if (headersObj != null) {
@@ -2214,43 +2385,252 @@ public class WorkKitForegroundService extends Service {
                 conn.disconnect();
                 throw new Exception("HTTP Error " + code + (msg != null ? (" " + msg) : ""));
             }
-            break;
+            return conn;
+        }
+        throw new Exception("Too many redirects");
+    }
+
+    private static long parseTotalFromContentRange(String contentRange) {
+        if (contentRange == null || contentRange.isEmpty()) return -1L;
+        int slashIdx = contentRange.lastIndexOf('/');
+        if (slashIdx < 0 || slashIdx + 1 >= contentRange.length()) return -1L;
+        String tail = contentRange.substring(slashIdx + 1).trim();
+        if ("*".equals(tail)) return -1L;
+        try {
+            return Long.parseLong(tail);
+        } catch (Throwable ignored) {
+            return -1L;
+        }
+    }
+
+    private void downloadWithHttpUrlConnection(
+        String rawUrl,
+        JSONObject headersObj,
+        File destFile,
+        ProgressBridge bridge,
+        String taskId,
+        int pctOffset,
+        int pctSpan
+    ) throws Exception {
+        downloadWithHttpUrlConnection(rawUrl, headersObj, destFile, bridge, taskId, pctOffset, pctSpan, 0L);
+    }
+
+    private void downloadWithHttpUrlConnection(
+        String rawUrl,
+        JSONObject headersObj,
+        File destFile,
+        ProgressBridge bridge,
+        String taskId,
+        int pctOffset,
+        int pctSpan,
+        long knownSizeHint
+    ) throws Exception {
+        final long firstChunkEnd = 1048575L; // 1 MB initial probe/chunk
+        final long workerChunkSize = 2L * 1024L * 1024L; // 2 MB bounded range chunks bypass YouTube >10MB CDN throttle
+        final int workerThreads = 4;
+
+        if (destFile.exists()) {
+            destFile.delete();
         }
 
-        if (conn == null) {
-            throw new Exception("Connection failed");
-        }
+        HttpURLConnection firstConn = openGetConnection(rawUrl, headersObj, 0L, firstChunkEnd);
+        registerHttpConnection(taskId, firstConn);
 
-        long total = conn.getContentLengthLong();
-        long downloaded = 0;
-        int lastPct = -1;
-        long lastEmittedBytes = 0;
-        if (taskId != null && !taskId.isEmpty()) {
-            activeHttpConnections.put(taskId, conn);
-        }
-        try (InputStream in = conn.getInputStream();
-             OutputStream out = new FileOutputStream(destFile)) {
-            byte[] buf = new byte[65536];
+        int code = firstConn.getResponseCode();
+        long contentRangeTotal = parseTotalFromContentRange(firstConn.getHeaderField("Content-Range"));
+        long firstContentLen = firstConn.getContentLengthLong();
+        final boolean hasExactRangeTotal = (code == 206 && contentRangeTotal > 0L);
+        final long totalBytes = contentRangeTotal > 0L
+            ? contentRangeTotal
+            : (code == 200 && firstContentLen > 0L ? firstContentLen : Math.max(0L, knownSizeHint));
+
+        final AtomicLong downloadedAtomic = new AtomicLong(0L);
+        final AtomicInteger lastPct = new AtomicInteger(-1);
+        final AtomicLong lastEmittedBytes = new AtomicLong(0L);
+
+        long firstWritten = 0L;
+        try (InputStream in = firstConn.getInputStream();
+             RandomAccessFile raf = new RandomAccessFile(destFile, "rw")) {
+            if (hasExactRangeTotal) {
+                raf.setLength(contentRangeTotal);
+            }
+            byte[] buf = new byte[131072];
             int len;
             while ((len = in.read(buf)) != -1) {
                 if (isTaskCancelled(taskId)) {
                     throw new InterruptedException("Dibatalkan oleh pengguna");
                 }
-                out.write(buf, 0, len);
-                downloaded += len;
-                int rawPct = total > 0 ? (int) Math.min(99, Math.max(1, (downloaded * 100) / total)) : 50;
+                raf.write(buf, 0, len);
+                firstWritten += len;
+                long cur = downloadedAtomic.addAndGet(len);
+                int rawPct = totalBytes > 0L ? (int) Math.min(99, Math.max(1, (cur * 100L) / totalBytes)) : 50;
                 int scaledPct = Math.min(99, Math.max(1, pctOffset + (rawPct * pctSpan) / 100));
-                if (scaledPct != lastPct || (downloaded - lastEmittedBytes) >= 262144) {
-                    lastPct = scaledPct;
-                    lastEmittedBytes = downloaded;
-                    bridge.emitProgress(taskId, scaledPct, downloaded, Math.max(0, total));
+                long prevEmit = lastEmittedBytes.get();
+                if (scaledPct != lastPct.get() || (cur - prevEmit) >= 262144L) {
+                    lastPct.set(scaledPct);
+                    lastEmittedBytes.set(cur);
+                    bridge.emitProgress(taskId, scaledPct, cur, totalBytes);
                 }
             }
         } finally {
-            if (taskId != null && !taskId.isEmpty()) {
-                activeHttpConnections.remove(taskId);
+            unregisterHttpConnection(taskId, firstConn);
+            firstConn.disconnect();
+        }
+
+        // If server returned 200 OK (ignored Range), we already received the entire file.
+        if (code != 206) {
+            return;
+        }
+
+        // If server returned 206 but Content-Range total is unknown ("*"), stream the remainder via open-ended Range.
+        if (!hasExactRangeTotal) {
+            if (firstWritten == 0L) {
+                return;
             }
-            conn.disconnect();
+            HttpURLConnection tailConn = openGetConnection(rawUrl, headersObj, firstWritten, -1L);
+            registerHttpConnection(taskId, tailConn);
+            try (InputStream in = tailConn.getInputStream();
+                 RandomAccessFile raf = new RandomAccessFile(destFile, "rw")) {
+                raf.seek(firstWritten);
+                byte[] buf = new byte[131072];
+                int len;
+                while ((len = in.read(buf)) != -1) {
+                    if (isTaskCancelled(taskId)) {
+                        throw new InterruptedException("Dibatalkan oleh pengguna");
+                    }
+                    raf.write(buf, 0, len);
+                    long cur = downloadedAtomic.addAndGet(len);
+                    int rawPct = totalBytes > 0L ? (int) Math.min(99, Math.max(1, (cur * 100L) / totalBytes)) : 50;
+                    int scaledPct = Math.min(99, Math.max(1, pctOffset + (rawPct * pctSpan) / 100));
+                    long prevEmit = lastEmittedBytes.get();
+                    if (scaledPct != lastPct.get() || (cur - prevEmit) >= 262144L) {
+                        lastPct.set(scaledPct);
+                        lastEmittedBytes.set(cur);
+                        bridge.emitProgress(taskId, scaledPct, cur, totalBytes);
+                    }
+                }
+            } finally {
+                unregisterHttpConnection(taskId, tailConn);
+                tailConn.disconnect();
+            }
+            return;
+        }
+
+        if (firstWritten >= totalBytes) {
+            return;
+        }
+
+        // Parallel bounded 2 MB HTTP Range download for the rest of the file
+        final List<long[]> chunks = new ArrayList<>();
+        long cursor = firstWritten;
+        while (cursor < totalBytes) {
+            long end = Math.min(totalBytes - 1L, cursor + workerChunkSize - 1L);
+            chunks.add(new long[] { cursor, end });
+            cursor = end + 1L;
+        }
+
+        if (chunks.isEmpty()) {
+            return;
+        }
+
+        final AtomicInteger chunkIdx = new AtomicInteger(0);
+        final AtomicReference<Throwable> workerError = new AtomicReference<>(null);
+        ExecutorService pool = Executors.newFixedThreadPool(Math.min(workerThreads, chunks.size()));
+        try {
+            List<Future<?>> futures = new ArrayList<>();
+            int poolSize = Math.min(workerThreads, chunks.size());
+            for (int t = 0; t < poolSize; t++) {
+                futures.add(pool.submit(() -> {
+                    byte[] buf = new byte[131072];
+                    while (true) {
+                        if (isTaskCancelled(taskId) || workerError.get() != null) {
+                            return;
+                        }
+                        int idx = chunkIdx.getAndIncrement();
+                        if (idx >= chunks.size()) {
+                            return;
+                        }
+                        long start = chunks.get(idx)[0];
+                        long end = chunks.get(idx)[1];
+                        long expectedLen = (end - start) + 1L;
+
+                        Exception lastAttemptErr = null;
+                        boolean chunkDone = false;
+                        for (int attempt = 0; attempt < 2 && !chunkDone; attempt++) {
+                            if (isTaskCancelled(taskId) || workerError.get() != null) {
+                                return;
+                            }
+                            long writtenForChunk = 0L;
+                            HttpURLConnection conn = null;
+                            try {
+                                conn = openGetConnection(rawUrl, headersObj, start, end);
+                                if (conn.getResponseCode() != 206) {
+                                    throw new Exception("Range chunk returned HTTP " + conn.getResponseCode());
+                                }
+                                registerHttpConnection(taskId, conn);
+                                try (InputStream in = conn.getInputStream();
+                                     RandomAccessFile raf = new RandomAccessFile(destFile, "rw")) {
+                                    raf.seek(start);
+                                    int len;
+                                    while ((len = in.read(buf)) != -1) {
+                                        if (isTaskCancelled(taskId) || workerError.get() != null) {
+                                            throw new InterruptedException("Dibatalkan oleh pengguna");
+                                        }
+                                        raf.write(buf, 0, len);
+                                        writtenForChunk += len;
+                                        long cur = downloadedAtomic.addAndGet(len);
+                                        int rawPct = (int) Math.min(99, Math.max(1, (cur * 100L) / totalBytes));
+                                        int scaledPct = Math.min(99, Math.max(1, pctOffset + (rawPct * pctSpan) / 100));
+                                        long prevEmit = lastEmittedBytes.get();
+                                        if (scaledPct > lastPct.get() || (cur - prevEmit) >= 262144L) {
+                                            lastPct.set(scaledPct);
+                                            lastEmittedBytes.set(cur);
+                                            bridge.emitProgress(taskId, scaledPct, cur, totalBytes);
+                                        }
+                                    }
+                                }
+                                if (writtenForChunk < expectedLen) {
+                                    throw new Exception("Incomplete range chunk (" + writtenForChunk + "/" + expectedLen + ")");
+                                }
+                                chunkDone = true;
+                            } catch (Exception err) {
+                                lastAttemptErr = err;
+                                if (writtenForChunk > 0L) {
+                                    // Avoid inflating progress if we retry this chunk
+                                    downloadedAtomic.addAndGet(-writtenForChunk);
+                                }
+                            } finally {
+                                if (conn != null) {
+                                    unregisterHttpConnection(taskId, conn);
+                                    conn.disconnect();
+                                }
+                            }
+                        }
+
+                        if (!chunkDone) {
+                            workerError.compareAndSet(null, lastAttemptErr != null ? lastAttemptErr : new Exception("Chunk download failed"));
+                            return;
+                        }
+                    }
+                }));
+            }
+
+            for (Future<?> f : futures) {
+                f.get();
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+
+        if (isTaskCancelled(taskId)) {
+            throw new InterruptedException("Dibatalkan oleh pengguna");
+        }
+        Throwable err = workerError.get();
+        if (err != null) {
+            if (err instanceof Exception) {
+                throw (Exception) err;
+            }
+            throw new Exception(err.getMessage(), err);
         }
     }
 
