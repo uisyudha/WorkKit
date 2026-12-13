@@ -2,6 +2,18 @@
 
 All notable changes to **WorkKit / WorkBench** are documented in this file.
 
+## [1.1.5] - 2026-12-13
+
+### Added
+- **Persistent Compressor Progress & Unified Queue Tab (`App`, `CompressorView`, `EditorView`, `DashboardGrid`)**:
+  - Lifted Video Compressor state and background execution into `App.tsx` so selected video, configuration, live `%` progress, and completed output persist when returning to the Home dashboard or switching screens.
+  - Added `mediaQueue` integration in the **Queue** tab (`DashboardGrid`) so **Video Compressor** and **Video Editor** exports appear alongside **VideoGrab** downloads with live progress bars, output paths, and one-tap navigation back into the active tool, plus live `%` indicator on the Home tool card and Queue badge.
+
+### Fixed
+- **Eliminated Full-Length Double Encoding & Heavy 1080p Software HEVC Stalls (`WorkKitForegroundService`)**:
+  - Added a fast 6-second pre-flight bitrate probe (`probeHardwareBitrateAndStart`) before full compression so `WorkKitForegroundService` picks the fastest bitrate-compliant encoder up front (`HW HEVC` → `HW H.264` → lightweight `SW H.264 CBR`) in `< 1.5s` instead of running a complete 100% hardware encode and restarting from `0%`.
+  - Replaced heavy `1920×1080` software HEVC (`c2.android.hevc.encoder`) fallback with lightweight **H.264 SW CBR** (`c2.android.avc.encoder`), preventing CPU/memory exhaustion and silent background process kills/notification loss, extended WakeLock limit to 3 hours, and added explicit error/notification cleanup in `onTimeout`.
+
 ## [1.1.4] - 2026-12-13
 
 ### Fixed

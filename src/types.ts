@@ -54,6 +54,41 @@ export interface VideoMetadata {
 
 export type CompressionPreset = 'balanced' | 'high-fidelity' | 'custom';
 
+export type CompressorResolutionOption = 'original' | '720' | '480' | '360';
+export type CompressorPresetOption = 'balanced' | 'compact' | 'ultra' | 'custom';
+export type CompressorCodecOption = 'hevc' | 'h264';
+
+export interface MediaQueueItem {
+  id: string;
+  tool: 'compressor' | 'editor';
+  filename: string;
+  detailLabel: string;
+  progress: number;
+  sizeLabel: string;
+  status: 'running' | 'success' | 'failed';
+  publicPath?: string;
+  downloadUrl?: string;
+  errorMessage?: string;
+  createdAt: string;
+}
+
+export interface CompressorSessionState {
+  video: VideoMetadata | null;
+  resolution: CompressorResolutionOption;
+  preset: CompressorPresetOption;
+  customTargetMb: string;
+  videoCodec: CompressorCodecOption;
+  processing: boolean;
+  progress: number;
+  activeTaskId: string | null;
+  outputUrl: string | null;
+  outputFilename: string;
+  outputSizeBytes: number | null;
+  savedPublicPath: string | null;
+  encoderInfo: string | null;
+  errorMsg: string | null;
+}
+
 export interface SatuSehatEnvConfig {
   baseUrl: string;
   authUrl: string;

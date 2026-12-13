@@ -3,6 +3,7 @@ import {
   ActiveTaskMap,
   AppLogEntry,
   HomeTab,
+  MediaQueueItem,
   RecentTaskSummary,
   ToolId,
   VideoGrabItem,
@@ -16,8 +17,10 @@ interface DashboardGridProps {
   isDark: boolean;
   onToggleTheme: () => void;
   activeTasks: ActiveTaskMap;
+  compressorProgress?: number;
   recentTask: RecentTaskSummary;
   queue: VideoGrabItem[];
+  mediaQueue: MediaQueueItem[];
   onClearQueue: () => void;
   logs: AppLogEntry[];
   onClearLogs: () => void;
@@ -75,12 +78,18 @@ export const DashboardGrid: React.FC<DashboardGridProps> = ({
   isDark,
   onToggleTheme,
   activeTasks,
+  compressorProgress,
   recentTask,
   queue,
+  mediaQueue,
   onClearQueue,
   logs,
   onClearLogs,
 }) => {
+  const runningQueueCount =
+    queue.filter((i) => i.status === 'queued' || i.status === 'downloading').length +
+    mediaQueue.filter((i) => i.status === 'running').length;
+  const totalQueueCount = queue.length + mediaQueue.length;
   return (
     <div className="min-h-screen max-w-[420px] mx-auto flex flex-col bg-light-surface dark:bg-dark-surface sm:border-x sm:border-light-outline-variant/60 dark:sm:border-dark-outline-variant/60 transition-colors duration-200">
       {/* Top Header */}
@@ -178,7 +187,13 @@ export const DashboardGrid: React.FC<DashboardGridProps> = ({
                           {isRunning && (
                             <span className="w-1.5 h-1.5 rounded-full bg-light-warning dark:bg-dark-warning animate-pulse" />
                           )}
-                          <span>{isRunning ? 'Active' : tool.badgeText}</span>
+                          <span>
+                            {isRunning
+                              ? tool.id === 'compressor' && typeof compressorProgress === 'number'
+                                ? `${compressorProgress}%`
+                                : 'Active'
+                              : tool.badgeText}
+                          </span>
                         </span>
                       </header>
                       <div className="flex flex-col gap-gutter-xs">
@@ -241,7 +256,7 @@ export const DashboardGrid: React.FC<DashboardGridProps> = ({
               <h2 className="font-label text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">
                 Download &amp; Task Queue
               </h2>
-              {queue.length > 0 && (
+              {totalQueueCount > 0 && (
                 <button
                   type="button"
                   onClick={onClearQueue}
@@ -252,7 +267,7 @@ export const DashboardGrid: React.FC<DashboardGridProps> = ({
               )}
             </div>
 
-            {queue.length === 0 ? (
+            {totalQueueCount === 0 ? (
               <div className="flex-1 flex flex-col items-center justify-center text-center bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-md p-gutter-xl gap-gutter-sm">
                 <span className="material-symbols-outlined text-[28px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
                   playlist_play
@@ -261,11 +276,76 @@ export const DashboardGrid: React.FC<DashboardGridProps> = ({
                   Queue is empty
                 </p>
                 <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                  Downloads queued in VideoGrab appear here with live progress.
+                  VideoGrab downloads, Video Compressor, and Video Editor tasks appear here with live progress.
                 </p>
               </div>
             ) : (
               <div className="flex flex-col gap-gutter-sm">
+                {mediaQueue.map((item) => (
+                  <article
+                    key={item.id}
+                    className="bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-md p-gutter-md flex flex-col gap-gutter-sm"
+                  >
+                    <div className="flex items-center justify-between gap-gutter-sm">
+                      <div className="flex items-center gap-gutter-xs min-w-0">
+                        <span className="px-1.5 py-0.5 rounded bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-mono text-[10px] uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0">
+                          {item.tool === 'compressor' ? 'Compress' : 'Editor'}
+                        </span>
+                        <span className="font-mono text-mono-md text-light-on-surface dark:text-dark-on-surface truncate">
+                          {item.filename}
+                        </span>
+                      </div>
+                      <span className="font-mono text-mono-sm text-light-primary dark:text-dark-primary tabular-nums shrink-0">
+                        {item.progress}%
+                      </span>
+                    </div>
+                    <div className="w-full h-1.5 rounded-full bg-light-surface-container-high dark:bg-dark-surface-container-high overflow-hidden">
+                      <div
+                        className={`h-full rounded-full transition-all duration-150 ${
+                          item.status === 'failed'
+                            ? 'bg-light-error dark:bg-dark-error'
+                            : item.status === 'success'
+                              ? 'bg-light-success dark:bg-dark-success'
+                              : 'bg-light-primary dark:bg-dark-primary'
+                        }`}
+                        style={{ width: `${item.progress}%` }}
+                      />
+                    </div>
+                    <div className="flex items-center justify-between gap-gutter-sm">
+                      <span className="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">
+                        {item.detailLabel} • {item.sizeLabel}
+                      </span>
+                      {item.status === 'success' && item.downloadUrl ? (
+                        <a
+                          href={item.downloadUrl}
+                          download={item.filename}
+                          className="font-label text-label-sm text-light-primary dark:text-dark-primary hover:underline shrink-0"
+                        >
+                          Save File
+                        </a>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => onSelectTool(item.tool)}
+                          className="font-label text-label-sm text-light-primary dark:text-dark-primary hover:underline shrink-0"
+                        >
+                          {item.status === 'running' ? 'Open' : 'View'}
+                        </button>
+                      )}
+                    </div>
+                    {item.status === 'success' && item.publicPath && (
+                      <p className="font-mono text-[11px] text-light-success dark:text-dark-success truncate">
+                        Saved: {item.publicPath}
+                      </p>
+                    )}
+                    {item.status === 'failed' && item.errorMessage && (
+                      <p className="font-mono text-mono-sm text-light-error dark:text-dark-error text-pretty">
+                        {item.errorMessage}
+                      </p>
+                    )}
+                  </article>
+                ))}
+
                 {queue.map((item) => (
                   <article
                     key={item.id}
@@ -405,14 +485,21 @@ export const DashboardGrid: React.FC<DashboardGridProps> = ({
                     : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface'
                 }`}
               >
-                <span
-                  className="material-symbols-outlined text-[22px]"
-                  style={active ? { fontVariationSettings: "'FILL' 1" } : undefined}
-                  aria-hidden="true"
-                >
-                  {nav.icon}
+                <span className="relative inline-flex">
+                  <span
+                    className="material-symbols-outlined text-[22px]"
+                    style={active ? { fontVariationSettings: "'FILL' 1" } : undefined}
+                    aria-hidden="true"
+                  >
+                    {nav.icon}
+                  </span>
+                  {nav.id === 'queue' && runningQueueCount > 0 && (
+                    <span className="absolute -top-0.5 -right-1 w-2 h-2 rounded-full bg-light-warning dark:bg-dark-warning" />
+                  )}
                 </span>
-                <span className="font-label text-label-sm">{nav.label}</span>
+                <span className="font-label text-label-sm">
+                  {nav.id === 'queue' && totalQueueCount > 0 ? `${nav.label} (${totalQueueCount})` : nav.label}
+                </span>
               </button>
             );
           })}

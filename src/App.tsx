@@ -4,12 +4,20 @@ import { Capacitor } from '@capacitor/core';
 import {
   ActiveTaskMap,
   AppLogEntry,
+  CompressorSessionState,
   HomeTab,
+  MediaQueueItem,
   RecentTaskSummary,
   ToolId,
   VideoGrabItem,
   WorkKitSettings,
 } from './types';
+import { formatBytes, transcodeVideoInBrowser } from './utils/media';
+import {
+  isNativeBridgeAvailable,
+  runNativeVideoTransform,
+  WorkKitNative,
+} from './utils/nativeBridge';
 import { loadSettings, saveSettings } from './utils/storage';
 import { DashboardGrid } from './components/DashboardGrid';
 import { VideoGrabView } from './components/VideoGrabView';
@@ -42,6 +50,23 @@ export function App() {
   });
   const [settings, setSettings] = useState<WorkKitSettings>(() => loadSettings());
   const [videoGrabQueue, setVideoGrabQueue] = useState<VideoGrabItem[]>([]);
+  const [mediaQueue, setMediaQueue] = useState<MediaQueueItem[]>([]);
+  const [compressorSession, setCompressorSession] = useState<CompressorSessionState>(() => ({
+    video: null,
+    resolution: 'original',
+    preset: 'compact',
+    customTargetMb: '100',
+    videoCodec: isNativeBridgeAvailable() ? 'hevc' : 'h264',
+    processing: false,
+    progress: 0,
+    activeTaskId: null,
+    outputUrl: null,
+    outputFilename: 'compressed.mp4',
+    outputSizeBytes: null,
+    savedPublicPath: null,
+    encoderInfo: null,
+    errorMsg: null,
+  }));
   const [logs, setLogs] = useState<AppLogEntry[]>([
     {
       id: 'init',
@@ -61,6 +86,9 @@ export function App() {
     editor: false,
     'health-api': false,
   });
+
+  const compressorTaskIdRef = useRef<string | null>(null);
+  compressorTaskIdRef.current = compressorSession.activeTaskId;
 
   const navRef = useRef({ activeTool, homeTab, settingsOpen });
   navRef.current = { activeTool, homeTab, settingsOpen };
@@ -284,28 +312,312 @@ export function App() {
     setSwipeOffset(0);
   };
 
-  const setTaskRunning = (tool: ToolId, running: boolean) => {
+  const setTaskRunning = useCallback((tool: ToolId, running: boolean) => {
     setActiveTasks((prev) => ({ ...prev, [tool]: running }));
-  };
+  }, []);
 
-  const addLog = (
-    module: AppLogEntry['module'],
-    message: string,
-    level: AppLogEntry['level'] = 'info'
-  ) => {
-    setLogs((prev) =>
-      [
-        {
-          id: `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-          module,
-          message,
-          level,
-          timestamp: new Date().toLocaleTimeString('en-US', { hour12: false }),
-        },
+  const addLog = useCallback(
+    (module: AppLogEntry['module'], message: string, level: AppLogEntry['level'] = 'info') => {
+      setLogs((prev) =>
+        [
+          {
+            id: `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            module,
+            message,
+            level,
+            timestamp: new Date().toLocaleTimeString('en-US', { hour12: false }),
+          },
+          ...prev,
+        ].slice(0, 60)
+      );
+    },
+    []
+  );
+
+  const upsertMediaQueueItem = useCallback((item: MediaQueueItem) => {
+    setMediaQueue((prev) => {
+      const idx = prev.findIndex((x) => x.id === item.id);
+      if (idx >= 0) {
+        const next = [...prev];
+        next[idx] = { ...next[idx], ...item };
+        return next;
+      }
+      return [item, ...prev].slice(0, 30);
+    });
+  }, []);
+
+  const updateMediaQueueItem = useCallback((id: string, patch: Partial<MediaQueueItem>) => {
+    setMediaQueue((prev) => prev.map((x) => (x.id === id ? { ...x, ...patch } : x)));
+  }, []);
+
+  // Keep native compressor progress synced even after app background/resume or navigating away from CompressorView
+  useEffect(() => {
+    if (!isNativeBridgeAvailable()) return;
+    let removed = false;
+    let handle: { remove: () => Promise<void> } | null = null;
+
+    void CapacitorApp.addListener('appStateChange', ({ isActive }) => {
+      if (!isActive || !compressorTaskIdRef.current) return;
+      const tid = compressorTaskIdRef.current;
+      void WorkKitNative.getDownloadTaskState({ taskId: tid })
+        .then((snap) => {
+          if (!snap.found) return;
+          if (snap.status === 'downloading') {
+            if (typeof snap.progress === 'number') {
+              setCompressorSession((prev) => ({ ...prev, progress: snap.progress ?? prev.progress }));
+              updateMediaQueueItem(tid, { progress: snap.progress });
+            }
+          } else if (snap.status === 'success') {
+            const sizeStr =
+              typeof snap.totalBytes === 'number' && snap.totalBytes > 0
+                ? formatBytes(snap.totalBytes)
+                : '';
+            setCompressorSession((prev) => ({
+              ...prev,
+              processing: false,
+              activeTaskId: null,
+              progress: 100,
+              savedPublicPath: snap.publicPath || prev.savedPublicPath,
+              outputFilename: snap.filename || prev.outputFilename,
+              outputSizeBytes:
+                typeof snap.totalBytes === 'number' && snap.totalBytes > 0
+                  ? snap.totalBytes
+                  : prev.outputSizeBytes,
+              encoderInfo: snap.encoderInfo || prev.encoderInfo,
+            }));
+            updateMediaQueueItem(tid, {
+              progress: 100,
+              status: 'success',
+              publicPath: snap.publicPath,
+              sizeLabel: sizeStr || 'Completed',
+            });
+            setTaskRunning('compressor', false);
+            if (snap.encoderInfo) {
+              addLog('Compressor', `Encoder used: ${snap.encoderInfo}`, 'info');
+            }
+          } else if (snap.status === 'failed') {
+            const errText = snap.error || 'Compression failed';
+            setCompressorSession((prev) => ({
+              ...prev,
+              processing: false,
+              activeTaskId: null,
+              errorMsg: errText,
+            }));
+            updateMediaQueueItem(tid, { status: 'failed', errorMessage: errText });
+            setTaskRunning('compressor', false);
+          }
+        })
+        .catch(() => {});
+    }).then((h) => {
+      if (removed) {
+        void h.remove();
+      } else {
+        handle = h;
+      }
+    });
+
+    return () => {
+      removed = true;
+      if (handle) {
+        void handle.remove();
+      }
+    };
+  }, [addLog, setTaskRunning, updateMediaQueueItem]);
+
+  const handleStartCompression = useCallback(
+    async (params: {
+      targetWidth: number;
+      targetHeight: number;
+      videoBitrate: number;
+      audioBitrate: number;
+      estimatedBytes: number | null;
+    }) => {
+      const video = compressorSession.video;
+      if (!video || compressorSession.processing) return;
+
+      const nativeAvailable = isNativeBridgeAvailable();
+      const baseName = video.name.replace(/\.[^.]+$/, '');
+      const resTag = compressorSession.resolution === 'original' ? 'orig' : `${compressorSession.resolution}p`;
+      const outName = nativeAvailable
+        ? `${baseName}_${resTag}_${compressorSession.videoCodec}.mp4`
+        : `${baseName}_${resTag}_compressed.mp4`;
+      const queueId = `cmp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      let activeQueueId = queueId;
+
+      setCompressorSession((prev) => ({
         ...prev,
-      ].slice(0, 60)
-    );
-  };
+        processing: true,
+        progress: 0,
+        outputUrl: null,
+        outputSizeBytes: null,
+        savedPublicPath: null,
+        encoderInfo: null,
+        errorMsg: null,
+      }));
+      setTaskRunning('compressor', true);
+      setRecentTask({ label: `Compressing ${video.name}`, status: 'running' });
+
+      const estLabel = params.estimatedBytes
+        ? `Target ~${formatBytes(params.estimatedBytes)}`
+        : formatBytes(video.sizeBytes);
+      const detailLabel = `${params.targetWidth}×${params.targetHeight} • ${compressorSession.videoCodec.toUpperCase()}`;
+
+      upsertMediaQueueItem({
+        id: activeQueueId,
+        tool: 'compressor',
+        filename: outName,
+        detailLabel,
+        progress: 0,
+        sizeLabel: estLabel,
+        status: 'running',
+        createdAt: new Date().toLocaleTimeString('en-US', { hour12: false }),
+      });
+
+      try {
+        if (nativeAvailable) {
+          const res = await runNativeVideoTransform({
+            clips: [
+              {
+                name: video.name,
+                file: video.file,
+                nativePath: video.nativePath,
+              },
+            ],
+            targetWidth: params.targetWidth,
+            targetHeight: params.targetHeight,
+            bitrate: params.videoBitrate,
+            audioBitrate: params.audioBitrate,
+            videoCodec: compressorSession.videoCodec,
+            forceTranscode: true,
+            filename: outName,
+            targetDir: settings.videoOutputDir,
+            title: `Mengompres ${video.name}`,
+            onProgress: (pct) => {
+              setCompressorSession((prev) => ({ ...prev, progress: pct }));
+              updateMediaQueueItem(activeQueueId, { progress: pct });
+            },
+            onTaskId: (tid) => {
+              setMediaQueue((prev) =>
+                prev.map((x) => (x.id === activeQueueId ? { ...x, id: tid } : x))
+              );
+              activeQueueId = tid;
+              setCompressorSession((prev) => ({ ...prev, activeTaskId: tid }));
+            },
+            onClipStaged: (_idx, nativePath) => {
+              setCompressorSession((prev) => ({
+                ...prev,
+                video: prev.video ? { ...prev.video, nativePath } : prev.video,
+              }));
+            },
+          });
+
+          const sizeStr = formatBytes(res.sizeBytes);
+          setCompressorSession((prev) => ({
+            ...prev,
+            processing: false,
+            activeTaskId: null,
+            progress: 100,
+            outputFilename: res.filename,
+            outputSizeBytes: res.sizeBytes,
+            savedPublicPath: res.publicPath,
+            encoderInfo: res.encoderInfo || null,
+          }));
+          updateMediaQueueItem(activeQueueId, {
+            filename: res.filename,
+            progress: 100,
+            sizeLabel: sizeStr,
+            status: 'success',
+            publicPath: res.publicPath,
+          });
+          addLog(
+            'Compressor',
+            `Compressed ${video.name} (${params.targetWidth}x${params.targetHeight}, ${compressorSession.videoCodec.toUpperCase()}${res.encoderInfo ? `, ${res.encoderInfo}` : ''}) -> ${sizeStr} (${res.publicPath})`,
+            'success'
+          );
+          setRecentTask({
+            label: 'Video compressed (MP4)',
+            sizeLabel: sizeStr,
+            status: 'success',
+          });
+        } else {
+          const { blob, mimeType } = await transcodeVideoInBrowser({
+            sourceUrl: video.objectUrl,
+            targetWidth: params.targetWidth,
+            targetHeight: params.targetHeight,
+            videoBitsPerSecond: params.videoBitrate,
+            onProgress: (pct) => {
+              setCompressorSession((prev) => ({ ...prev, progress: pct }));
+              updateMediaQueueItem(activeQueueId, { progress: pct });
+            },
+          });
+
+          const ext = mimeType.includes('mp4') ? 'mp4' : 'webm';
+          const webOutName = `${baseName}_${resTag}_compressed.${ext}`;
+          const objUrl = URL.createObjectURL(blob);
+          const sizeStr = formatBytes(blob.size);
+
+          setCompressorSession((prev) => ({
+            ...prev,
+            processing: false,
+            activeTaskId: null,
+            progress: 100,
+            outputUrl: objUrl,
+            outputFilename: webOutName,
+            outputSizeBytes: blob.size,
+          }));
+          updateMediaQueueItem(activeQueueId, {
+            filename: webOutName,
+            progress: 100,
+            sizeLabel: sizeStr,
+            status: 'success',
+            downloadUrl: objUrl,
+          });
+          addLog(
+            'Compressor',
+            `Compressed ${video.name} (${params.targetWidth}x${params.targetHeight}) -> ${sizeStr}`,
+            'success'
+          );
+          setRecentTask({
+            label: 'Video compressed',
+            sizeLabel: sizeStr,
+            status: 'success',
+          });
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Compression failed';
+        setCompressorSession((prev) => ({
+          ...prev,
+          processing: false,
+          activeTaskId: null,
+          errorMsg: msg,
+        }));
+        updateMediaQueueItem(activeQueueId, {
+          status: 'failed',
+          errorMessage: msg,
+        });
+        addLog('Compressor', msg, 'error');
+        setRecentTask({ label: 'Compression failed', status: 'error' });
+      } finally {
+        setCompressorSession((prev) => ({
+          ...prev,
+          processing: false,
+          activeTaskId: null,
+        }));
+        setTaskRunning('compressor', false);
+      }
+    },
+    [
+      addLog,
+      compressorSession.video,
+      compressorSession.processing,
+      compressorSession.resolution,
+      compressorSession.videoCodec,
+      setTaskRunning,
+      settings.videoOutputDir,
+      updateMediaQueueItem,
+      upsertMediaQueueItem,
+    ]
+  );
 
   const handleSaveSettings = (next: WorkKitSettings) => {
     setSettings(next);
@@ -343,9 +655,14 @@ export function App() {
           isDark={isDark}
           onToggleTheme={() => setIsDark((d) => !d)}
           activeTasks={activeTasks}
+          compressorProgress={compressorSession.processing ? compressorSession.progress : undefined}
           recentTask={recentTask}
           queue={videoGrabQueue}
-          onClearQueue={() => setVideoGrabQueue([])}
+          mediaQueue={mediaQueue}
+          onClearQueue={() => {
+            setVideoGrabQueue([]);
+            setMediaQueue((prev) => prev.filter((item) => item.status === 'running'));
+          }}
           logs={logs}
           onClearLogs={() => setLogs([])}
         />
@@ -367,9 +684,10 @@ export function App() {
         <CompressorView
           onBack={handleBackFromUI}
           settings={settings}
-          onTaskStateChange={(running) => setTaskRunning('compressor', running)}
+          session={compressorSession}
+          setSession={setCompressorSession}
+          onStartCompression={handleStartCompression}
           onAddLog={addLog}
-          onUpdateRecentTask={setRecentTask}
         />
       )}
 
@@ -380,6 +698,8 @@ export function App() {
           onTaskStateChange={(running) => setTaskRunning('editor', running)}
           onAddLog={addLog}
           onUpdateRecentTask={setRecentTask}
+          onUpsertMediaQueue={upsertMediaQueueItem}
+          onUpdateMediaQueue={updateMediaQueueItem}
         />
       )}
 

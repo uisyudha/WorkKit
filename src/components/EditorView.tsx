@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { App as CapacitorApp } from '@capacitor/app';
 import { TopBar } from './TopBar';
-import { AppLogEntry, RecentTaskSummary, VideoMetadata, WorkKitSettings } from '../types';
+import { AppLogEntry, MediaQueueItem, RecentTaskSummary, VideoMetadata, WorkKitSettings } from '../types';
 import {
   extractTimelineFrames,
   formatBytes,
@@ -31,6 +31,8 @@ interface EditorViewProps {
   onTaskStateChange: (running: boolean) => void;
   onAddLog: (module: AppLogEntry['module'], message: string, level?: AppLogEntry['level']) => void;
   onUpdateRecentTask: (summary: RecentTaskSummary) => void;
+  onUpsertMediaQueue?: (item: MediaQueueItem) => void;
+  onUpdateMediaQueue?: (id: string, patch: Partial<MediaQueueItem>) => void;
 }
 
 function shortTime(sec: number): string {
@@ -54,6 +56,8 @@ export const EditorView: React.FC<EditorViewProps> = ({
   onTaskStateChange,
   onAddLog,
   onUpdateRecentTask,
+  onUpsertMediaQueue,
+  onUpdateMediaQueue,
 }) => {
   const galleryInputRef = useRef<HTMLInputElement | null>(null);
   const filesInputRef = useRef<HTMLInputElement | null>(null);
@@ -314,11 +318,24 @@ export const EditorView: React.FC<EditorViewProps> = ({
     const bgTitle = isMerge ? `Menggabungkan ${clips.length} Video` : `Memotong ${primary.name}`;
     const evenTargetW = Math.max(144, Math.round(primary.width / 2) * 2);
     const evenTargetH = Math.max(144, Math.round(primary.height / 2) * 2);
+    const queueId = `ed_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const prefix = isMerge ? 'merge' : 'trim';
+    const initialOutName = `workbench_${prefix}_${Date.now()}.mp4`;
+
+    onUpsertMediaQueue?.({
+      id: queueId,
+      tool: 'editor',
+      filename: initialOutName,
+      detailLabel: isMerge ? `Merge ${clips.length} clips` : 'Trim clip',
+      progress: 0,
+      sizeLabel: formatBytes(primary.sizeBytes),
+      status: 'running',
+      createdAt: new Date().toLocaleTimeString('en-US', { hour12: false }),
+    });
 
     try {
       if (isNativeBridgeAvailable()) {
-        const prefix = isMerge ? 'merge' : 'trim';
-        const outName = `workbench_${prefix}_${Date.now()}.mp4`;
+        const outName = initialOutName;
         const transformClips = clips.map((c) => {
           const isClipTrimmed = c.startSec > 0.05 || c.endSec < c.durationSec - 0.05;
           if (!isClipTrimmed) {
@@ -347,7 +364,10 @@ export const EditorView: React.FC<EditorViewProps> = ({
           filename: outName,
           targetDir: settings.videoOutputDir,
           title: bgTitle,
-          onProgress: (pct) => setProgress(pct),
+          onProgress: (pct) => {
+            setProgress(pct);
+            onUpdateMediaQueue?.(queueId, { progress: pct });
+          },
           onTaskId: (tid) => {
             activeTaskIdRef.current = tid;
           },
@@ -361,6 +381,13 @@ export const EditorView: React.FC<EditorViewProps> = ({
         setOutputFilename(res.filename);
         setSavedPublicPath(res.publicPath);
         const sizeLabel = formatBytes(res.sizeBytes);
+        onUpdateMediaQueue?.(queueId, {
+          filename: res.filename,
+          progress: 100,
+          sizeLabel,
+          status: 'success',
+          publicPath: res.publicPath,
+        });
 
         onAddLog('Editor', `Exported ${res.filename} (${sizeLabel}) -> ${res.publicPath}`, 'success');
         onUpdateRecentTask({
@@ -374,7 +401,10 @@ export const EditorView: React.FC<EditorViewProps> = ({
               clips,
               targetWidth: primary.width,
               targetHeight: primary.height,
-              onProgress: (pct) => setProgress(pct),
+              onProgress: (pct) => {
+                setProgress(pct);
+                onUpdateMediaQueue?.(queueId, { progress: pct });
+              },
             })
           : await transcodeVideoInBrowser({
               sourceUrl: primary.objectUrl,
@@ -383,15 +413,25 @@ export const EditorView: React.FC<EditorViewProps> = ({
               targetWidth: primary.width,
               targetHeight: primary.height,
               videoBitsPerSecond: 3_000_000,
-              onProgress: (pct) => setProgress(pct),
+              onProgress: (pct) => {
+                setProgress(pct);
+                onUpdateMediaQueue?.(queueId, { progress: pct });
+              },
             });
 
         const ext = result.mimeType.includes('mp4') ? 'mp4' : 'webm';
-        const prefix = isMerge ? 'merge' : 'trim';
         const outName = `workbench_${prefix}_${Date.now()}.${ext}`;
-        setOutputUrl(URL.createObjectURL(result.blob));
+        const objUrl = URL.createObjectURL(result.blob);
+        setOutputUrl(objUrl);
         setOutputFilename(outName);
         const sizeLabel = formatBytes(result.blob.size);
+        onUpdateMediaQueue?.(queueId, {
+          filename: outName,
+          progress: 100,
+          sizeLabel,
+          status: 'success',
+          downloadUrl: objUrl,
+        });
 
         onAddLog('Editor', `Exported ${outName} (${sizeLabel}) -> ${settings.videoOutputDir}`, 'success');
         onUpdateRecentTask({
@@ -404,6 +444,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
       activeTaskIdRef.current = null;
       const msg = err instanceof Error ? err.message : 'Export failed';
       setErrorMsg(msg);
+      onUpdateMediaQueue?.(queueId, { status: 'failed', errorMessage: msg });
       onAddLog('Editor', msg, 'error');
       onUpdateRecentTask({ label: 'Video export failed', status: 'error' });
     } finally {
