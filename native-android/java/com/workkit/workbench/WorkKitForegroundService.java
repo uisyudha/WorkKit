@@ -30,6 +30,8 @@ import androidx.media3.common.Effect;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.MimeTypes;
 import androidx.media3.common.util.UnstableApi;
+import androidx.media3.effect.Contrast;
+import androidx.media3.effect.FrameDropEffect;
 import androidx.media3.effect.Presentation;
 import androidx.media3.transformer.AudioEncoderSettings;
 import androidx.media3.transformer.Composition;
@@ -37,11 +39,13 @@ import androidx.media3.transformer.DefaultEncoderFactory;
 import androidx.media3.transformer.EditedMediaItem;
 import androidx.media3.transformer.EditedMediaItemSequence;
 import androidx.media3.transformer.Effects;
+import androidx.media3.transformer.EncoderSelector;
 import androidx.media3.transformer.ExportException;
 import androidx.media3.transformer.ExportResult;
 import androidx.media3.transformer.ProgressHolder;
 import androidx.media3.transformer.Transformer;
 import androidx.media3.transformer.VideoEncoderSettings;
+import com.google.common.collect.ImmutableList;
 import com.chaquo.python.PyObject;
 import com.chaquo.python.Python;
 import com.chaquo.python.android.AndroidPlatform;
@@ -92,6 +96,7 @@ public class WorkKitForegroundService extends Service {
     public static final String EXTRA_BITRATE = "bitrate";
     public static final String EXTRA_AUDIO_BITRATE = "audioBitrate";
     public static final String EXTRA_VIDEO_CODEC = "videoCodec";
+    public static final String EXTRA_FORCE_TRANSCODE = "forceTranscode";
     public static final String EXTRA_OUT_FILENAME = "outFilename";
 
     private static final String CHANNEL_ONGOING_ID = "workkit_background_tasks";
@@ -301,6 +306,7 @@ public class WorkKitForegroundService extends Service {
             final int audioBitrate = intent.getIntExtra(EXTRA_AUDIO_BITRATE, 0);
             final String videoCodecRaw = intent.getStringExtra(EXTRA_VIDEO_CODEC);
             final String videoCodec = (videoCodecRaw != null && !videoCodecRaw.isEmpty()) ? videoCodecRaw : "h264";
+            final boolean forceTranscode = intent.getBooleanExtra(EXTRA_FORCE_TRANSCODE, false);
             final String outFilename = intent.getStringExtra(EXTRA_OUT_FILENAME);
             final String taskId = intent.getStringExtra(EXTRA_TASK_ID);
             final String targetDir = intent.getStringExtra(EXTRA_TARGET_DIR);
@@ -323,6 +329,7 @@ public class WorkKitForegroundService extends Service {
                 bitrate,
                 audioBitrate,
                 videoCodec,
+                forceTranscode,
                 outFilename != null ? outFilename : ("workkit_" + System.currentTimeMillis() + ".mp4"),
                 taskId != null ? taskId : "",
                 targetDir != null ? targetDir : "Movies/WorkKit",
@@ -496,6 +503,14 @@ public class WorkKitForegroundService extends Service {
         }
     }
 
+    private static boolean isSoftwareCodec(MediaCodecInfo info) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            return info.isSoftwareOnly();
+        }
+        String name = info.getName().toLowerCase();
+        return name.startsWith("omx.google.") || name.startsWith("c2.android.") || name.contains(".sw.");
+    }
+
     @SuppressWarnings("UnsafeOptInUsageError")
     @UnstableApi
     private void runTransformJob(
@@ -505,6 +520,7 @@ public class WorkKitForegroundService extends Service {
         int bitrateBps,
         int audioBitrateBps,
         String requestedVideoCodec,
+        boolean forceTranscode,
         String outFilenameRaw,
         String taskId,
         String targetDir,
@@ -530,15 +546,19 @@ public class WorkKitForegroundService extends Service {
 
             final int evenWidth = requestedWidth > 0 ? Math.max(144, (requestedWidth / 2) * 2) : 0;
             final int evenHeight = requestedHeight > 0 ? Math.max(144, (requestedHeight / 2) * 2) : 0;
-            final List<Effect> videoEffects;
+            final List<Effect> videoEffects = new ArrayList<>();
+            if (forceTranscode) {
+                // Cap >30fps sources to 30fps and add a 0.2% imperceptible Contrast effect so Media3
+                // never treats Original resolution as a no-op transmux and always enforces bitrate.
+                videoEffects.add(FrameDropEffect.createDefaultFrameDropEffect(30f));
+                videoEffects.add(new Contrast(0.002f));
+            }
             if (evenWidth > 0 && evenHeight > 0) {
-                videoEffects = Collections.<Effect>singletonList(
+                videoEffects.add(
                     Presentation.createForWidthAndHeight(evenWidth, evenHeight, Presentation.LAYOUT_SCALE_TO_FIT)
                 );
             } else if (evenHeight > 0) {
-                videoEffects = Collections.<Effect>singletonList(Presentation.createForHeight(evenHeight));
-            } else {
-                videoEffects = Collections.<Effect>emptyList();
+                videoEffects.add(Presentation.createForHeight(evenHeight));
             }
             final Effects effects = new Effects(Collections.emptyList(), videoEffects);
 
@@ -578,7 +598,10 @@ public class WorkKitForegroundService extends Service {
                 composition,
                 bitrateBps,
                 audioBitrateBps,
+                forceTranscode,
                 initialCodec,
+                forceTranscode,
+                false,
                 false,
                 finalFilename,
                 taskId,
@@ -607,8 +630,11 @@ public class WorkKitForegroundService extends Service {
         final Composition composition,
         final int bitrateBps,
         final int audioBitrateBps,
+        final boolean forceTranscode,
         final String codecMode,
-        final boolean isFallbackRetry,
+        final boolean useCbr,
+        final boolean useSoftwareEncoder,
+        final boolean triedFallbackCodec,
         final String finalFilename,
         final String taskId,
         final String targetDir,
@@ -622,14 +648,41 @@ public class WorkKitForegroundService extends Service {
 
         final boolean useHevc = "hevc".equalsIgnoreCase(codecMode);
         final String targetVideoMime = useHevc ? MimeTypes.VIDEO_H265 : MimeTypes.VIDEO_H264;
-        final String codecLabel = useHevc ? "HEVC" : "H.264";
+        final String codecLabel = (useHevc ? "HEVC" : "H.264") + (useSoftwareEncoder ? " SW" : "");
 
         DefaultEncoderFactory.Builder encoderBuilder = new DefaultEncoderFactory.Builder(appCtx)
-            .setEnableFallback(true);
+            .setEnableFallback(!useSoftwareEncoder);
+
+        if (useSoftwareEncoder) {
+            encoderBuilder.setVideoEncoderSelector(new EncoderSelector() {
+                @NonNull
+                @Override
+                public ImmutableList<MediaCodecInfo> selectEncoderInfos(@NonNull String mimeType) {
+                    ImmutableList<MediaCodecInfo> all = EncoderSelector.DEFAULT.selectEncoderInfos(mimeType);
+                    List<MediaCodecInfo> sw = new ArrayList<>();
+                    List<MediaCodecInfo> hw = new ArrayList<>();
+                    for (MediaCodecInfo info : all) {
+                        if (isSoftwareCodec(info)) {
+                            sw.add(info);
+                        } else {
+                            hw.add(info);
+                        }
+                    }
+                    ImmutableList.Builder<MediaCodecInfo> ordered = ImmutableList.builder();
+                    ordered.addAll(sw);
+                    ordered.addAll(hw);
+                    return ordered.build();
+                }
+            });
+        }
+
         if (bitrateBps > 0) {
+            int mode = useCbr
+                ? MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR
+                : MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR;
             VideoEncoderSettings videoSettings = new VideoEncoderSettings.Builder()
                 .setBitrate(bitrateBps)
-                .setBitrateMode(MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR)
+                .setBitrateMode(mode)
                 .build();
             encoderBuilder.setRequestedVideoEncoderSettings(videoSettings);
         }
@@ -652,6 +705,54 @@ public class WorkKitForegroundService extends Service {
                 if (pollRef[0] != null) {
                     mainHandler.removeCallbacks(pollRef[0]);
                 }
+
+                // If hardware encoder ignored our target bitrate (or Media3 transmuxed), retry
+                // automatically with the software encoder in CBR mode to guarantee target size.
+                if (forceTranscode && bitrateBps > 0 && !useSoftwareEncoder) {
+                    long actualVideoBitrate = exportResult.averageVideoBitrate;
+                    long outBytes = outFile.length();
+                    long durationMs = exportResult.durationMs;
+                    long expectedTotalBytes = durationMs > 0
+                        ? ((long) (bitrateBps + Math.max(64_000, audioBitrateBps)) * durationMs) / 8000L
+                        : 0L;
+                    boolean transmuxed = exportResult.videoEncoderName == null;
+                    boolean bitrateIgnored =
+                        (actualVideoBitrate > 0 && actualVideoBitrate > (long) (bitrateBps * 1.40)) ||
+                        (expectedTotalBytes > 0 && outBytes > (long) (expectedTotalBytes * 1.40));
+
+                    if (transmuxed || bitrateIgnored) {
+                        if (outFile.exists()) {
+                            outFile.delete();
+                        }
+                        snapshot.progress = 1;
+                        updateNotificationDirectly(
+                            appCtx,
+                            mediaTitle,
+                            "Mengompres ulang presisi (encoder software)...",
+                            "convert",
+                            1
+                        );
+                        startTransformAttempt(
+                            appCtx,
+                            stagingDir,
+                            composition,
+                            bitrateBps,
+                            audioBitrateBps,
+                            true,
+                            codecMode,
+                            true,
+                            true,
+                            triedFallbackCodec,
+                            finalFilename,
+                            taskId,
+                            targetDir,
+                            mediaTitle,
+                            snapshot
+                        );
+                        return;
+                    }
+                }
+
                 downloadExecutor.execute(() -> {
                     try {
                         updateNotificationDirectly(appCtx, mediaTitle, "Menyimpan MP4 ke folder output...", "convert", 99);
@@ -702,8 +803,72 @@ public class WorkKitForegroundService extends Service {
                     outFile.delete();
                 }
 
-                // Fallback cleanly from HEVC to H.264 if device hardware encoder rejects HEVC
-                if (useHevc && !isFallbackRetry) {
+                if (!useSoftwareEncoder && useCbr && forceTranscode) {
+                    updateNotificationDirectly(appCtx, mediaTitle, "Beralih ke encoder presisi (SW)...", "convert", 1);
+                    startTransformAttempt(
+                        appCtx,
+                        stagingDir,
+                        composition,
+                        bitrateBps,
+                        audioBitrateBps,
+                        true,
+                        codecMode,
+                        true,
+                        true,
+                        triedFallbackCodec,
+                        finalFilename,
+                        taskId,
+                        targetDir,
+                        mediaTitle,
+                        snapshot
+                    );
+                    return;
+                }
+
+                if (useSoftwareEncoder && useHevc && !triedFallbackCodec) {
+                    updateNotificationDirectly(appCtx, mediaTitle, "Beralih ke H.264 SW untuk kompatibilitas...", "convert", 1);
+                    startTransformAttempt(
+                        appCtx,
+                        stagingDir,
+                        composition,
+                        bitrateBps,
+                        audioBitrateBps,
+                        forceTranscode,
+                        "h264",
+                        useCbr,
+                        true,
+                        true,
+                        finalFilename,
+                        taskId,
+                        targetDir,
+                        mediaTitle,
+                        snapshot
+                    );
+                    return;
+                }
+
+                if (useSoftwareEncoder && useCbr) {
+                    startTransformAttempt(
+                        appCtx,
+                        stagingDir,
+                        composition,
+                        bitrateBps,
+                        audioBitrateBps,
+                        forceTranscode,
+                        codecMode,
+                        false,
+                        true,
+                        true,
+                        finalFilename,
+                        taskId,
+                        targetDir,
+                        mediaTitle,
+                        snapshot
+                    );
+                    return;
+                }
+
+                if (!forceTranscode && useHevc && !triedFallbackCodec) {
                     updateNotificationDirectly(appCtx, mediaTitle, "Beralih ke H.264 untuk kompatibilitas perangkat...", "convert", 1);
                     startTransformAttempt(
                         appCtx,
@@ -711,7 +876,10 @@ public class WorkKitForegroundService extends Service {
                         composition,
                         bitrateBps,
                         audioBitrateBps,
+                        false,
                         "h264",
+                        false,
+                        false,
                         true,
                         finalFilename,
                         taskId,
@@ -780,14 +948,37 @@ public class WorkKitForegroundService extends Service {
             } catch (Throwable err) {
                 if (finished.compareAndSet(false, true)) {
                     if (outFile.exists()) outFile.delete();
-                    if (useHevc && !isFallbackRetry) {
+                    if (!useSoftwareEncoder && forceTranscode) {
                         startTransformAttempt(
                             appCtx,
                             stagingDir,
                             composition,
                             bitrateBps,
                             audioBitrateBps,
+                            true,
+                            codecMode,
+                            true,
+                            true,
+                            triedFallbackCodec,
+                            finalFilename,
+                            taskId,
+                            targetDir,
+                            mediaTitle,
+                            snapshot
+                        );
+                        return;
+                    }
+                    if (useHevc && !triedFallbackCodec) {
+                        startTransformAttempt(
+                            appCtx,
+                            stagingDir,
+                            composition,
+                            bitrateBps,
+                            audioBitrateBps,
+                            forceTranscode,
                             "h264",
+                            false,
+                            useSoftwareEncoder,
                             true,
                             finalFilename,
                             taskId,

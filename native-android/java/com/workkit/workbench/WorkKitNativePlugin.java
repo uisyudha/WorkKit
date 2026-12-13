@@ -356,6 +356,7 @@ public class WorkKitNativePlugin extends Plugin {
         int bitrate = call.getInt("bitrate", 1_600_000);
         int audioBitrate = call.getInt("audioBitrate", 0);
         String videoCodec = call.getString("videoCodec", "h264");
+        boolean forceTranscode = Boolean.TRUE.equals(call.getBoolean("forceTranscode", false));
         String filename = call.getString("filename", "compressed.mp4");
         String targetDir = call.getString("targetDir", "Movies/WorkKit");
         String title = call.getString("title", "Mengonversi Video ke MP4");
@@ -406,6 +407,7 @@ public class WorkKitNativePlugin extends Plugin {
             intent.putExtra(WorkKitForegroundService.EXTRA_BITRATE, bitrate);
             intent.putExtra(WorkKitForegroundService.EXTRA_AUDIO_BITRATE, audioBitrate);
             intent.putExtra(WorkKitForegroundService.EXTRA_VIDEO_CODEC, videoCodec);
+            intent.putExtra(WorkKitForegroundService.EXTRA_FORCE_TRANSCODE, forceTranscode);
             intent.putExtra(WorkKitForegroundService.EXTRA_OUT_FILENAME, filename);
             intent.putExtra(WorkKitForegroundService.EXTRA_TARGET_DIR, targetDir);
             intent.putExtra(WorkKitForegroundService.EXTRA_TITLE, title);

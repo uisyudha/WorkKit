@@ -2,7 +2,7 @@
 **Nama Proyek:** WorkKit / WorkBench (Modular Personal Utility Suite)
 **Platform:** Web SPA (React + TypeScript + Vite + Express) & Android APK (Capacitor + Native Android)
 **Target Pengguna:** Internal / Personal Work Tool & Integrator Kesehatan
-**Versi Dokumen:** 1.1.2
+**Versi Dokumen:** 1.1.3
 **Terakhir Diperbarui:** 2026-12-12
 
 ---
@@ -34,11 +34,11 @@ Alat untuk memeriksa dan mengunduh media dari tautan web ke penyimpanan perangka
 * **Inspect-First Flow:** Memeriksa metadata dan daftar resolusi video (`1080p`, `720p`, `480p`, `360p`) atau format audio (`MP3`/`M4A`) beserta estimasi ukuran sebelum mengunduh.
 * **Eksekusi Latar Belakang:** Pada Android APK berjalan di dalam `WorkKitForegroundService` dengan dukungan resume sync dan notifikasi progres.
 
-### Modul 2: Video Compressor *(Diperbarui di v1.1.2)*
-Alat untuk memperkecil ukuran file video secara signifikan (mis. 300 MB menjadi ~100 MB atau lebih kecil) dengan kontrol resolusi dan bitrate yang presisi.
+### Modul 2: Video Compressor *(Diperbarui di v1.1.3)*
+Alat untuk memperkecil ukuran file video secara signifikan (mis. 239–300 MB menjadi ~100 MB atau lebih kecil) dengan kontrol resolusi dan bitrate yang presisi.
 * **Input:** Pemilih galeri maupun native File Manager (`ACTION_OPEN_DOCUMENT`), menampilkan dimensi asli, durasi, dan bitrate sumber.
 * **Kontrol Resolusi Output:** Memilih antara **Original** (tetap di resolusi asli sambil menekan bitrate) atau menurunkan ke **720p**, **480p**, atau **360p** sesuai rasio aspek (mendukung orientasi landscape maupun portrait tanpa *upscaling*).
-* **Target Kompresi & Codec:** Preset dinamis berbasis ukuran & durasi file (`Balanced ~50%`, `Small ~33%` sebagai *default*, `Max ~20%`, dan `Custom MB`), pilihan codec **H.265 (HEVC)** (dengan auto-fallback **H.264** pada Android) atau **H.264**, pembatasan bitrate audio AAC (`AudioEncoderSettings`), serta estimasi ukuran dan bitrate hasil secara real-time.
+* **Target Kompresi & Codec:** Preset dinamis berbasis ukuran & durasi file (`Balanced ~50%`, `Small ~33%` sebagai *default*, `Max ~20%`, dan `Custom MB`), pilihan codec **H.265 (HEVC)** (dengan auto-fallback **H.264** pada Android) atau **H.264**, pembatasan bitrate audio AAC (`AudioEncoderSettings`), penegakan mode bitrate CBR + anti-transmux (`forceTranscode`), verifikasi bitrate hasil ekspor dengan fallback otomatis ke encoder software jika encoder hardware mengabaikan target bitrate, serta estimasi ukuran dan bitrate hasil secara real-time.
 * **Output:** Menghasilkan MP4 standar yang dapat di-seek penuh (`Media3 Transformer` di Android, `MediaRecorder` di browser).
 
 ### Modul 3: Video Editor (Unified Trim & Merge)

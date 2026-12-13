@@ -2,6 +2,14 @@
 
 All notable changes to **WorkKit / WorkBench** are documented in this file.
 
+## [1.1.3] - 2026-12-12
+
+### Fixed
+- **Strict Target-Size Enforcement on `Original` 1080p & `H.265` Compression (`WorkKitForegroundService`, `WorkKitNativePlugin`, `CompressorView`)**:
+  - Added `forceTranscode: true` from `CompressorView` through `nativeBridge.ts` and `WorkKitNativePlugin` into `WorkKitForegroundService`.
+  - Applied `FrameDropEffect.createDefaultFrameDropEffect(30f)` and an imperceptible `Contrast(0.002f)` effect when `forceTranscode` is active so Media3 Transformer never treats `Original` resolution (`1920×1080`) or matching `H.265 → H.265` streams as a no-op video transmux.
+  - Switched compression encoding to `BITRATE_MODE_CBR` and added post-export verification of `ExportResult.videoEncoderName`, `averageVideoBitrate`, and output file size (`outFile.length()`) with automatic precision software-encoder (`c2.android.hevc` / `c2.android.avc`) retry if a device hardware encoder ignores or clamps the requested bitrate (fixing cases like `239 MB → 223.35 MB` instead of the `100 MB` target).
+
 ## [1.1.2] - 2026-12-12
 
 ### Added

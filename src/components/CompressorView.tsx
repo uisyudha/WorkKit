@@ -297,6 +297,7 @@ export const CompressorView: React.FC<CompressorViewProps> = ({
           bitrate: compressionPlan.videoBitrate,
           audioBitrate: compressionPlan.audioBitrate,
           videoCodec,
+          forceTranscode: true,
           filename: outName,
           targetDir: settings.videoOutputDir,
           title: `Mengompres ${video.name}`,
