@@ -102,6 +102,8 @@ export interface WorkKitNativePlugin {
     targetWidth?: number;
     targetHeight: number;
     bitrate: number;
+    audioBitrate?: number;
+    videoCodec?: 'h264' | 'hevc';
     filename: string;
     targetDir: string;
     title: string;
@@ -220,6 +222,8 @@ export async function runNativeVideoTransform(options: {
   targetWidth?: number;
   targetHeight: number;
   bitrate: number;
+  audioBitrate?: number;
+  videoCodec?: 'h264' | 'hevc';
   filename: string;
   targetDir: string;
   title: string;
@@ -262,6 +266,8 @@ export async function runNativeVideoTransform(options: {
       targetWidth: options.targetWidth ?? 0,
       targetHeight: options.targetHeight,
       bitrate: options.bitrate,
+      audioBitrate: options.audioBitrate,
+      videoCodec: options.videoCodec,
       filename: options.filename,
       targetDir: options.targetDir,
       title: options.title,

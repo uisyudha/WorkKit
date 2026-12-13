@@ -31,6 +31,7 @@ import androidx.media3.common.MediaItem;
 import androidx.media3.common.MimeTypes;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.effect.Presentation;
+import androidx.media3.transformer.AudioEncoderSettings;
 import androidx.media3.transformer.Composition;
 import androidx.media3.transformer.DefaultEncoderFactory;
 import androidx.media3.transformer.EditedMediaItem;
@@ -89,6 +90,8 @@ public class WorkKitForegroundService extends Service {
     public static final String EXTRA_TARGET_WIDTH = "targetWidth";
     public static final String EXTRA_TARGET_HEIGHT = "targetHeight";
     public static final String EXTRA_BITRATE = "bitrate";
+    public static final String EXTRA_AUDIO_BITRATE = "audioBitrate";
+    public static final String EXTRA_VIDEO_CODEC = "videoCodec";
     public static final String EXTRA_OUT_FILENAME = "outFilename";
 
     private static final String CHANNEL_ONGOING_ID = "workkit_background_tasks";
@@ -295,6 +298,9 @@ public class WorkKitForegroundService extends Service {
             final int targetWidth = intent.getIntExtra(EXTRA_TARGET_WIDTH, 0);
             final int targetHeight = intent.getIntExtra(EXTRA_TARGET_HEIGHT, 0);
             final int bitrate = intent.getIntExtra(EXTRA_BITRATE, 1_600_000);
+            final int audioBitrate = intent.getIntExtra(EXTRA_AUDIO_BITRATE, 0);
+            final String videoCodecRaw = intent.getStringExtra(EXTRA_VIDEO_CODEC);
+            final String videoCodec = (videoCodecRaw != null && !videoCodecRaw.isEmpty()) ? videoCodecRaw : "h264";
             final String outFilename = intent.getStringExtra(EXTRA_OUT_FILENAME);
             final String taskId = intent.getStringExtra(EXTRA_TASK_ID);
             final String targetDir = intent.getStringExtra(EXTRA_TARGET_DIR);
@@ -315,6 +321,8 @@ public class WorkKitForegroundService extends Service {
                 targetWidth,
                 targetHeight,
                 bitrate,
+                audioBitrate,
+                videoCodec,
                 outFilename != null ? outFilename : ("workkit_" + System.currentTimeMillis() + ".mp4"),
                 taskId != null ? taskId : "",
                 targetDir != null ? targetDir : "Movies/WorkKit",
@@ -495,6 +503,8 @@ public class WorkKitForegroundService extends Service {
         int requestedWidth,
         int requestedHeight,
         int bitrateBps,
+        int audioBitrateBps,
+        String requestedVideoCodec,
         String outFilenameRaw,
         String taskId,
         String targetDir,
@@ -508,18 +518,14 @@ public class WorkKitForegroundService extends Service {
             : (safeFilename + ".mp4");
 
         try {
-            JSONArray clipsArr = new JSONArray(clipsJson);
+            final JSONArray clipsArr = new JSONArray(clipsJson);
             if (clipsArr.length() == 0) {
                 throw new IllegalArgumentException("No input clips provided");
             }
 
-            File stagingDir = new File(appCtx.getCacheDir(), "transform_staging");
+            final File stagingDir = new File(appCtx.getCacheDir(), "transform_staging");
             if (!stagingDir.exists()) {
                 stagingDir.mkdirs();
-            }
-            final File outFile = new File(stagingDir, System.currentTimeMillis() + "_" + finalFilename);
-            if (outFile.exists()) {
-                outFile.delete();
             }
 
             final int evenWidth = requestedWidth > 0 ? Math.max(144, (requestedWidth / 2) * 2) : 0;
@@ -565,148 +571,21 @@ public class WorkKitForegroundService extends Service {
             }
 
             final Composition composition = new Composition.Builder(new EditedMediaItemSequence(editedItems)).build();
-
-            DefaultEncoderFactory.Builder encoderBuilder = new DefaultEncoderFactory.Builder(appCtx)
-                .setEnableFallback(true);
-            if (bitrateBps > 0) {
-                VideoEncoderSettings videoSettings = new VideoEncoderSettings.Builder()
-                    .setBitrate(bitrateBps)
-                    .setBitrateMode(MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR)
-                    .build();
-                encoderBuilder.setRequestedVideoEncoderSettings(videoSettings);
-            }
-
-            final AtomicBoolean finished = new AtomicBoolean(false);
-            final ProgressHolder progressHolder = new ProgressHolder();
-            final Transformer[] transformerRef = new Transformer[1];
-            final Runnable[] pollRef = new Runnable[1];
-
-            Transformer.Listener listener = new Transformer.Listener() {
-                @Override
-                public void onCompleted(@NonNull Composition comp, @NonNull ExportResult exportResult) {
-                    if (!finished.compareAndSet(false, true)) return;
-                    if (pollRef[0] != null) {
-                        mainHandler.removeCallbacks(pollRef[0]);
-                    }
-                    downloadExecutor.execute(() -> {
-                        try {
-                            updateNotificationDirectly(appCtx, mediaTitle, "Menyimpan MP4 ke folder output...", "convert", 99);
-                            String publicPath = saveToPublicMediaStore(appCtx, outFile, finalFilename, "video/mp4", targetDir);
-                            long sizeBytes = outFile.length();
-                            outFile.delete();
-
-                            snapshot.status = "success";
-                            snapshot.progress = 100;
-                            snapshot.downloadedBytes = sizeBytes;
-                            snapshot.totalBytes = sizeBytes;
-                            snapshot.publicPath = publicPath;
-                            snapshot.filename = finalFilename;
-                            snapshot.title = mediaTitle;
-                            snapshot.mimeType = "video/mp4";
-
-                            DownloadCallback cb = taskCallbacks.remove(taskId);
-                            if (cb != null) {
-                                cb.onComplete(snapshot);
-                            }
-                            completeJob("Konversi MP4 Selesai", publicPath, true);
-                        } catch (Throwable err) {
-                            String msg = err.getMessage() != null ? err.getMessage() : "Failed saving MP4 output";
-                            outFile.delete();
-                            snapshot.status = "failed";
-                            snapshot.progress = 0;
-                            snapshot.error = msg;
-                            DownloadCallback cb = taskCallbacks.remove(taskId);
-                            if (cb != null) {
-                                cb.onError(snapshot);
-                            }
-                            completeJob("Konversi MP4 Gagal", msg, false);
-                        }
-                    });
-                }
-
-                @Override
-                public void onError(
-                    @NonNull Composition comp,
-                    @NonNull ExportResult exportResult,
-                    @NonNull ExportException exportException
-                ) {
-                    if (!finished.compareAndSet(false, true)) return;
-                    if (pollRef[0] != null) {
-                        mainHandler.removeCallbacks(pollRef[0]);
-                    }
-                    if (outFile.exists()) {
-                        outFile.delete();
-                    }
-                    String msg = exportException.getMessage() != null
-                        ? exportException.getMessage()
-                        : ("Media3 transform error (" + exportException.errorCode + ")");
-                    snapshot.status = "failed";
-                    snapshot.progress = 0;
-                    snapshot.error = msg;
-
-                    DownloadCallback cb = taskCallbacks.remove(taskId);
-                    if (cb != null) {
-                        cb.onError(snapshot);
-                    }
-                    completeJob("Konversi MP4 Gagal", msg, false);
-                }
-            };
-
-            final Transformer transformer = new Transformer.Builder(appCtx)
-                .setLooper(Looper.getMainLooper())
-                .setVideoMimeType(MimeTypes.VIDEO_H264)
-                .setAudioMimeType(MimeTypes.AUDIO_AAC)
-                .setEncoderFactory(encoderBuilder.build())
-                .addListener(listener)
-                .build();
-            transformerRef[0] = transformer;
-
-            pollRef[0] = new Runnable() {
-                @Override
-                public void run() {
-                    if (finished.get() || transformerRef[0] == null) {
-                        return;
-                    }
-                    try {
-                        int state = transformerRef[0].getProgress(progressHolder);
-                        if (state == Transformer.PROGRESS_STATE_AVAILABLE) {
-                            int pct = Math.max(1, Math.min(98, progressHolder.progress));
-                            if (pct != snapshot.progress) {
-                                snapshot.progress = pct;
-                                updateNotificationDirectly(appCtx, mediaTitle, pct + "% • Encoding MP4 (H.264)", "convert", pct);
-                                DownloadCallback cb = taskCallbacks.get(taskId);
-                                if (cb != null) {
-                                    cb.onProgress(taskId, pct, pct, 100);
-                                }
-                            }
-                        }
-                    } catch (Throwable ignored) {
-                    }
-                    if (!finished.get()) {
-                        mainHandler.postDelayed(this, 350);
-                    }
-                }
-            };
-
-            mainHandler.post(() -> {
-                try {
-                    transformer.start(composition, outFile.getAbsolutePath());
-                    mainHandler.postDelayed(pollRef[0], 350);
-                } catch (Throwable err) {
-                    if (finished.compareAndSet(false, true)) {
-                        if (outFile.exists()) outFile.delete();
-                        String msg = err.getMessage() != null ? err.getMessage() : "Failed to start MP4 encoder";
-                        snapshot.status = "failed";
-                        snapshot.progress = 0;
-                        snapshot.error = msg;
-                        DownloadCallback cb = taskCallbacks.remove(taskId);
-                        if (cb != null) {
-                            cb.onError(snapshot);
-                        }
-                        completeJob("Konversi MP4 Gagal", msg, false);
-                    }
-                }
-            });
+            final String initialCodec = "hevc".equalsIgnoreCase(requestedVideoCodec) ? "hevc" : "h264";
+            startTransformAttempt(
+                appCtx,
+                stagingDir,
+                composition,
+                bitrateBps,
+                audioBitrateBps,
+                initialCodec,
+                false,
+                finalFilename,
+                taskId,
+                targetDir,
+                mediaTitle,
+                snapshot
+            );
         } catch (Throwable err) {
             String msg = err.getMessage() != null ? err.getMessage() : "Transform setup failed";
             snapshot.status = "failed";
@@ -718,6 +597,218 @@ public class WorkKitForegroundService extends Service {
             }
             completeJob("Konversi MP4 Gagal", msg, false);
         }
+    }
+
+    @SuppressWarnings("UnsafeOptInUsageError")
+    @UnstableApi
+    private void startTransformAttempt(
+        final Context appCtx,
+        final File stagingDir,
+        final Composition composition,
+        final int bitrateBps,
+        final int audioBitrateBps,
+        final String codecMode,
+        final boolean isFallbackRetry,
+        final String finalFilename,
+        final String taskId,
+        final String targetDir,
+        final String mediaTitle,
+        final DownloadTaskSnapshot snapshot
+    ) {
+        final File outFile = new File(stagingDir, System.currentTimeMillis() + "_" + finalFilename);
+        if (outFile.exists()) {
+            outFile.delete();
+        }
+
+        final boolean useHevc = "hevc".equalsIgnoreCase(codecMode);
+        final String targetVideoMime = useHevc ? MimeTypes.VIDEO_H265 : MimeTypes.VIDEO_H264;
+        final String codecLabel = useHevc ? "HEVC" : "H.264";
+
+        DefaultEncoderFactory.Builder encoderBuilder = new DefaultEncoderFactory.Builder(appCtx)
+            .setEnableFallback(true);
+        if (bitrateBps > 0) {
+            VideoEncoderSettings videoSettings = new VideoEncoderSettings.Builder()
+                .setBitrate(bitrateBps)
+                .setBitrateMode(MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR)
+                .build();
+            encoderBuilder.setRequestedVideoEncoderSettings(videoSettings);
+        }
+        if (audioBitrateBps > 0) {
+            AudioEncoderSettings audioSettings = new AudioEncoderSettings.Builder()
+                .setBitrate(audioBitrateBps)
+                .build();
+            encoderBuilder.setRequestedAudioEncoderSettings(audioSettings);
+        }
+
+        final AtomicBoolean finished = new AtomicBoolean(false);
+        final ProgressHolder progressHolder = new ProgressHolder();
+        final Transformer[] transformerRef = new Transformer[1];
+        final Runnable[] pollRef = new Runnable[1];
+
+        Transformer.Listener listener = new Transformer.Listener() {
+            @Override
+            public void onCompleted(@NonNull Composition comp, @NonNull ExportResult exportResult) {
+                if (!finished.compareAndSet(false, true)) return;
+                if (pollRef[0] != null) {
+                    mainHandler.removeCallbacks(pollRef[0]);
+                }
+                downloadExecutor.execute(() -> {
+                    try {
+                        updateNotificationDirectly(appCtx, mediaTitle, "Menyimpan MP4 ke folder output...", "convert", 99);
+                        String publicPath = saveToPublicMediaStore(appCtx, outFile, finalFilename, "video/mp4", targetDir);
+                        long sizeBytes = outFile.length();
+                        outFile.delete();
+
+                        snapshot.status = "success";
+                        snapshot.progress = 100;
+                        snapshot.downloadedBytes = sizeBytes;
+                        snapshot.totalBytes = sizeBytes;
+                        snapshot.publicPath = publicPath;
+                        snapshot.filename = finalFilename;
+                        snapshot.title = mediaTitle;
+                        snapshot.mimeType = "video/mp4";
+
+                        DownloadCallback cb = taskCallbacks.remove(taskId);
+                        if (cb != null) {
+                            cb.onComplete(snapshot);
+                        }
+                        completeJob("Konversi MP4 Selesai", publicPath, true);
+                    } catch (Throwable err) {
+                        String msg = err.getMessage() != null ? err.getMessage() : "Failed saving MP4 output";
+                        outFile.delete();
+                        snapshot.status = "failed";
+                        snapshot.progress = 0;
+                        snapshot.error = msg;
+                        DownloadCallback cb = taskCallbacks.remove(taskId);
+                        if (cb != null) {
+                            cb.onError(snapshot);
+                        }
+                        completeJob("Konversi MP4 Gagal", msg, false);
+                    }
+                });
+            }
+
+            @Override
+            public void onError(
+                @NonNull Composition comp,
+                @NonNull ExportResult exportResult,
+                @NonNull ExportException exportException
+            ) {
+                if (!finished.compareAndSet(false, true)) return;
+                if (pollRef[0] != null) {
+                    mainHandler.removeCallbacks(pollRef[0]);
+                }
+                if (outFile.exists()) {
+                    outFile.delete();
+                }
+
+                // Fallback cleanly from HEVC to H.264 if device hardware encoder rejects HEVC
+                if (useHevc && !isFallbackRetry) {
+                    updateNotificationDirectly(appCtx, mediaTitle, "Beralih ke H.264 untuk kompatibilitas perangkat...", "convert", 1);
+                    startTransformAttempt(
+                        appCtx,
+                        stagingDir,
+                        composition,
+                        bitrateBps,
+                        audioBitrateBps,
+                        "h264",
+                        true,
+                        finalFilename,
+                        taskId,
+                        targetDir,
+                        mediaTitle,
+                        snapshot
+                    );
+                    return;
+                }
+
+                String msg = exportException.getMessage() != null
+                    ? exportException.getMessage()
+                    : ("Media3 transform error (" + exportException.errorCode + ")");
+                snapshot.status = "failed";
+                snapshot.progress = 0;
+                snapshot.error = msg;
+
+                DownloadCallback cb = taskCallbacks.remove(taskId);
+                if (cb != null) {
+                    cb.onError(snapshot);
+                }
+                completeJob("Konversi MP4 Gagal", msg, false);
+            }
+        };
+
+        final Transformer transformer = new Transformer.Builder(appCtx)
+            .setLooper(Looper.getMainLooper())
+            .setVideoMimeType(targetVideoMime)
+            .setAudioMimeType(MimeTypes.AUDIO_AAC)
+            .setEncoderFactory(encoderBuilder.build())
+            .addListener(listener)
+            .build();
+        transformerRef[0] = transformer;
+
+        pollRef[0] = new Runnable() {
+            @Override
+            public void run() {
+                if (finished.get() || transformerRef[0] == null) {
+                    return;
+                }
+                try {
+                    int state = transformerRef[0].getProgress(progressHolder);
+                    if (state == Transformer.PROGRESS_STATE_AVAILABLE) {
+                        int pct = Math.max(1, Math.min(98, progressHolder.progress));
+                        if (pct != snapshot.progress) {
+                            snapshot.progress = pct;
+                            updateNotificationDirectly(appCtx, mediaTitle, pct + "% • Encoding MP4 (" + codecLabel + ")", "convert", pct);
+                            DownloadCallback cb = taskCallbacks.get(taskId);
+                            if (cb != null) {
+                                cb.onProgress(taskId, pct, pct, 100);
+                            }
+                        }
+                    }
+                } catch (Throwable ignored) {
+                }
+                if (!finished.get()) {
+                    mainHandler.postDelayed(this, 350);
+                }
+            }
+        };
+
+        mainHandler.post(() -> {
+            try {
+                transformer.start(composition, outFile.getAbsolutePath());
+                mainHandler.postDelayed(pollRef[0], 350);
+            } catch (Throwable err) {
+                if (finished.compareAndSet(false, true)) {
+                    if (outFile.exists()) outFile.delete();
+                    if (useHevc && !isFallbackRetry) {
+                        startTransformAttempt(
+                            appCtx,
+                            stagingDir,
+                            composition,
+                            bitrateBps,
+                            audioBitrateBps,
+                            "h264",
+                            true,
+                            finalFilename,
+                            taskId,
+                            targetDir,
+                            mediaTitle,
+                            snapshot
+                        );
+                        return;
+                    }
+                    String msg = err.getMessage() != null ? err.getMessage() : "Failed to start MP4 encoder";
+                    snapshot.status = "failed";
+                    snapshot.progress = 0;
+                    snapshot.error = msg;
+                    DownloadCallback cb = taskCallbacks.remove(taskId);
+                    if (cb != null) {
+                        cb.onError(snapshot);
+                    }
+                    completeJob("Konversi MP4 Gagal", msg, false);
+                }
+            }
+        });
     }
 
     private void completeJob(String title, String detail, boolean success) {

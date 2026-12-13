@@ -354,6 +354,8 @@ public class WorkKitNativePlugin extends Plugin {
         int targetWidth = call.getInt("targetWidth", 0);
         int targetHeight = call.getInt("targetHeight", 0);
         int bitrate = call.getInt("bitrate", 1_600_000);
+        int audioBitrate = call.getInt("audioBitrate", 0);
+        String videoCodec = call.getString("videoCodec", "h264");
         String filename = call.getString("filename", "compressed.mp4");
         String targetDir = call.getString("targetDir", "Movies/WorkKit");
         String title = call.getString("title", "Mengonversi Video ke MP4");
@@ -402,10 +404,12 @@ public class WorkKitNativePlugin extends Plugin {
             intent.putExtra(WorkKitForegroundService.EXTRA_TARGET_WIDTH, targetWidth);
             intent.putExtra(WorkKitForegroundService.EXTRA_TARGET_HEIGHT, targetHeight);
             intent.putExtra(WorkKitForegroundService.EXTRA_BITRATE, bitrate);
+            intent.putExtra(WorkKitForegroundService.EXTRA_AUDIO_BITRATE, audioBitrate);
+            intent.putExtra(WorkKitForegroundService.EXTRA_VIDEO_CODEC, videoCodec);
             intent.putExtra(WorkKitForegroundService.EXTRA_OUT_FILENAME, filename);
             intent.putExtra(WorkKitForegroundService.EXTRA_TARGET_DIR, targetDir);
             intent.putExtra(WorkKitForegroundService.EXTRA_TITLE, title);
-            intent.putExtra(WorkKitForegroundService.EXTRA_DETAIL, "Menyiapkan encoder MP4 (H.264)...");
+            intent.putExtra(WorkKitForegroundService.EXTRA_DETAIL, "Menyiapkan encoder MP4 (" + ("hevc".equalsIgnoreCase(videoCodec) ? "HEVC" : "H.264") + ")...");
             intent.putExtra(WorkKitForegroundService.EXTRA_KIND, "convert");
             intent.putExtra(WorkKitForegroundService.EXTRA_PROGRESS, 1);
 

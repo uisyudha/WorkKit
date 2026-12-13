@@ -5,7 +5,7 @@ WorkKit (ditampilkan sebagai **WorkBench** di antarmuka aplikasi) adalah aplikas
 ## Modul Utama
 
 1. **VideoGrab** — Inspeksi tautan media, pemilihan resolusi/format (MP4 / MP3), antrean unduhan, dan dukungan ekstraksi on-device (`yt-dlp` via Chaquopy pada Android APK).
-2. **Video Compressor** — Kompresi video lokal dengan pilihan preset (`Balanced`, `High Fidelity`, `Custom`) dan estimasi ukuran output.
+2. **Video Compressor** — Kompresi video lokal dengan pilihan resolusi (`Original`, `720p`, `480p`, `360p`), preset target ukuran berbasis durasi (`Balanced ~50%`, `Small ~33%`, `Max ~20%`, `Custom MB`), pilihan codec `H.265 (HEVC)` / `H.264`, serta estimasi ukuran output.
 3. **Video Editor** — Timeline terpadu untuk melakukan trim per klip, duplikasi segmen, pengurutan ulang, dan merge menjadi satu file MP4.
 4. **SATUSEHAT & BPJS API Explorer** — Eksplorasi penuh **193 endpoint SATUSEHAT FHIR R4** (35 resource/grup) dari Postman Collection resmi serta endpoint **BPJS Kesehatan VClaim** dan **Custom Endpoint**.
 

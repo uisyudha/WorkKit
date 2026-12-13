@@ -2,6 +2,17 @@
 
 All notable changes to **WorkKit / WorkBench** are documented in this file.
 
+## [1.1.2] - 2026-12-12
+
+### Added
+- **Video Compressor Resolution & Codec Controls (`CompressorView`)**:
+  - Added explicit **Output Resolution** selector (`Original`, `720p`, `480p`, `360p`) with automatic aspect-ratio scaling based on the short edge (supporting both landscape and portrait videos without upscaling) and explicit dimension passing so `Original` forces re-encoding instead of transmuxing.
+  - Added **Compression Target** presets calculated dynamically from actual source file size & duration: **Balanced (`~50%`)**, **Small (`~33%` — e.g. 300 MB → ~100 MB)** as default, **Max (`~20%`)**, and **Custom (`MB`)** to specify an exact target size.
+  - Added **H.265 (HEVC)** vs **H.264** codec selector on Android APK builds (`WorkKitForegroundService` + `WorkKitNativePlugin`), plus `AudioEncoderSettings` AAC bitrate capping (`128k` / `96k` / `64k`) and automatic fallback to `H.264` if a device hardware encoder rejects HEVC.
+
+### Fixed
+- **Under-Compressed Large Videos (`300 MB → 200 MB`)**: Replaced the hardcoded `1.6 Mbps` / `850 kbps` bitrates and bypassed-audio encoding with duration-aware target bitrate calculation, `AudioEncoderSettings` bitrate caps, and `Presentation.createForWidthAndHeight` forced-transcode sizing so large or long videos reliably hit 67%–80% file size reductions.
+
 ## [1.1.1] - 2026-12-12
 
 ### Added
