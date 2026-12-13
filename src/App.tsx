@@ -90,6 +90,9 @@ export function App() {
   const compressorTaskIdRef = useRef<string | null>(null);
   compressorTaskIdRef.current = compressorSession.activeTaskId;
 
+  const videoGrabQueueRef = useRef<VideoGrabItem[]>(videoGrabQueue);
+  videoGrabQueueRef.current = videoGrabQueue;
+
   const navRef = useRef({ activeTool, homeTab, settingsOpen });
   navRef.current = { activeTool, homeTab, settingsOpen };
 
@@ -426,15 +429,138 @@ export function App() {
     [addLog, setTaskRunning, updateMediaQueueItem]
   );
 
-  // Keep native compressor progress synced even after app background/resume or navigating away from CompressorView
+  const syncAllActiveVideoGrabDownloads = useCallback(() => {
+    if (!isNativeBridgeAvailable()) return;
+    const runningItems = videoGrabQueueRef.current.filter((item) => item.status === 'downloading');
+    for (const item of runningItems) {
+      void WorkKitNative.getDownloadTaskState({ taskId: item.id })
+        .then((snap) => {
+          if (!snap.found) return;
+          if (snap.status === 'downloading') {
+            setVideoGrabQueue((prev) =>
+              prev.map((q) => {
+                if (q.id !== item.id || q.status !== 'downloading') return q;
+                const nextPct =
+                  typeof snap.progress === 'number'
+                    ? Math.max(q.progress, Math.min(99, snap.progress))
+                    : q.progress;
+                const nextSize =
+                  typeof snap.downloadedBytes === 'number' && snap.downloadedBytes > 0
+                    ? formatBytes(snap.downloadedBytes)
+                    : q.sizeLabel;
+                if (nextPct === q.progress && nextSize === q.sizeLabel) return q;
+                return { ...q, progress: nextPct, sizeLabel: nextSize };
+              })
+            );
+          } else if (snap.status === 'success') {
+            const finalSize = formatBytes(snap.totalBytes || snap.downloadedBytes || 0);
+            const localWebUrl = snap.filePath ? Capacitor.convertFileSrc(snap.filePath) : undefined;
+            const prevItem = videoGrabQueueRef.current.find((x) => x.id === item.id);
+            const alreadyDone = prevItem?.status === 'success';
+            setVideoGrabQueue((prev) =>
+              prev.map((q) =>
+                q.id === item.id
+                  ? {
+                      ...q,
+                      title: snap.title || q.title,
+                      filename: snap.filename || q.filename,
+                      progress: 100,
+                      status: 'success',
+                      sizeLabel: `${finalSize} • ${snap.publicPath || ''}`.replace(/ • $/, ''),
+                      downloadUrl: localWebUrl || q.downloadUrl,
+                    }
+                  : q
+              )
+            );
+            if (!alreadyDone) {
+              addLog('VideoGrab', `Saved to ${snap.publicPath || snap.filename || item.filename} (${finalSize})`, 'success');
+              setRecentTask({
+                label: snap.filename || item.filename,
+                sizeLabel: finalSize,
+                status: 'success',
+              });
+            }
+          } else if (snap.status === 'failed') {
+            const msg = snap.error || 'Download failed';
+            const cancelled = msg === 'Dibatalkan oleh pengguna';
+            const prevItem = videoGrabQueueRef.current.find((x) => x.id === item.id);
+            const alreadyFailed = prevItem?.status === 'failed';
+            setVideoGrabQueue((prev) =>
+              prev.map((q) =>
+                q.id === item.id
+                  ? {
+                      ...q,
+                      progress: 0,
+                      status: 'failed',
+                      sizeLabel: cancelled ? 'Dibatalkan' : 'Failed',
+                      errorMessage: msg,
+                    }
+                  : q
+              )
+            );
+            if (!alreadyFailed) {
+              addLog('VideoGrab', cancelled ? `Cancelled: ${item.filename}` : `yt-dlp error: ${msg}`, cancelled ? 'warning' : 'error');
+              setRecentTask({ label: cancelled ? 'Download cancelled' : 'Extraction failed', status: 'error' });
+            }
+          }
+        })
+        .catch(() => {});
+    }
+  }, [addLog]);
+
+  // Automatically keep activeTasks.videograb synced with active items in videoGrabQueue
+  const hasRunningVideoGrab = videoGrabQueue.some(
+    (q) => q.status === 'downloading' || q.status === 'queued'
+  );
+  useEffect(() => {
+    setTaskRunning('videograb', hasRunningVideoGrab);
+  }, [hasRunningVideoGrab, setTaskRunning]);
+
+  // Global listener for native videograbProgress events (stays active across all tabs & screens)
+  useEffect(() => {
+    if (!isNativeBridgeAvailable()) return;
+    let mounted = true;
+    let progressHandle: { remove: () => Promise<void> } | null = null;
+
+    void WorkKitNative.addListener('videograbProgress', ({ taskId, progress, downloadedBytes }) => {
+      if (!mounted) return;
+      setVideoGrabQueue((prev) =>
+        prev.map((q) => {
+          if (q.id !== taskId || q.status !== 'downloading') return q;
+          const nextPct = Math.max(q.progress, Math.min(99, progress));
+          const nextSize = downloadedBytes > 0 ? formatBytes(downloadedBytes) : q.sizeLabel;
+          if (nextPct === q.progress && nextSize === q.sizeLabel) return q;
+          return { ...q, progress: nextPct, sizeLabel: nextSize };
+        })
+      );
+    }).then((h) => {
+      if (mounted) {
+        progressHandle = h;
+      } else {
+        void h.remove();
+      }
+    });
+
+    return () => {
+      mounted = false;
+      if (progressHandle) {
+        void progressHandle.remove();
+      }
+    };
+  }, []);
+
+  // Keep native compressor & VideoGrab progress synced after minimize/resume
   useEffect(() => {
     if (!isNativeBridgeAvailable()) return;
     let removed = false;
     let handle: { remove: () => Promise<void> } | null = null;
 
     void CapacitorApp.addListener('appStateChange', ({ isActive }) => {
-      if (!isActive || !compressorTaskIdRef.current) return;
-      syncCompressorSnapshot(compressorTaskIdRef.current);
+      if (!isActive) return;
+      if (compressorTaskIdRef.current) {
+        syncCompressorSnapshot(compressorTaskIdRef.current);
+      }
+      syncAllActiveVideoGrabDownloads();
     }).then((h) => {
       if (removed) {
         void h.remove();
@@ -449,7 +575,7 @@ export function App() {
         void handle.remove();
       }
     };
-  }, [syncCompressorSnapshot]);
+  }, [syncAllActiveVideoGrabDownloads, syncCompressorSnapshot]);
 
   // Periodic poll fallback while active native compression runs so Queue tab never freezes at 0%
   useEffect(() => {
@@ -465,6 +591,72 @@ export function App() {
       window.clearInterval(timer);
     };
   }, [compressorSession.activeTaskId, compressorSession.processing, syncCompressorSnapshot]);
+
+  // Periodic poll fallback while active native VideoGrab downloads run so Queue tab stays synced
+  useEffect(() => {
+    if (!isNativeBridgeAvailable() || !hasRunningVideoGrab) return;
+
+    const timer = window.setInterval(() => {
+      syncAllActiveVideoGrabDownloads();
+    }, 750);
+
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [hasRunningVideoGrab, syncAllActiveVideoGrabDownloads]);
+
+  const handleCancelVideoGrabTask = useCallback(
+    (taskId: string) => {
+      if (isNativeBridgeAvailable()) {
+        void WorkKitNative.cancelTask({ taskId }).catch(() => {});
+      }
+      const target = videoGrabQueueRef.current.find((x) => x.id === taskId);
+      setVideoGrabQueue((prev) =>
+        prev.map((q) =>
+          q.id === taskId
+            ? {
+                ...q,
+                progress: 0,
+                status: 'failed',
+                sizeLabel: 'Dibatalkan',
+                errorMessage: 'Dibatalkan oleh pengguna',
+              }
+            : q
+        )
+      );
+      if (target) {
+        addLog('VideoGrab', `Cancelled: ${target.filename}`, 'warning');
+      }
+      setRecentTask({ label: 'Download cancelled', status: 'error' });
+    },
+    [addLog]
+  );
+
+  const handleCancelMediaTask = useCallback(
+    (taskId: string) => {
+      if (isNativeBridgeAvailable()) {
+        void WorkKitNative.cancelTask({ taskId }).catch(() => {});
+      }
+      updateMediaQueueItem(taskId, {
+        progress: 0,
+        status: 'failed',
+        sizeLabel: 'Dibatalkan',
+        errorMessage: 'Dibatalkan oleh pengguna',
+      });
+      if (compressorTaskIdRef.current === taskId) {
+        setCompressorSession((prev) => ({
+          ...prev,
+          processing: false,
+          activeTaskId: null,
+          progress: 0,
+          errorMsg: 'Dibatalkan oleh pengguna',
+        }));
+        setTaskRunning('compressor', false);
+      }
+      addLog('System', `Cancelled task ${taskId}`, 'warning');
+    },
+    [addLog, setTaskRunning, updateMediaQueueItem]
+  );
 
   const handleStartCompression = useCallback(
     async (params: {
@@ -699,11 +891,24 @@ export function App() {
           onToggleTheme={() => setIsDark((d) => !d)}
           activeTasks={activeTasks}
           compressorProgress={compressorSession.processing ? compressorSession.progress : undefined}
+          videoGrabProgress={
+            videoGrabQueue.find((q) => q.status === 'downloading')?.progress
+          }
           recentTask={recentTask}
           queue={videoGrabQueue}
           mediaQueue={mediaQueue}
+          onCancelQueueTask={handleCancelVideoGrabTask}
+          onCancelMediaTask={handleCancelMediaTask}
+          onRemoveQueueTask={(id) =>
+            setVideoGrabQueue((prev) => prev.filter((item) => item.id !== id))
+          }
+          onRemoveMediaTask={(id) =>
+            setMediaQueue((prev) => prev.filter((item) => item.id !== id))
+          }
           onClearQueue={() => {
-            setVideoGrabQueue([]);
+            setVideoGrabQueue((prev) =>
+              prev.filter((item) => item.status === 'downloading' || item.status === 'queued')
+            );
             setMediaQueue((prev) => prev.filter((item) => item.status === 'running'));
           }}
           logs={logs}
@@ -717,6 +922,7 @@ export function App() {
           settings={settings}
           queue={videoGrabQueue}
           setQueue={setVideoGrabQueue}
+          onCancelTask={handleCancelVideoGrabTask}
           onTaskStateChange={(running) => setTaskRunning('videograb', running)}
           onAddLog={addLog}
           onUpdateRecentTask={setRecentTask}

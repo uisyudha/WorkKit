@@ -295,12 +295,12 @@ def _collect_direct_candidates(url: str, mode: str, quality: str, preferred_form
     client_profiles = [
         {"youtube": {"player_client": ["android_vr"]}},
         {"youtube": {"player_client": ["android"]}},
-        {"youtube": {"player_client": ["mediaconnect"]}},
         {"youtube": {"player_client": ["ios"]}},
+        {"youtube": {"player_client": ["mediaconnect"]}},
         {"youtube": {"player_client": ["tv_simply"]}},
+        {"youtube": {"player_client": ["web_safari"]}},
         {"youtube": {"player_client": ["web_embedded"]}},
         {"youtube": {"player_client": ["tv"]}},
-        {"youtube": {"player_client": ["web_safari"]}},
         {"youtube": {"player_client": ["mweb"]}},
         {},
     ]
@@ -315,6 +315,7 @@ def _collect_direct_candidates(url: str, mode: str, quality: str, preferred_form
             "noplaylist": True,
             "skip_download": True,
             "cachedir": False,
+            "socket_timeout": 15,
         }
         if ex_args:
             opts["extractor_args"] = ex_args
@@ -436,8 +437,10 @@ def _collect_direct_candidates(url: str, mode: str, quality: str, preferred_form
 def inspect_url(url: str) -> str:
     client_profiles = [
         {"youtube": {"player_client": ["android_vr"]}},
-        {"youtube": {"player_client": ["web_safari"]}},
+        {"youtube": {"player_client": ["android"]}},
+        {"youtube": {"player_client": ["ios"]}},
         {"youtube": {"player_client": ["tv_simply"]}},
+        {"youtube": {"player_client": ["web_safari"]}},
         {},
     ]
     last_err = "No media metadata found"
@@ -451,6 +454,7 @@ def inspect_url(url: str) -> str:
             "noplaylist": True,
             "skip_download": True,
             "cachedir": False,
+            "socket_timeout": 15,
         }
         if ex_args:
             opts["extractor_args"] = ex_args
@@ -526,10 +530,23 @@ def download_media(
 ) -> str:
     os.makedirs(output_dir, exist_ok=True)
     last_pct = [-1]
+    last_bytes = [0]
     stage_offset = [0]
     stage_span = [100]
 
+    def _is_cancelled() -> bool:
+        if callback is None:
+            return False
+        try:
+            if hasattr(callback, "isCancelled"):
+                return bool(callback.isCancelled(task_id))
+        except Exception:
+            pass
+        return False
+
     def progress_hook(d):
+        if _is_cancelled():
+            raise RuntimeError("DOWNLOAD_CANCELLED")
         if callback is None:
             return
         status = d.get("status")
@@ -539,8 +556,9 @@ def download_media(
             raw_pct = int((downloaded * 100) / total) if total > 0 else 20
             scaled = stage_offset[0] + int((max(1, min(98, raw_pct)) * stage_span[0]) / 100)
             scaled = max(1, min(98, scaled))
-            if scaled != last_pct[0]:
+            if scaled != last_pct[0] or (downloaded - last_bytes[0]) >= 262144:
                 last_pct[0] = scaled
+                last_bytes[0] = int(downloaded)
                 try:
                     callback.emitProgress(task_id, scaled, int(downloaded), int(total))
                 except Exception:
@@ -556,24 +574,24 @@ def download_media(
     if mode == "mp3":
         client_profiles = [
             {"youtube": {"player_client": ["android_vr"]}},
-            {"youtube": {"player_client": ["tv_simply"]}},
+            {"youtube": {"player_client": ["android"]}},
+            {"youtube": {"player_client": ["ios"]}},
             {"youtube": {"player_client": ["mediaconnect"]}},
+            {"youtube": {"player_client": ["tv_simply"]}},
             {"youtube": {"player_client": ["tv"]}},
             {"youtube": {"player_client": ["web_safari"]}},
-            {"youtube": {"player_client": ["ios"]}},
-            {"youtube": {"player_client": ["android"]}},
             {},
         ]
     else:
         client_profiles = [
             {"youtube": {"player_client": ["android_vr"]}},
-            {"youtube": {"player_client": ["web_safari"]}},
-            {"youtube": {"player_client": ["tv_simply"]}},
-            {"youtube": {"player_client": ["web_embedded"]}},
-            {"youtube": {"player_client": ["mediaconnect"]}},
-            {"youtube": {"player_client": ["ios"]}},
-            {"youtube": {"player_client": ["tv"]}},
             {"youtube": {"player_client": ["android"]}},
+            {"youtube": {"player_client": ["ios"]}},
+            {"youtube": {"player_client": ["mediaconnect"]}},
+            {"youtube": {"player_client": ["tv_simply"]}},
+            {"youtube": {"player_client": ["web_safari"]}},
+            {"youtube": {"player_client": ["web_embedded"]}},
+            {"youtube": {"player_client": ["tv"]}},
             {"youtube": {"player_client": ["mweb"]}},
             {},
         ]
@@ -583,6 +601,8 @@ def download_media(
     last_error = "Extraction failed"
 
     for ex_args in client_profiles:
+        if _is_cancelled():
+            return json.dumps({"ok": False, "cancelled": True, "error": "Dibatalkan oleh pengguna"})
         stage_offset[0] = 0
         stage_span[0] = 100
         opts = {
@@ -590,10 +610,12 @@ def download_media(
             "no_warnings": True,
             "noplaylist": True,
             "cachedir": False,
+            "socket_timeout": 15,
+            "buffersize": 65536,
             "format": strict_fmt,
             "restrictfilenames": True,
-            "retries": 3,
-            "fragment_retries": 3,
+            "retries": 2,
+            "fragment_retries": 2,
             "extractor_retries": 2,
             "outtmpl": os.path.join(output_dir, "%(title).50B_%(id)s.%(ext)s"),
             "progress_hooks": [progress_hook],
@@ -617,6 +639,8 @@ def download_media(
                     }
                 )
         except Exception as exc:
+            if _is_cancelled() or "DOWNLOAD_CANCELLED" in str(exc):
+                return json.dumps({"ok": False, "cancelled": True, "error": "Dibatalkan oleh pengguna"})
             last_error = str(exc)
 
         if mode != "mp3":
@@ -627,6 +651,7 @@ def download_media(
                     "noplaylist": True,
                     "skip_download": True,
                     "cachedir": False,
+                    "socket_timeout": 15,
                 }
                 if ex_args:
                     probe_opts["extractor_args"] = ex_args
@@ -652,7 +677,9 @@ def download_media(
                             "noplaylist": True,
                             "cachedir": False,
                             "format": str(v_id),
-                            "retries": 3,
+                            "socket_timeout": 15,
+                            "buffersize": 65536,
+                            "retries": 2,
                             "outtmpl": v_tpl,
                             "progress_hooks": [progress_hook],
                         }
@@ -669,7 +696,9 @@ def download_media(
                                 "noplaylist": True,
                                 "cachedir": False,
                                 "format": str(a_id),
-                                "retries": 3,
+                                "socket_timeout": 15,
+                                "buffersize": 65536,
+                                "retries": 2,
                                 "outtmpl": a_tpl,
                                 "progress_hooks": [progress_hook],
                             }
@@ -694,12 +723,16 @@ def download_media(
                             except Exception:
                                 pass
             except Exception as exc:
+                if _is_cancelled() or "DOWNLOAD_CANCELLED" in str(exc):
+                    return json.dumps({"ok": False, "cancelled": True, "error": "Dibatalkan oleh pengguna"})
                 last_error = str(exc)
 
     # Final fallback: try relaxed single-file muxed download (with audio) if strict resolution + DASH mux failed
     if mode != "mp3":
         relaxed_fmt = _format_selector(mode, quality, "", strict_height=False)
         for ex_args in client_profiles[:4]:
+            if _is_cancelled():
+                return json.dumps({"ok": False, "cancelled": True, "error": "Dibatalkan oleh pengguna"})
             stage_offset[0] = 0
             stage_span[0] = 100
             opts = {
@@ -707,10 +740,12 @@ def download_media(
                 "no_warnings": True,
                 "noplaylist": True,
                 "cachedir": False,
+                "socket_timeout": 15,
+                "buffersize": 65536,
                 "format": relaxed_fmt,
                 "restrictfilenames": True,
-                "retries": 3,
-                "fragment_retries": 3,
+                "retries": 2,
+                "fragment_retries": 2,
                 "extractor_retries": 2,
                 "outtmpl": os.path.join(output_dir, "%(title).50B_%(id)s.%(ext)s"),
                 "progress_hooks": [progress_hook],
@@ -733,7 +768,12 @@ def download_media(
                         }
                     )
             except Exception as exc:
+                if _is_cancelled() or "DOWNLOAD_CANCELLED" in str(exc):
+                    return json.dumps({"ok": False, "cancelled": True, "error": "Dibatalkan oleh pengguna"})
                 last_error = str(exc)
+
+    if _is_cancelled():
+        return json.dumps({"ok": False, "cancelled": True, "error": "Dibatalkan oleh pengguna"})
 
     candidates = _collect_direct_candidates(url, mode, quality, preferred_format_id)
     payload = {"ok": False, "error": last_error}

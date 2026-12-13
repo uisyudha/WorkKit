@@ -1,5 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { App as CapacitorApp } from '@capacitor/app';
+import React, { useMemo, useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { Clipboard } from '@capacitor/clipboard';
 import { TopBar } from './TopBar';
@@ -16,6 +15,7 @@ interface VideoGrabViewProps {
   settings: WorkKitSettings;
   queue: VideoGrabItem[];
   setQueue: React.Dispatch<React.SetStateAction<VideoGrabItem[]>>;
+  onCancelTask: (taskId: string) => void;
   onTaskStateChange: (running: boolean) => void;
   onAddLog: (module: AppLogEntry['module'], message: string, level?: AppLogEntry['level']) => void;
   onUpdateRecentTask: (summary: RecentTaskSummary) => void;
@@ -87,7 +87,7 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
   settings,
   queue,
   setQueue,
-  onTaskStateChange,
+  onCancelTask,
   onAddLog,
   onUpdateRecentTask,
 }) => {
@@ -95,85 +95,19 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
   const queueRef = useRef<VideoGrabItem[]>(queue);
   queueRef.current = queue;
 
+  const nativeAvailable = isNativeBridgeAvailable();
   const [urlInput, setUrlInput] = useState('');
   const [notice, setNotice] = useState<{ text: string; tone: 'warning' | 'error' } | null>(null);
   const [inspecting, setInspecting] = useState(false);
   const [inspected, setInspected] = useState<InspectInfo | null>(null);
   const [formatTab, setFormatTab] = useState<'mp4' | 'mp3'>('mp4');
   const [selectedFormatId, setSelectedFormatId] = useState<string>('');
-  const [busy, setBusy] = useState(false);
+  const [convertToMp3, setConvertToMp3] = useState<boolean>(nativeAvailable);
+  const [submitting, setSubmitting] = useState(false);
   const [nativeYtDlpReady, setNativeYtDlpReady] = useState(false);
 
-  const syncActiveNativeDownloads = useCallback(async () => {
-    if (!isNativeBridgeAvailable()) return;
-    const runningItems = queueRef.current.filter((item) => item.status === 'downloading');
-    for (const item of runningItems) {
-      try {
-        const snap = await WorkKitNative.getDownloadTaskState({ taskId: item.id });
-        if (!snap.found) continue;
-
-        if (snap.status === 'success' && snap.filePath) {
-          const finalSize = formatBytes(snap.totalBytes || snap.downloadedBytes || 0);
-          const localWebUrl = Capacitor.convertFileSrc(snap.filePath);
-          setQueue((prev) =>
-            prev.map((q) =>
-              q.id === item.id
-                ? {
-                    ...q,
-                    title: snap.title || q.title,
-                    filename: snap.filename || q.filename,
-                    progress: 100,
-                    status: 'success',
-                    sizeLabel: `${finalSize} • ${snap.publicPath || ''}`.replace(/ • $/, ''),
-                    downloadUrl: localWebUrl,
-                  }
-                : q
-            )
-          );
-          setBusy(false);
-          onTaskStateChange(false);
-          onUpdateRecentTask({
-            label: snap.filename || item.filename,
-            sizeLabel: finalSize,
-            status: 'success',
-          });
-        } else if (snap.status === 'failed') {
-          const msg = snap.error || 'Download failed';
-          setQueue((prev) =>
-            prev.map((q) =>
-              q.id === item.id
-                ? { ...q, progress: 0, status: 'failed', sizeLabel: 'Failed', errorMessage: msg }
-                : q
-            )
-          );
-          setBusy(false);
-          onTaskStateChange(false);
-          onUpdateRecentTask({ label: 'Extraction failed', status: 'error' });
-        } else if (typeof snap.progress === 'number') {
-          setQueue((prev) =>
-            prev.map((q) =>
-              q.id === item.id
-                ? {
-                    ...q,
-                    progress: snap.progress ?? q.progress,
-                    sizeLabel:
-                      snap.downloadedBytes && snap.downloadedBytes > 0
-                        ? formatBytes(snap.downloadedBytes)
-                        : q.sizeLabel,
-                  }
-                : q
-            )
-          );
-        }
-      } catch {
-        // Ignore transient bridge errors during resume
-      }
-    }
-  }, [onTaskStateChange, onUpdateRecentTask, setQueue]);
-
-  useEffect(() => {
-    if (!isNativeBridgeAvailable()) return;
-
+  React.useEffect(() => {
+    if (!nativeAvailable) return;
     let mounted = true;
     void WorkKitNative.hasNativeExtractor()
       .then((res) => {
@@ -181,54 +115,11 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
           setNativeYtDlpReady(true);
         }
       })
-      .catch(() => {
-        // Ignore if native extractor check fails
-      });
-
-    let progressHandle: { remove: () => Promise<void> } | null = null;
-    void WorkKitNative.addListener('videograbProgress', ({ taskId, progress, downloadedBytes }) => {
-      setQueue((prev) =>
-        prev.map((q) =>
-          q.id === taskId
-            ? {
-                ...q,
-                progress,
-                sizeLabel: downloadedBytes > 0 ? formatBytes(downloadedBytes) : q.sizeLabel,
-              }
-            : q
-        )
-      );
-    }).then((handle) => {
-      if (mounted) {
-        progressHandle = handle;
-      } else {
-        void handle.remove();
-      }
-    });
-
-    let appStateHandle: { remove: () => Promise<void> } | null = null;
-    void CapacitorApp.addListener('appStateChange', ({ isActive }) => {
-      if (isActive && mounted) {
-        void syncActiveNativeDownloads();
-      }
-    }).then((handle) => {
-      if (mounted) {
-        appStateHandle = handle;
-      } else {
-        void handle.remove();
-      }
-    });
-
+      .catch(() => {});
     return () => {
       mounted = false;
-      if (progressHandle) {
-        void progressHandle.remove();
-      }
-      if (appStateHandle) {
-        void appStateHandle.remove();
-      }
     };
-  }, [setQueue, syncActiveNativeDownloads]);
+  }, [nativeAvailable]);
 
   const inspectWebSafely = async (cleaned: string): Promise<InspectInfo> => {
     const parsed = new URL(cleaned);
@@ -360,7 +251,7 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
 
   const handleInspect = async (overrideUrl?: string) => {
     const cleaned = (overrideUrl ?? urlInput).trim();
-    if (!cleaned || inspecting || busy) return;
+    if (!cleaned || inspecting) return;
 
     let parsedUrl: URL;
     try {
@@ -512,13 +403,17 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
   };
 
   const handleDownload = async () => {
-    if (!inspected || !selectedOption || busy) return;
+    if (!inspected || !selectedOption || submitting) return;
 
     const cleaned = inspected.url;
     setNotice(null);
-    setBusy(true);
-    onTaskStateChange(true);
-    onUpdateRecentTask({ label: `Downloading ${selectedOption.label}`, status: 'running' });
+    setSubmitting(true);
+
+    const willConvertMp3 = nativeAvailable && selectedOption.mode === 'mp3' && convertToMp3;
+    const mp3TargetKbps = selectedOption.abr && selectedOption.abr >= 96 ? 192 : 128;
+    const qualityDisplay = willConvertMp3 ? `${selectedOption.label} → MP3` : selectedOption.label;
+
+    onUpdateRecentTask({ label: `Downloading ${qualityDisplay}`, status: 'running' });
 
     const id = `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     const selectedFmt: VideoGrabItem['format'] =
@@ -528,7 +423,9 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
           : 'mp3-320'
         : 'mp4';
 
-    const ext = selectedOption.ext || (selectedOption.mode === 'mp3' ? 'm4a' : 'mp4');
+    const ext = willConvertMp3
+      ? 'mp3'
+      : selectedOption.ext || (selectedOption.mode === 'mp3' ? 'm4a' : 'mp4');
     const initialName = `${(inspected.filename || 'workkit_media').replace(/\.[^.]+$/, '')}.${ext}`;
 
     const item: VideoGrabItem = {
@@ -537,8 +434,8 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
       title: inspected.title || initialName,
       sourceType: inspected.sourceType,
       format: selectedFmt,
-      quality: selectedOption.label,
-      progress: 4,
+      quality: qualityDisplay,
+      progress: 1,
       sizeLabel: selectedOption.sizeBytes ? formatOptionSize(selectedOption) : 'Downloading...',
       status: 'downloading',
       filename: initialName,
@@ -548,9 +445,10 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
     setQueue((prev) => [item, ...prev]);
 
     // 1. On-device Chaquopy Python yt-dlp extractor + Foreground Service (Android APK)
-    if (isNativeBridgeAvailable()) {
+    if (nativeAvailable) {
       try {
-        onAddLog('VideoGrab', `Starting ${selectedOption.label}: ${inspected.title}`, 'info');
+        onAddLog('VideoGrab', `Starting ${qualityDisplay}: ${inspected.title}`, 'info');
+        setSubmitting(false);
 
         const dlResult = await WorkKitNative.downloadMedia({
           url: cleaned,
@@ -560,10 +458,14 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
           targetDir: selectedOption.mode === 'mp3' ? settings.audioOutputDir : settings.videoOutputDir,
           title: inspected.title || initialName,
           formatId: selectedOption.formatId || '',
+          convertToMp3: willConvertMp3,
+          audioBitrate: mp3TargetKbps,
         });
 
         const finalSize = formatBytes(dlResult.sizeBytes);
         const localWebUrl = Capacitor.convertFileSrc(dlResult.filePath);
+        const existing = queueRef.current.find((x) => x.id === id);
+        const alreadyDone = existing?.status === 'success';
 
         setQueue((prev) =>
           prev.map((q) =>
@@ -580,26 +482,39 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
               : q
           )
         );
-        onAddLog('VideoGrab', `Saved to ${dlResult.publicPath} (${finalSize})`, 'success');
-        onUpdateRecentTask({
-          label: dlResult.filename,
-          sizeLabel: finalSize,
-          status: 'success',
-        });
+        if (!alreadyDone) {
+          onAddLog('VideoGrab', `Saved to ${dlResult.publicPath} (${finalSize})`, 'success');
+          onUpdateRecentTask({
+            label: dlResult.filename,
+            sizeLabel: finalSize,
+            status: 'success',
+          });
+        }
       } catch (nativeErr) {
         const msg = nativeErr instanceof Error ? nativeErr.message : 'On-device yt-dlp extraction failed';
+        const cancelled = msg === 'Dibatalkan oleh pengguna';
+        const existing = queueRef.current.find((x) => x.id === id);
+        const alreadyHandled = existing?.status === 'failed';
+
         setQueue((prev) =>
           prev.map((q) =>
             q.id === id
-              ? { ...q, progress: 0, status: 'failed', sizeLabel: 'Failed', errorMessage: msg }
+              ? {
+                  ...q,
+                  progress: 0,
+                  status: 'failed',
+                  sizeLabel: cancelled ? 'Dibatalkan' : 'Failed',
+                  errorMessage: msg,
+                }
               : q
           )
         );
-        onAddLog('VideoGrab', `yt-dlp error: ${msg}`, 'error');
-        onUpdateRecentTask({ label: 'Extraction failed', status: 'error' });
+        if (!alreadyHandled) {
+          onAddLog('VideoGrab', cancelled ? `Cancelled: ${initialName}` : `yt-dlp error: ${msg}`, cancelled ? 'warning' : 'error');
+          onUpdateRecentTask({ label: cancelled ? 'Download cancelled' : 'Extraction failed', status: 'error' });
+        }
       } finally {
-        setBusy(false);
-        onTaskStateChange(false);
+        setSubmitting(false);
       }
       return;
     }
@@ -718,12 +633,12 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
       onAddLog('VideoGrab', msg, 'error');
       onUpdateRecentTask({ label: 'Download failed', status: 'error' });
     } finally {
-      setBusy(false);
-      onTaskStateChange(false);
+      setSubmitting(false);
     }
   };
 
   const latestItem = queue[0] || null;
+  const activeCount = queue.filter((q) => q.status === 'downloading' || q.status === 'queued').length;
   const needsReinspect = Boolean(urlInput.trim()) && inspected?.url !== urlInput.trim();
   const durationBadge = formatDurationBadge(inspected?.durationSec);
 
@@ -805,7 +720,7 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
 
           <button
             type="button"
-            disabled={!urlInput.trim() || inspecting || busy}
+            disabled={!urlInput.trim() || inspecting}
             onClick={() => void handleInspect()}
             className="w-full inline-flex items-center justify-center gap-gutter-xs min-h-[42px] px-gutter-md py-gutter-xs rounded bg-light-secondary-container dark:bg-dark-secondary-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-secondary-container dark:text-dark-on-secondary-container font-label text-label-lg hover:opacity-90 disabled:opacity-40 transition-colors duration-100"
           >
@@ -891,9 +806,49 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
               </div>
             </div>
 
+            {formatTab === 'mp3' && nativeAvailable && (
+              <button
+                type="button"
+                role="switch"
+                aria-checked={convertToMp3}
+                onClick={() => setConvertToMp3((v) => !v)}
+                className={`w-full flex items-center justify-between gap-gutter-sm px-gutter-md py-gutter-sm rounded border text-left transition-colors duration-100 ${
+                  convertToMp3
+                    ? 'bg-light-secondary-container dark:bg-dark-secondary-container border-light-primary dark:border-dark-primary'
+                    : 'bg-light-surface-container-low dark:bg-dark-surface-container-low border-light-outline-variant dark:border-dark-outline-variant'
+                }`}
+              >
+                <div className="flex items-center gap-gutter-sm min-w-0">
+                  <span
+                    className={`material-symbols-outlined text-[18px] shrink-0 ${
+                      convertToMp3
+                        ? 'text-light-primary dark:text-dark-primary'
+                        : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
+                    }`}
+                    aria-hidden="true"
+                  >
+                    {convertToMp3 ? 'check_box' : 'check_box_outline_blank'}
+                  </span>
+                  <div className="flex flex-col min-w-0">
+                    <span className="font-label text-label-lg text-light-on-surface dark:text-dark-on-surface">
+                      Konversi ke MP3 (.mp3)
+                    </span>
+                    <span className="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                      {convertToMp3
+                        ? 'Otomatis ubah M4A/WEBM ke .mp3 via FFmpeg'
+                        : 'Simpan format asli (M4A / WEBM) tanpa konversi'}
+                    </span>
+                  </div>
+                </div>
+                <span className="font-mono text-mono-sm text-light-primary dark:text-dark-primary shrink-0">
+                  {convertToMp3 ? 'MP3 ON' : 'ASLI'}
+                </span>
+              </button>
+            )}
+
             <div className="flex flex-col gap-gutter-xs">
               <span className="font-label text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                Pilih Kualitas & Ukuran File
+                Pilih Kualitas &amp; Ukuran File
               </span>
               <div className="flex flex-col gap-gutter-xs" role="radiogroup" aria-label="Available qualities">
                 {filteredFormats.map((opt) => {
@@ -928,6 +883,7 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
                           </span>
                           <span className="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">
                             {opt.detail}
+                            {nativeAvailable && opt.mode === 'mp3' && convertToMp3 ? ' → MP3' : ''}
                           </span>
                         </div>
                       </div>
@@ -963,7 +919,7 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
         <section aria-label="Download action and progress" className="flex flex-col gap-gutter-lg mt-auto">
           <button
             type="button"
-            disabled={!inspected || !selectedOption || inspecting || busy}
+            disabled={!inspected || !selectedOption || inspecting || submitting}
             onClick={handleDownload}
             className="w-full inline-flex items-center justify-center gap-gutter-sm min-h-[48px] px-gutter-lg py-gutter-md rounded bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-lg hover:opacity-90 active:opacity-80 disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-light-primary dark:focus-visible:outline-dark-primary transition-colors duration-100"
           >
@@ -971,10 +927,14 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
               download
             </span>
             <span>
-              {busy
-                ? 'Downloading...'
+              {submitting
+                ? 'Memulai download...'
                 : selectedOption
-                  ? `Download ${selectedOption.label} (${formatOptionSize(selectedOption)})`
+                  ? `Download ${
+                      nativeAvailable && selectedOption.mode === 'mp3' && convertToMp3
+                        ? 'MP3'
+                        : selectedOption.label
+                    } (${formatOptionSize(selectedOption)})`
                   : 'Pilih Kualitas untuk Download'}
             </span>
           </button>
@@ -1003,7 +963,9 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
                     ? latestItem.status === 'success'
                       ? `Ready: ${latestItem.filename}`
                       : latestItem.status === 'failed'
-                        ? 'Extraction failed'
+                        ? latestItem.sizeLabel === 'Dibatalkan'
+                          ? 'Download dibatalkan'
+                          : 'Extraction failed'
                         : latestItem.title || 'Downloading media stream...'
                     : 'Ready to queue media URL'}
                 </span>
@@ -1041,8 +1003,20 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
             <div className="flex items-center justify-between gap-gutter-sm pt-gutter-xs border-t border-light-outline-variant dark:border-dark-outline-variant">
               <span className="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums truncate">
                 {latestItem ? latestItem.sizeLabel : 'Est. 0 MB'}
+                {activeCount > 1 ? ` • ${activeCount} aktif` : ''}
               </span>
-              {latestItem?.status === 'success' && latestItem.downloadUrl ? (
+              {latestItem?.status === 'downloading' || latestItem?.status === 'queued' ? (
+                <button
+                  type="button"
+                  onClick={() => onCancelTask(latestItem.id)}
+                  className="inline-flex items-center gap-1 px-gutter-sm py-1 rounded bg-light-error-container dark:bg-dark-error-container text-light-on-error-container dark:text-dark-on-error-container font-label text-label-sm hover:opacity-90 shrink-0"
+                >
+                  <span className="material-symbols-outlined text-[14px]" aria-hidden="true">
+                    cancel
+                  </span>
+                  <span>Batalkan</span>
+                </button>
+              ) : latestItem?.status === 'success' && latestItem.downloadUrl ? (
                 <a
                   href={latestItem.downloadUrl}
                   download={latestItem.filename}

@@ -72,6 +72,7 @@ import java.util.Collections;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -86,6 +87,7 @@ public class WorkKitForegroundService extends Service {
     public static final String ACTION_START_OR_UPDATE = "com.workkit.workbench.action.START_OR_UPDATE";
     public static final String ACTION_RUN_DOWNLOAD = "com.workkit.workbench.action.RUN_DOWNLOAD";
     public static final String ACTION_RUN_TRANSFORM = "com.workkit.workbench.action.RUN_TRANSFORM";
+    public static final String ACTION_CANCEL_TASK = "com.workkit.workbench.action.CANCEL_TASK";
     public static final String ACTION_FINISH = "com.workkit.workbench.action.FINISH";
 
     public static final String EXTRA_TITLE = "title";
@@ -100,6 +102,7 @@ public class WorkKitForegroundService extends Service {
     public static final String EXTRA_TASK_ID = "taskId";
     public static final String EXTRA_TARGET_DIR = "targetDir";
     public static final String EXTRA_FORMAT_ID = "formatId";
+    public static final String EXTRA_CONVERT_TO_MP3 = "convertToMp3";
 
     public static final String EXTRA_CLIPS_JSON = "clipsJson";
     public static final String EXTRA_TARGET_WIDTH = "targetWidth";
@@ -139,6 +142,9 @@ public class WorkKitForegroundService extends Service {
     private static volatile WorkKitForegroundService activeInstance = null;
     private static final Map<String, DownloadTaskSnapshot> taskSnapshots = new ConcurrentHashMap<>();
     private static final Map<String, DownloadCallback> taskCallbacks = new ConcurrentHashMap<>();
+    private static final Set<String> cancelledTaskIds = ConcurrentHashMap.newKeySet();
+    private static final Map<String, Long> activeFfmpegSessionIds = new ConcurrentHashMap<>();
+    private static final Map<String, HttpURLConnection> activeHttpConnections = new ConcurrentHashMap<>();
     private static final AtomicInteger activeJobs = new AtomicInteger(0);
     private static volatile long lastNotifyMs = 0L;
 
@@ -158,6 +164,47 @@ public class WorkKitForegroundService extends Service {
 
     public static DownloadTaskSnapshot getTaskSnapshot(String taskId) {
         return taskId != null ? taskSnapshots.get(taskId) : null;
+    }
+
+    public static boolean isTaskCancelled(String taskId) {
+        return taskId != null && !taskId.isEmpty() && cancelledTaskIds.contains(taskId);
+    }
+
+    public static void cancelTask(Context ctx, String taskId) {
+        if (taskId == null || taskId.isEmpty()) return;
+        cancelledTaskIds.add(taskId);
+
+        Long ffSessionId = activeFfmpegSessionIds.remove(taskId);
+        if (ffSessionId != null) {
+            try {
+                FFmpegKit.cancel(ffSessionId);
+            } catch (Throwable ignored) {
+            }
+        }
+
+        final HttpURLConnection activeConn = activeHttpConnections.remove(taskId);
+        if (activeConn != null) {
+            new Thread(() -> {
+                try {
+                    activeConn.disconnect();
+                } catch (Throwable ignored) {
+                }
+            }).start();
+        }
+
+        DownloadTaskSnapshot snap = taskSnapshots.get(taskId);
+        if (snap != null && "downloading".equals(snap.status)) {
+            snap.status = "failed";
+            snap.progress = 0;
+            snap.error = "Dibatalkan oleh pengguna";
+        }
+        DownloadCallback cb = taskCallbacks.remove(taskId);
+        if (cb != null && snap != null) {
+            cb.onError(snap);
+        }
+        if (ctx != null && snap != null) {
+            updateNotificationDirectly(ctx, snap.title, "Membatalkan proses...", "download", 0);
+        }
     }
 
     public static synchronized Python ensurePython(Context ctx) {
@@ -288,13 +335,19 @@ public class WorkKitForegroundService extends Service {
             final String taskId = intent.getStringExtra(EXTRA_TASK_ID);
             final String targetDir = intent.getStringExtra(EXTRA_TARGET_DIR);
             final String formatId = intent.getStringExtra(EXTRA_FORMAT_ID);
+            final boolean convertToMp3 = intent.getBooleanExtra(EXTRA_CONVERT_TO_MP3, false);
+            final int targetMp3Kbps = intent.getIntExtra(EXTRA_AUDIO_BITRATE, 192);
             final String mediaTitle = title;
+
+            if (taskId != null) {
+                cancelledTaskIds.remove(taskId);
+            }
 
             DownloadTaskSnapshot snapshot = new DownloadTaskSnapshot();
             snapshot.taskId = taskId;
             snapshot.title = mediaTitle;
             snapshot.status = "downloading";
-            snapshot.progress = 2;
+            snapshot.progress = 1;
             if (taskId != null) {
                 taskSnapshots.put(taskId, snapshot);
             }
@@ -307,6 +360,8 @@ public class WorkKitForegroundService extends Service {
                 taskId != null ? taskId : "",
                 targetDir != null ? targetDir : ("mp3".equals(mode) ? "Music/WorkKit" : "Movies/WorkKit"),
                 formatId != null ? formatId : "",
+                convertToMp3,
+                targetMp3Kbps,
                 mediaTitle,
                 snapshot
             ));
@@ -360,6 +415,8 @@ public class WorkKitForegroundService extends Service {
         String taskId,
         String targetDir,
         String preferredFormatId,
+        boolean convertToMp3,
+        int targetMp3Kbps,
         String mediaTitle,
         DownloadTaskSnapshot snapshot
     ) {
@@ -367,6 +424,10 @@ public class WorkKitForegroundService extends Service {
         final ProgressBridge bridge = new ProgressBridge(appCtx, mediaTitle, snapshot);
 
         try {
+            if (isTaskCancelled(taskId)) {
+                throw new InterruptedException("Dibatalkan oleh pengguna");
+            }
+
             Python py = ensurePython(appCtx);
             PyObject mod = py.getModule("videograb_extractor");
             File stagingDir = new File(appCtx.getCacheDir(), "videograb_dl");
@@ -385,7 +446,15 @@ public class WorkKitForegroundService extends Service {
                 preferredFormatId
             ).toString();
 
+            if (isTaskCancelled(taskId)) {
+                throw new InterruptedException("Dibatalkan oleh pengguna");
+            }
+
             JSONObject json = new JSONObject(rawJson);
+            if (json.optBoolean("cancelled", false)) {
+                throw new InterruptedException("Dibatalkan oleh pengguna");
+            }
+
             if (json.optBoolean("ok", false)) {
                 String filename = json.getString("filename").replaceAll("[^a-zA-Z0-9._-]", "_");
                 String mimeType = json.optString("mimeType", "video/mp4");
@@ -402,6 +471,35 @@ public class WorkKitForegroundService extends Service {
                     audioPart.delete();
                 } else {
                     finalFile = new File(json.getString("filePath"));
+                }
+
+                if (isTaskCancelled(taskId)) {
+                    if (finalFile.exists()) finalFile.delete();
+                    throw new InterruptedException("Dibatalkan oleh pengguna");
+                }
+
+                if ("mp3".equals(mode) && convertToMp3 && !filename.toLowerCase().endsWith(".mp3")) {
+                    File converted = convertAudioToMp3(
+                        appCtx,
+                        stagingDir,
+                        finalFile,
+                        filename,
+                        targetMp3Kbps,
+                        taskId,
+                        mediaTitle,
+                        snapshot
+                    );
+                    if (isTaskCancelled(taskId)) {
+                        if (finalFile.exists()) finalFile.delete();
+                        if (converted.exists()) converted.delete();
+                        throw new InterruptedException("Dibatalkan oleh pengguna");
+                    }
+                    if (converted != finalFile && converted.exists() && converted.length() > 0) {
+                        finalFile.delete();
+                        finalFile = converted;
+                        filename = filename.replaceAll("\\.[^.]+$", "") + ".mp3";
+                        mimeType = "audio/mpeg";
+                    }
                 }
 
                 String publicPath = saveToPublicMediaStore(appCtx, finalFile, filename, mimeType, targetDir);
@@ -429,6 +527,9 @@ public class WorkKitForegroundService extends Service {
             String lastFallbackErr = null;
             if (candidates != null) {
                 for (int i = 0; i < candidates.length(); i++) {
+                    if (isTaskCancelled(taskId)) {
+                        throw new InterruptedException("Dibatalkan oleh pengguna");
+                    }
                     JSONObject cand = candidates.optJSONObject(i);
                     if (cand == null) continue;
                     String candType = cand.optString("type", "progressive");
@@ -457,7 +558,31 @@ public class WorkKitForegroundService extends Service {
                         } else {
                             String streamUrl = cand.getString("streamUrl");
                             JSONObject headersObj = cand.optJSONObject("headers");
-                            downloadWithHttpUrlConnection(streamUrl, headersObj, outFile, bridge, taskId, 0, 99);
+                            downloadWithHttpUrlConnection(streamUrl, headersObj, outFile, bridge, taskId, 0, 95);
+                        }
+
+                        if (isTaskCancelled(taskId)) {
+                            if (outFile.exists()) outFile.delete();
+                            throw new InterruptedException("Dibatalkan oleh pengguna");
+                        }
+
+                        if ("mp3".equals(mode) && convertToMp3 && !filename.toLowerCase().endsWith(".mp3")) {
+                            File converted = convertAudioToMp3(
+                                appCtx,
+                                stagingDir,
+                                outFile,
+                                filename,
+                                targetMp3Kbps,
+                                taskId,
+                                mediaTitle,
+                                snapshot
+                            );
+                            if (converted != outFile && converted.exists() && converted.length() > 0) {
+                                outFile.delete();
+                                outFile = converted;
+                                filename = filename.replaceAll("\\.[^.]+$", "") + ".mp3";
+                                mimeType = "audio/mpeg";
+                            }
                         }
 
                         String publicPath = saveToPublicMediaStore(appCtx, outFile, filename, mimeType, targetDir);
@@ -484,6 +609,9 @@ public class WorkKitForegroundService extends Service {
                         if (tmpVid.exists()) tmpVid.delete();
                         if (tmpAud.exists()) tmpAud.delete();
                         if (outFile.exists()) outFile.delete();
+                        if (isTaskCancelled(taskId)) {
+                            throw new InterruptedException("Dibatalkan oleh pengguna");
+                        }
                     }
                 }
             }
@@ -502,7 +630,10 @@ public class WorkKitForegroundService extends Service {
             }
             completeJob("Download Gagal", finalErr, false);
         } catch (Throwable err) {
-            String msg = err.getMessage() != null ? err.getMessage() : "Native download error";
+            boolean cancelled = isTaskCancelled(taskId) || "Dibatalkan oleh pengguna".equals(err.getMessage());
+            String msg = cancelled
+                ? "Dibatalkan oleh pengguna"
+                : (err.getMessage() != null ? err.getMessage() : "Native download error");
             snapshot.status = "failed";
             snapshot.progress = 0;
             snapshot.error = msg;
@@ -511,8 +642,100 @@ public class WorkKitForegroundService extends Service {
             if (cb != null) {
                 cb.onError(snapshot);
             }
-            completeJob("Download Gagal", msg, false);
+            completeJob(cancelled ? "Download Dibatalkan" : "Download Gagal", cancelled ? mediaTitle : msg, false);
+        } finally {
+            cancelledTaskIds.remove(taskId);
+            activeHttpConnections.remove(taskId);
+            activeFfmpegSessionIds.remove(taskId);
         }
+    }
+
+    private File convertAudioToMp3(
+        final Context appCtx,
+        final File stagingDir,
+        final File sourceFile,
+        final String sourceFilename,
+        final int targetMp3Kbps,
+        final String taskId,
+        final String mediaTitle,
+        final DownloadTaskSnapshot snapshot
+    ) {
+        String mp3Filename = sourceFilename.replaceAll("\\.[^.]+$", "") + ".mp3";
+        File mp3Out = new File(stagingDir, System.currentTimeMillis() + "_" + mp3Filename);
+        if (mp3Out.exists()) {
+            mp3Out.delete();
+        }
+
+        int safeKbps = Math.max(96, Math.min(320, targetMp3Kbps > 0 ? targetMp3Kbps : 192));
+        long totalDurMs = probeDurationMs(sourceFile.getAbsolutePath());
+
+        emitSnapshotProgress(taskId, snapshot, 95);
+        updateNotificationDirectly(appCtx, mediaTitle, "Mengonversi audio ke MP3 (" + safeKbps + " kbps)...", "convert", 95);
+
+        try {
+            String[] args = new String[] {
+                "-y",
+                "-i", sourceFile.getAbsolutePath(),
+                "-vn",
+                "-c:a", "libmp3lame",
+                "-b:a", safeKbps + "k",
+                "-ar", "44100",
+                "-id3v2_version", "3",
+                mp3Out.getAbsolutePath()
+            };
+
+            final CountDownLatch latch = new CountDownLatch(1);
+            final FFmpegSession[] holder = new FFmpegSession[1];
+
+            FFmpegSession launched = FFmpegKit.executeWithArgumentsAsync(
+                args,
+                new FFmpegSessionCompleteCallback() {
+                    @Override
+                    public void apply(FFmpegSession session) {
+                        holder[0] = session;
+                        latch.countDown();
+                    }
+                },
+                new LogCallback() {
+                    @Override
+                    public void apply(Log log) {
+                    }
+                },
+                new StatisticsCallback() {
+                    @Override
+                    public void apply(Statistics statistics) {
+                        if (statistics == null || totalDurMs <= 0L) return;
+                        double ms = statistics.getTime();
+                        if (ms <= 0.0) return;
+                        int pct = 95 + (int) Math.min(4, Math.round((ms * 4.0) / totalDurMs));
+                        emitSnapshotProgress(taskId, snapshot, pct);
+                        updateNotificationDirectly(appCtx, mediaTitle, pct + "% • Konversi ke MP3...", "convert", pct);
+                    }
+                }
+            );
+            if (launched != null && taskId != null) {
+                activeFfmpegSessionIds.put(taskId, launched.getSessionId());
+            }
+            latch.await();
+            if (taskId != null) {
+                activeFfmpegSessionIds.remove(taskId);
+            }
+
+            FFmpegSession completed = holder[0];
+            ReturnCode rc = completed != null ? completed.getReturnCode() : null;
+            if (!isTaskCancelled(taskId) && ReturnCode.isSuccess(rc) && mp3Out.exists() && mp3Out.length() > 0) {
+                return mp3Out;
+            }
+        } catch (Throwable ignored) {
+            if (taskId != null) {
+                activeFfmpegSessionIds.remove(taskId);
+            }
+        }
+
+        if (mp3Out.exists()) {
+            mp3Out.delete();
+        }
+        return sourceFile;
     }
 
     private static boolean isSoftwareCodec(MediaCodecInfo info) {
@@ -980,7 +1203,7 @@ public class WorkKitForegroundService extends Service {
                 final CountDownLatch latch = new CountDownLatch(1);
                 final FFmpegSession[] sessionHolder = new FFmpegSession[1];
 
-                FFmpegKit.executeWithArgumentsAsync(
+                FFmpegSession launchedSession = FFmpegKit.executeWithArgumentsAsync(
                     args.toArray(new String[0]),
                     new FFmpegSessionCompleteCallback() {
                         @Override
@@ -1013,8 +1236,28 @@ public class WorkKitForegroundService extends Service {
                         }
                     }
                 );
+                if (launchedSession != null && taskId != null) {
+                    activeFfmpegSessionIds.put(taskId, launchedSession.getSessionId());
+                }
 
                 latch.await();
+                if (taskId != null) {
+                    activeFfmpegSessionIds.remove(taskId);
+                }
+
+                if (isTaskCancelled(taskId)) {
+                    if (outFile.exists()) outFile.delete();
+                    snapshot.status = "failed";
+                    snapshot.progress = 0;
+                    snapshot.error = "Dibatalkan oleh pengguna";
+                    DownloadCallback cb = taskCallbacks.remove(taskId);
+                    if (cb != null) {
+                        cb.onError(snapshot);
+                    }
+                    cancelledTaskIds.remove(taskId);
+                    completeJob("Kompresi Dibatalkan", mediaTitle, false);
+                    return;
+                }
 
                 FFmpegSession completedSession = sessionHolder[0];
                 ReturnCode rc = completedSession != null ? completedSession.getReturnCode() : null;
@@ -1054,8 +1297,23 @@ public class WorkKitForegroundService extends Service {
                     outFile.delete();
                 }
             } catch (Throwable err) {
+                if (taskId != null) {
+                    activeFfmpegSessionIds.remove(taskId);
+                }
                 if (outFile.exists()) {
                     outFile.delete();
+                }
+                if (isTaskCancelled(taskId)) {
+                    snapshot.status = "failed";
+                    snapshot.progress = 0;
+                    snapshot.error = "Dibatalkan oleh pengguna";
+                    DownloadCallback cb = taskCallbacks.remove(taskId);
+                    if (cb != null) {
+                        cb.onError(snapshot);
+                    }
+                    cancelledTaskIds.remove(taskId);
+                    completeJob("Kompresi Dibatalkan", mediaTitle, false);
+                    return;
                 }
                 // Break to Media3 fallback if native FFmpeg library cannot load on this ABI
                 if (err instanceof UnsatisfiedLinkError) {
@@ -1766,15 +2024,26 @@ public class WorkKitForegroundService extends Service {
         }
 
         @SuppressWarnings("unused")
-        public void emitProgress(String taskId, int progress, long downloadedBytes, long totalBytes) {
-            snapshot.progress = progress;
-            snapshot.downloadedBytes = downloadedBytes;
-            snapshot.totalBytes = totalBytes;
+        public boolean isCancelled(String taskId) {
+            return isTaskCancelled(taskId);
+        }
 
-            updateNotificationDirectly(appCtx, mediaTitle, progress + "% • Berjalan di background", "download", progress);
+        @SuppressWarnings("unused")
+        public void emitProgress(String taskId, int progress, long downloadedBytes, long totalBytes) {
+            if (isTaskCancelled(taskId)) return;
+            int monotonic = Math.max(snapshot.progress, Math.max(1, Math.min(99, progress)));
+            snapshot.progress = monotonic;
+            if (downloadedBytes > snapshot.downloadedBytes) {
+                snapshot.downloadedBytes = downloadedBytes;
+            }
+            if (totalBytes > 0) {
+                snapshot.totalBytes = totalBytes;
+            }
+
+            updateNotificationDirectly(appCtx, mediaTitle, monotonic + "% • Berjalan di background", "download", monotonic);
             DownloadCallback cb = taskCallbacks.get(taskId);
             if (cb != null) {
-                cb.onProgress(taskId, progress, downloadedBytes, totalBytes);
+                cb.onProgress(taskId, monotonic, snapshot.downloadedBytes, snapshot.totalBytes);
             }
         }
     }
@@ -1955,21 +2224,32 @@ public class WorkKitForegroundService extends Service {
         long total = conn.getContentLengthLong();
         long downloaded = 0;
         int lastPct = -1;
+        long lastEmittedBytes = 0;
+        if (taskId != null && !taskId.isEmpty()) {
+            activeHttpConnections.put(taskId, conn);
+        }
         try (InputStream in = conn.getInputStream();
              OutputStream out = new FileOutputStream(destFile)) {
-            byte[] buf = new byte[32768];
+            byte[] buf = new byte[65536];
             int len;
             while ((len = in.read(buf)) != -1) {
+                if (isTaskCancelled(taskId)) {
+                    throw new InterruptedException("Dibatalkan oleh pengguna");
+                }
                 out.write(buf, 0, len);
                 downloaded += len;
                 int rawPct = total > 0 ? (int) Math.min(99, Math.max(1, (downloaded * 100) / total)) : 50;
                 int scaledPct = Math.min(99, Math.max(1, pctOffset + (rawPct * pctSpan) / 100));
-                if (scaledPct != lastPct) {
+                if (scaledPct != lastPct || (downloaded - lastEmittedBytes) >= 262144) {
                     lastPct = scaledPct;
+                    lastEmittedBytes = downloaded;
                     bridge.emitProgress(taskId, scaledPct, downloaded, Math.max(0, total));
                 }
             }
         } finally {
+            if (taskId != null && !taskId.isEmpty()) {
+                activeHttpConnections.remove(taskId);
+            }
             conn.disconnect();
         }
     }

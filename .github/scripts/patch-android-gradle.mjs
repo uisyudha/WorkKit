@@ -102,8 +102,8 @@ if (!gradle.includes('androidx.media3:media3-transformer')) {
   }
 }
 
-const ffmpegDep = '    implementation "dev.ffmpegkit-maintained:ffmpeg-kit-min-gpl:8.1.9"';
-if (!gradle.includes('dev.ffmpegkit-maintained:ffmpeg-kit-min-gpl')) {
+const ffmpegDep = '    implementation "dev.ffmpegkit-maintained:ffmpeg-kit-full-gpl:8.1.9"';
+if (!gradle.includes('dev.ffmpegkit-maintained:ffmpeg-kit-full-gpl')) {
   if (/dependencies\s*\{/.test(gradle)) {
     gradle = gradle.replace(/(dependencies\s*\{)/, `$1\n${ffmpegDep}`);
   } else {

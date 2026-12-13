@@ -18,9 +18,14 @@ interface DashboardGridProps {
   onToggleTheme: () => void;
   activeTasks: ActiveTaskMap;
   compressorProgress?: number;
+  videoGrabProgress?: number;
   recentTask: RecentTaskSummary;
   queue: VideoGrabItem[];
   mediaQueue: MediaQueueItem[];
+  onCancelQueueTask: (id: string) => void;
+  onCancelMediaTask: (id: string) => void;
+  onRemoveQueueTask: (id: string) => void;
+  onRemoveMediaTask: (id: string) => void;
   onClearQueue: () => void;
   logs: AppLogEntry[];
   onClearLogs: () => void;
@@ -79,9 +84,14 @@ export const DashboardGrid: React.FC<DashboardGridProps> = ({
   onToggleTheme,
   activeTasks,
   compressorProgress,
+  videoGrabProgress,
   recentTask,
   queue,
   mediaQueue,
+  onCancelQueueTask,
+  onCancelMediaTask,
+  onRemoveQueueTask,
+  onRemoveMediaTask,
   onClearQueue,
   logs,
   onClearLogs,
@@ -191,7 +201,9 @@ export const DashboardGrid: React.FC<DashboardGridProps> = ({
                             {isRunning
                               ? tool.id === 'compressor' && typeof compressorProgress === 'number'
                                 ? `${compressorProgress}%`
-                                : 'Active'
+                                : tool.id === 'videograb' && typeof videoGrabProgress === 'number'
+                                  ? `${videoGrabProgress}%`
+                                  : 'Active'
                               : tool.badgeText}
                           </span>
                         </span>
@@ -315,23 +327,54 @@ export const DashboardGrid: React.FC<DashboardGridProps> = ({
                       <span className="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">
                         {item.detailLabel} • {item.sizeLabel}
                       </span>
-                      {item.status === 'success' && item.downloadUrl ? (
-                        <a
-                          href={item.downloadUrl}
-                          download={item.filename}
-                          className="font-label text-label-sm text-light-primary dark:text-dark-primary hover:underline shrink-0"
-                        >
-                          Save File
-                        </a>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => onSelectTool(item.tool)}
-                          className="font-label text-label-sm text-light-primary dark:text-dark-primary hover:underline shrink-0"
-                        >
-                          {item.status === 'running' ? 'Open' : 'View'}
-                        </button>
-                      )}
+                      <div className="flex items-center gap-gutter-sm shrink-0">
+                        {item.status === 'running' ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => onSelectTool(item.tool)}
+                              className="font-label text-label-sm text-light-primary dark:text-dark-primary hover:underline"
+                            >
+                              Open
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onCancelMediaTask(item.id)}
+                              className="font-label text-label-sm text-light-error dark:text-dark-error hover:underline"
+                            >
+                              Batalkan
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            {item.status === 'success' && item.downloadUrl ? (
+                              <a
+                                href={item.downloadUrl}
+                                download={item.filename}
+                                className="font-label text-label-sm text-light-primary dark:text-dark-primary hover:underline"
+                              >
+                                Save File
+                              </a>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => onSelectTool(item.tool)}
+                                className="font-label text-label-sm text-light-primary dark:text-dark-primary hover:underline"
+                              >
+                                View
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => onRemoveMediaTask(item.id)}
+                              aria-label="Remove task from queue"
+                              className="inline-flex items-center justify-center w-6 h-6 rounded text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface"
+                            >
+                              <span className="material-symbols-outlined text-[15px]">close</span>
+                            </button>
+                          </>
+                        )}
+                      </div>
                     </div>
                     {item.status === 'success' && item.publicPath && (
                       <p className="font-mono text-[11px] text-light-success dark:text-dark-success truncate">
@@ -346,52 +389,92 @@ export const DashboardGrid: React.FC<DashboardGridProps> = ({
                   </article>
                 ))}
 
-                {queue.map((item) => (
-                  <article
-                    key={item.id}
-                    className="bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-md p-gutter-md flex flex-col gap-gutter-sm"
-                  >
-                    <div className="flex items-center justify-between gap-gutter-sm">
-                      <span className="font-mono text-mono-md text-light-on-surface dark:text-dark-on-surface truncate">
-                        {item.filename}
-                      </span>
-                      <span className="font-mono text-mono-sm text-light-primary dark:text-dark-primary tabular-nums shrink-0">
-                        {item.progress}%
-                      </span>
-                    </div>
-                    <div className="w-full h-1.5 rounded-full bg-light-surface-container-high dark:bg-dark-surface-container-high overflow-hidden">
-                      <div
-                        className={`h-full rounded-full ${
-                          item.status === 'failed'
-                            ? 'bg-light-error dark:bg-dark-error'
-                            : item.status === 'success'
-                              ? 'bg-light-success dark:bg-dark-success'
-                              : 'bg-light-primary dark:bg-dark-primary'
-                        }`}
-                        style={{ width: `${item.progress}%` }}
-                      />
-                    </div>
-                    <div className="flex items-center justify-between gap-gutter-sm">
-                      <span className="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                        {item.format.toUpperCase()} • {item.sizeLabel}
-                      </span>
-                      {item.status === 'success' && item.downloadUrl && (
-                        <a
-                          href={item.downloadUrl}
-                          download={item.filename}
-                          className="font-label text-label-sm text-light-primary dark:text-dark-primary hover:underline"
-                        >
-                          Save File
-                        </a>
+                {queue.map((item) => {
+                  const extBadge = (item.filename.split('.').pop() || item.format).toUpperCase();
+                  const isActive = item.status === 'downloading' || item.status === 'queued';
+                  return (
+                    <article
+                      key={item.id}
+                      className="bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-md p-gutter-md flex flex-col gap-gutter-sm"
+                    >
+                      <div className="flex items-center justify-between gap-gutter-sm">
+                        <div className="flex items-center gap-gutter-xs min-w-0">
+                          <span className="px-1.5 py-0.5 rounded bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-mono text-[10px] uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0">
+                            {extBadge}
+                          </span>
+                          <span className="font-mono text-mono-md text-light-on-surface dark:text-dark-on-surface truncate">
+                            {item.filename}
+                          </span>
+                        </div>
+                        <span className="font-mono text-mono-sm text-light-primary dark:text-dark-primary tabular-nums shrink-0">
+                          {item.progress}%
+                        </span>
+                      </div>
+                      <div className="w-full h-1.5 rounded-full bg-light-surface-container-high dark:bg-dark-surface-container-high overflow-hidden">
+                        <div
+                          className={`h-full rounded-full transition-all duration-150 ${
+                            item.status === 'failed'
+                              ? 'bg-light-error dark:bg-dark-error'
+                              : item.status === 'success'
+                                ? 'bg-light-success dark:bg-dark-success'
+                                : 'bg-light-primary dark:bg-dark-primary'
+                          }`}
+                          style={{ width: `${item.progress}%` }}
+                        />
+                      </div>
+                      <div className="flex items-center justify-between gap-gutter-sm">
+                        <span className="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">
+                          {item.quality} • {item.sizeLabel}
+                        </span>
+                        <div className="flex items-center gap-gutter-sm shrink-0">
+                          {isActive ? (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => onSelectTool('videograb')}
+                                className="font-label text-label-sm text-light-primary dark:text-dark-primary hover:underline"
+                              >
+                                Open
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onCancelQueueTask(item.id)}
+                                className="font-label text-label-sm text-light-error dark:text-dark-error hover:underline"
+                              >
+                                Batalkan
+                              </button>
+                            </>
+                          ) : (
+                            <>
+                              {item.status === 'success' && item.downloadUrl && (
+                                <a
+                                  href={item.downloadUrl}
+                                  download={item.filename}
+                                  className="font-label text-label-sm text-light-primary dark:text-dark-primary hover:underline"
+                                >
+                                  Save File
+                                </a>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => onRemoveQueueTask(item.id)}
+                                aria-label="Remove download from queue"
+                                className="inline-flex items-center justify-center w-6 h-6 rounded text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface"
+                              >
+                                <span className="material-symbols-outlined text-[15px]">close</span>
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                      {item.status === 'failed' && item.errorMessage && (
+                        <p className="font-mono text-mono-sm text-light-error dark:text-dark-error text-pretty">
+                          {item.errorMessage}
+                        </p>
                       )}
-                    </div>
-                    {item.status === 'failed' && item.errorMessage && (
-                      <p className="font-mono text-mono-sm text-light-error dark:text-dark-error text-pretty">
-                        {item.errorMessage}
-                      </p>
-                    )}
-                  </article>
-                ))}
+                    </article>
+                  );
+                })}
               </div>
             )}
           </section>

@@ -2,6 +2,21 @@
 
 All notable changes to **WorkKit / WorkBench** are documented in this file.
 
+## [1.1.8] - 2026-12-13
+
+### Added
+- **Konversi Audio ke MP3 (`VideoGrabView`, `WorkKitForegroundService`, `patch-android-gradle.mjs`)**:
+  - Upgraded **FFmpegKit** dependency in `.github/scripts/patch-android-gradle.mjs` from `ffmpeg-kit-min-gpl:8.1.9` to `ffmpeg-kit-full-gpl:8.1.9` (`libmp3lame` included) and added a **Konversi ke MP3 (.mp3)** toggle in **VideoGrab** `Audio Only` mode (enabled by default on Android APK).
+  - Transcodes downloaded `.m4a`/`.webm` audio into seekable `.mp3` (`libmp3lame`, `128–192 kbps`, `44.1 kHz`, ID3v2.3) during the `95%–99%` phase, saves directly to `Music/WorkKit` (`audio/mpeg`), and cleans up temporary audio files.
+- **Task Cancellation Controls (`WorkKitNativePlugin`, `WorkKitForegroundService`, `videograb_extractor.py`, `App`, `DashboardGrid`, `VideoGrabView`)**:
+  - Added `@PluginMethod cancelTask` (`ACTION_CANCEL_TASK`) to abort active **VideoGrab** downloads (closing active `HttpURLConnection` streams and checking `callback.isCancelled(task_id)` in `yt-dlp` progress hooks) as well as active **FFmpegKit** sessions for **Video Compressor** / **Video Editor**, paired with **Batalkan** buttons in `VideoGrabView` and the **Queue** tab.
+
+### Fixed
+- **VideoGrab Backward `4% -> 1%` Jump, Throttled `~60 KB/s` Stalls, & Queue Sync (`App`, `DashboardGrid`, `VideoGrabView`, `WorkKitForegroundService`, `videograb_extractor.py`)**:
+  - Aligned initial download progress at `1%` across UI and native service and clamped progress updates monotonically (`Math.max`) so percentages never drop backward from `4%` to `1%`.
+  - Prioritized unthrottled YouTube app clients (`android_vr`, `android`, `ios`, `mediaconnect`) ahead of `web_safari`/`web`, added `socket_timeout: 15`, `64 KB` stream buffers, and `256 KB` byte-progress callbacks so multi-hour audio files update smoothly instead of appearing stuck at `8.0 KB`.
+  - Lifted `videograbProgress`, `appStateChange` resume recovery, and `750ms` `getDownloadTaskState` polling into `App.tsx` (matching **Video Compressor**) so leaving VideoGrab or minimizing the app keeps the **Queue** tab and Home badge synchronized with the foreground notification, and preserved active downloads when clearing finished queue items.
+
 ## [1.1.7] - 2026-12-13
 
 ### Fixed

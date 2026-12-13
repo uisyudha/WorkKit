@@ -170,6 +170,8 @@ public class WorkKitNativePlugin extends Plugin {
         );
         String labelTitle = call.getString("title", "mp3".equals(mode) ? "Mengunduh Audio" : "Mengunduh Video");
         String formatId = call.getString("formatId", "");
+        boolean convertToMp3 = Boolean.TRUE.equals(call.getBoolean("convertToMp3", false));
+        int audioBitrate = call.getInt("audioBitrate", 192);
 
         if (url == null || url.trim().isEmpty()) {
             call.reject("URL is required");
@@ -218,10 +220,12 @@ public class WorkKitNativePlugin extends Plugin {
             intent.putExtra(WorkKitForegroundService.EXTRA_TASK_ID, taskId);
             intent.putExtra(WorkKitForegroundService.EXTRA_TARGET_DIR, targetDir);
             intent.putExtra(WorkKitForegroundService.EXTRA_FORMAT_ID, formatId);
+            intent.putExtra(WorkKitForegroundService.EXTRA_CONVERT_TO_MP3, convertToMp3);
+            intent.putExtra(WorkKitForegroundService.EXTRA_AUDIO_BITRATE, audioBitrate);
             intent.putExtra(WorkKitForegroundService.EXTRA_TITLE, labelTitle);
             intent.putExtra(WorkKitForegroundService.EXTRA_DETAIL, "Menyiapkan stream...");
             intent.putExtra(WorkKitForegroundService.EXTRA_KIND, "download");
-            intent.putExtra(WorkKitForegroundService.EXTRA_PROGRESS, 2);
+            intent.putExtra(WorkKitForegroundService.EXTRA_PROGRESS, 1);
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 ctx.startForegroundService(intent);
@@ -232,6 +236,17 @@ public class WorkKitNativePlugin extends Plugin {
             WorkKitForegroundService.setDownloadCallback(taskId, null);
             call.reject(err.getMessage() != null ? err.getMessage() : "Failed to start background download service");
         }
+    }
+
+    @PluginMethod
+    public void cancelTask(PluginCall call) {
+        String taskId = call.getString("taskId", "");
+        if (taskId != null && !taskId.trim().isEmpty()) {
+            WorkKitForegroundService.cancelTask(getContext().getApplicationContext(), taskId.trim());
+        }
+        JSObject ret = new JSObject();
+        ret.put("cancelled", true);
+        call.resolve(ret);
     }
 
     @PluginMethod

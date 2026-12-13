@@ -2,7 +2,7 @@
 **Nama Proyek:** WorkKit / WorkBench (Modular Personal Utility Suite)
 **Platform:** Web SPA (React + TypeScript + Vite + Express) & Android APK (Capacitor + Native Android)
 **Target Pengguna:** Internal / Personal Work Tool & Integrator Kesehatan
-**Versi Dokumen:** 1.1.7
+**Versi Dokumen:** 1.1.8
 **Terakhir Diperbarui:** 2026-12-13
 
 ---
@@ -21,18 +21,19 @@ Aplikasi ini dibangun sebagai wadah terpusat (*all-in-one workbench*) untuk alat
 ## 2. Arsitektur & Stack Teknologi
 * **Frontend:** React 19, TypeScript, Vite 6, Tailwind CSS v4 (desain sistem Google Stitch WorkBench dengan mode Terang & Gelap).
 * **Backend Proxy (Web/Dev):** Express (`server.ts`) pada port 3000 untuk media inspect/stream proxy (`/api/videograb/*`) serta CORS-safe API proxy dan dekripsi BPJS (`/api/health/proxy`, `/api/health/decrypt-bpjs`).
-* **Mobile Runtime (Android APK):** Capacitor v9 dengan bridge native (`WorkKitNativePlugin` termasuk `httpRequest` via `HttpURLConnection` agar API Explorer bebas kendala CORS WebView), `WorkKitForegroundService`, **FFmpegKit (`libx265` / `libx264` + AAC)** sebagai mesin utama **Video Compressor** dengan fallback `Media3 Transformer` (yang juga dipakai **Video Editor** untuk trim & merge MP4 seekable), Android `MediaStore`, dan Chaquopy Python 3.11 + `yt-dlp` untuk ekstraksi media langsung di perangkat.
+* **Mobile Runtime (Android APK):** Capacitor v9 dengan bridge native (`WorkKitNativePlugin` termasuk `httpRequest` via `HttpURLConnection` agar API Explorer bebas kendala CORS WebView dan `cancelTask` untuk pembatalan tugas), `WorkKitForegroundService`, **FFmpegKit `full-gpl` (`libx265` / `libx264` + AAC + `libmp3lame`)** sebagai mesin utama **Video Compressor** dan konversi **MP3** di **VideoGrab** dengan fallback `Media3 Transformer` (yang juga dipakai **Video Editor** untuk trim & merge MP4 seekable), Android `MediaStore`, dan Chaquopy Python 3.11 + `yt-dlp` untuk ekstraksi media langsung di perangkat.
 * **Penyimpanan Lokal & CI Versioning:** `localStorage` untuk preferensi tema, pengaturan kredensial BPJS/SATUSEHAT per environment, dan variabel sesi Postman (`Org_id`, `Patient_id`, `Encounter_uuid`, dll.). Build Android APK dikelola otomatis oleh GitHub Actions dengan `versionCode` monotonik, sinkronisasi `latest` release tag, dan penandatanganan keystore persisten (`.github/signing/debug.keystore` + Actions cache).
 
 ---
 
 ## 3. Spesifikasi Fungsional
 
-### Modul 1: VideoGrab (Media Downloader & Audio Extractor)
+### Modul 1: VideoGrab (Media Downloader & Audio Extractor) *(Diperbarui di v1.1.8)*
 Alat untuk memeriksa dan mengunduh media dari tautan web ke penyimpanan perangkat (`Movies/WorkKit` atau `Music/WorkKit`).
 * **Input:** Kolom URL dengan tombol *Paste* (via `@capacitor/clipboard` / browser clipboard) dan *Clear*.
-* **Inspect-First Flow:** Memeriksa metadata dan daftar resolusi video (`1080p`, `720p`, `480p`, `360p`) atau format audio (`MP3`/`M4A`) beserta estimasi ukuran sebelum mengunduh.
-* **Eksekusi Latar Belakang:** Pada Android APK berjalan di dalam `WorkKitForegroundService` dengan dukungan resume sync dan notifikasi progres.
+* **Inspect-First Flow:** Memeriksa metadata dan daftar resolusi video (`1080p`, `720p`, `480p`, `360p`) atau format audio (`M4A`/`WEBM`) beserta estimasi ukuran sebelum mengunduh, memprioritaskan client unthrottled (`android_vr`/`android`/`ios`) dengan `socket_timeout` cepat.
+* **Konversi ke MP3 (`.mp3`):** Opsi toggle pada mode *Audio Only* untuk mengonversi unduhan audio secara otomatis ke format **MP3 (`libmp3lame` `128–192 kbps`, ID3v2.3)** via **FFmpegKit** sebelum disimpan ke `Music/WorkKit`.
+* **Eksekusi Latar Belakang, Sync Queue & Pembatalan:** Berjalan di `WorkKitForegroundService` dengan sinkronisasi progres global (event + polling `750ms` + resume recovery) antara notifikasi, tab **Queue**, dan kartu beranda, serta tombol **Batalkan** untuk menghentikan tugas yang sedang berjalan.
 
 ### Modul 2: Video Compressor *(Diperbarui di v1.1.7)*
 Alat untuk memperkecil ukuran file video secara signifikan (mis. 239–300 MB menjadi ~100 MB atau lebih kecil) dengan kontrol resolusi dan bitrate yang presisi.

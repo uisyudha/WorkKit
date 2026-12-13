@@ -69,7 +69,10 @@ export interface WorkKitNativePlugin {
     targetDir?: string;
     title?: string;
     formatId?: string;
+    convertToMp3?: boolean;
+    audioBitrate?: number;
   }): Promise<NativeDownloadResult>;
+  cancelTask(options: { taskId: string }): Promise<{ cancelled: boolean }>;
   getDownloadTaskState(options: { taskId: string }): Promise<NativeDownloadTaskState>;
   startBackgroundTask(options: {
     title: string;
