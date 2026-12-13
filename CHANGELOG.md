@@ -2,6 +2,14 @@
 
 All notable changes to **WorkKit / WorkBench** are documented in this file.
 
+## [1.1.7] - 2026-12-13
+
+### Fixed
+- **FFmpeg (`libx265` / `libx264` + AAC) Engine for Video Compressor (`WorkKitForegroundService`, `patch-android-gradle.mjs`)**:
+  - Replaced Media3 `DefaultEncoderFactory` as the primary compressor encoder with **FFmpegKit** (`dev.ffmpegkit-maintained:ffmpeg-kit-min-gpl:8.1.9`) so **Video Compressor** enforces exact user target bitrates/sizes (`-b:v`, `-maxrate`, `-bufsize`, `-x265-params vbv-maxrate/vbv-bufsize`, `-c:a aac`) without Android 12+ `VQApply` / `c2.android.avc.encoder` clamping 1080p streams up to `1344 kbps` / `240.5 MB`.
+  - Wired `StatisticsCallback` (`statistics.getTime()`) to drive live `%` progress across the Foreground Service notification, `CompressorView`, and the **Queue** tab, with `-fpsmax` (`24`/`30`), `yuv420p` compatibility conversion, automatic `libx265 → libx264` retry, and transparent fallback to `Media3 Transformer` on non-`arm64-v8a` devices or edge inputs (while keeping `Media3 Transformer` for Video Editor trim & merge).
+  - Configured AGP 9 `packaging.jniLibs.pickFirsts += ['**/libc++_shared.so']` in `patch-android-gradle.mjs` to avoid native library collisions with Chaquopy.
+
 ## [1.1.6] - 2026-12-13
 
 ### Fixed

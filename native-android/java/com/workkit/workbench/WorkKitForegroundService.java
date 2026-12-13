@@ -47,6 +47,14 @@ import androidx.media3.transformer.ExportResult;
 import androidx.media3.transformer.ProgressHolder;
 import androidx.media3.transformer.Transformer;
 import androidx.media3.transformer.VideoEncoderSettings;
+import com.arthenica.ffmpegkit.FFmpegKit;
+import com.arthenica.ffmpegkit.FFmpegSession;
+import com.arthenica.ffmpegkit.FFmpegSessionCompleteCallback;
+import com.arthenica.ffmpegkit.Log;
+import com.arthenica.ffmpegkit.LogCallback;
+import com.arthenica.ffmpegkit.ReturnCode;
+import com.arthenica.ffmpegkit.Statistics;
+import com.arthenica.ffmpegkit.StatisticsCallback;
 import com.google.common.collect.ImmutableList;
 import com.chaquo.python.PyObject;
 import com.chaquo.python.Python;
@@ -65,6 +73,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -652,88 +661,110 @@ public class WorkKitForegroundService extends Service {
             final Composition composition = new Composition.Builder(new EditedMediaItemSequence(editedItems)).build();
             final String initialCodec = "hevc".equalsIgnoreCase(requestedVideoCodec) ? "hevc" : "h264";
 
-            // For forced compression on clips >= 16s, run a <1.5s 6-second bitrate probe first
-            // so we pick the fastest bitrate-compliant encoder up front and avoid double full encodes.
-            if (forceTranscode && bitrateBps > 0 && clipsArr.length() > 0) {
-                JSONObject firstObj = clipsArr.getJSONObject(0);
-                String firstPath = firstObj.getString("path");
-                long firstStartMs = Math.max(0L, firstObj.optLong("startMs", 0L));
-                long firstEndMs = firstObj.optLong("endMs", -1L);
-                long fileDurMs = 0L;
-                MediaMetadataRetriever mmr = new MediaMetadataRetriever();
-                try {
-                    mmr.setDataSource(firstPath);
-                    String durStr = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
-                    if (durStr != null) {
-                        fileDurMs = Long.parseLong(durStr);
-                    }
-                } catch (Throwable ignored) {
-                } finally {
+            final Runnable startMedia3Pipeline = () -> {
+                if (forceTranscode && bitrateBps > 0 && clipsArr.length() > 0) {
                     try {
-                        mmr.release();
+                        JSONObject firstObj = clipsArr.getJSONObject(0);
+                        String firstPath = firstObj.getString("path");
+                        long firstStartMs = Math.max(0L, firstObj.optLong("startMs", 0L));
+                        long firstEndMs = firstObj.optLong("endMs", -1L);
+                        long fileDurMs = probeDurationMs(firstPath);
+
+                        long effectiveEndMs = (firstEndMs > firstStartMs) ? firstEndMs : fileDurMs;
+                        long effectiveDurMs = Math.max(0L, effectiveEndMs - firstStartMs);
+                        if (effectiveDurMs >= 16_000L) {
+                            long probeStartMs = firstStartMs + Math.min(5_000L, Math.max(0L, (effectiveDurMs - 6_000L) / 3L));
+                            long probeEndMs = probeStartMs + 6_000L;
+                            MediaItem probeItem = new MediaItem.Builder()
+                                .setUri(Uri.fromFile(new File(firstPath)))
+                                .setClippingConfiguration(
+                                    new MediaItem.ClippingConfiguration.Builder()
+                                        .setStartPositionMs(probeStartMs)
+                                        .setEndPositionMs(probeEndMs)
+                                        .build()
+                                )
+                                .build();
+                            EditedMediaItem probeEdited = new EditedMediaItem.Builder(probeItem)
+                                .setEffects(effects)
+                                .build();
+                            Composition probeComposition = new Composition.Builder(
+                                new EditedMediaItemSequence(Collections.singletonList(probeEdited))
+                            ).build();
+
+                            updateNotificationDirectly(appCtx, mediaTitle, "Memilih encoder tercepat yang presisi...", "convert", 2);
+                            emitSnapshotProgress(taskId, snapshot, 2);
+                            probeEncoderAndStart(
+                                appCtx,
+                                stagingDir,
+                                probeComposition,
+                                composition,
+                                bitrateBps,
+                                audioBitrateBps,
+                                initialCodec,
+                                false,
+                                finalFilename,
+                                taskId,
+                                targetDir,
+                                mediaTitle,
+                                snapshot
+                            );
+                            return;
+                        }
                     } catch (Throwable ignored) {
                     }
                 }
 
-                long effectiveEndMs = (firstEndMs > firstStartMs) ? firstEndMs : fileDurMs;
-                long effectiveDurMs = Math.max(0L, effectiveEndMs - firstStartMs);
-                if (effectiveDurMs >= 16_000L) {
-                    long probeStartMs = firstStartMs + Math.min(5_000L, Math.max(0L, (effectiveDurMs - 6_000L) / 3L));
-                    long probeEndMs = probeStartMs + 6_000L;
-                    MediaItem probeItem = new MediaItem.Builder()
-                        .setUri(Uri.fromFile(new File(firstPath)))
-                        .setClippingConfiguration(
-                            new MediaItem.ClippingConfiguration.Builder()
-                                .setStartPositionMs(probeStartMs)
-                                .setEndPositionMs(probeEndMs)
-                                .build()
-                        )
-                        .build();
-                    EditedMediaItem probeEdited = new EditedMediaItem.Builder(probeItem)
-                        .setEffects(effects)
-                        .build();
-                    Composition probeComposition = new Composition.Builder(
-                        new EditedMediaItemSequence(Collections.singletonList(probeEdited))
-                    ).build();
+                startTransformAttempt(
+                    appCtx,
+                    stagingDir,
+                    composition,
+                    bitrateBps,
+                    audioBitrateBps,
+                    forceTranscode,
+                    initialCodec,
+                    forceTranscode,
+                    false,
+                    false,
+                    finalFilename,
+                    taskId,
+                    targetDir,
+                    mediaTitle,
+                    snapshot
+                );
+            };
 
-                    updateNotificationDirectly(appCtx, mediaTitle, "Memilih encoder tercepat yang presisi...", "convert", 2);
-                    emitSnapshotProgress(taskId, snapshot, 2);
-                    probeEncoderAndStart(
-                        appCtx,
-                        stagingDir,
-                        probeComposition,
-                        composition,
-                        bitrateBps,
-                        audioBitrateBps,
-                        initialCodec,
-                        false,
-                        finalFilename,
-                        taskId,
-                        targetDir,
-                        mediaTitle,
-                        snapshot
+            // Use FFmpeg (libx265 / libx264 + AAC) as primary engine for Video Compressor so exact
+            // target size/bitrate is honored without Android VQApply VMAF-70 floor overrides.
+            if (forceTranscode && bitrateBps > 0 && clipsArr.length() == 1) {
+                JSONObject firstObj = clipsArr.getJSONObject(0);
+                String firstPath = firstObj.getString("path");
+                long firstStartMs = Math.max(0L, firstObj.optLong("startMs", 0L));
+                long firstEndMs = firstObj.optLong("endMs", -1L);
+                if (firstStartMs == 0L && firstEndMs <= 0L) {
+                    final File inputFile = new File(firstPath);
+                    downloadExecutor.execute(() ->
+                        runFfmpegCompressionJob(
+                            appCtx,
+                            stagingDir,
+                            inputFile,
+                            evenWidth,
+                            evenHeight,
+                            bitrateBps,
+                            audioBitrateBps,
+                            initialCodec,
+                            finalFilename,
+                            taskId,
+                            targetDir,
+                            mediaTitle,
+                            snapshot,
+                            startMedia3Pipeline
+                        )
                     );
                     return;
                 }
             }
 
-            startTransformAttempt(
-                appCtx,
-                stagingDir,
-                composition,
-                bitrateBps,
-                audioBitrateBps,
-                forceTranscode,
-                initialCodec,
-                forceTranscode,
-                false,
-                false,
-                finalFilename,
-                taskId,
-                targetDir,
-                mediaTitle,
-                snapshot
-            );
+            startMedia3Pipeline.run();
         } catch (Throwable err) {
             String msg = err.getMessage() != null ? err.getMessage() : "Transform setup failed";
             snapshot.status = "failed";
@@ -745,6 +776,297 @@ public class WorkKitForegroundService extends Service {
             }
             completeJob("Konversi MP4 Gagal", msg, false);
         }
+    }
+
+    private static long probeDurationMs(String filePath) {
+        MediaMetadataRetriever mmr = new MediaMetadataRetriever();
+        try {
+            mmr.setDataSource(filePath);
+            String durStr = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
+            if (durStr != null) {
+                return Long.parseLong(durStr);
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            try {
+                mmr.release();
+            } catch (Throwable ignored) {
+            }
+        }
+        return 0L;
+    }
+
+    private static boolean hasAudioTrack(String filePath) {
+        MediaExtractor extractor = new MediaExtractor();
+        try {
+            extractor.setDataSource(filePath);
+            int count = extractor.getTrackCount();
+            for (int i = 0; i < count; i++) {
+                MediaFormat format = extractor.getTrackFormat(i);
+                String mime = format.getString(MediaFormat.KEY_MIME);
+                if (mime != null && mime.startsWith("audio/")) {
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) {
+            return true;
+        } finally {
+            try {
+                extractor.release();
+            } catch (Throwable ignored) {
+            }
+        }
+        return false;
+    }
+
+    private void runFfmpegCompressionJob(
+        final Context appCtx,
+        final File stagingDir,
+        final File inputFile,
+        final int evenWidth,
+        final int evenHeight,
+        final int bitrateBps,
+        final int audioBitrateBps,
+        final String requestedCodec,
+        final String finalFilename,
+        final String taskId,
+        final String targetDir,
+        final String mediaTitle,
+        final DownloadTaskSnapshot snapshot,
+        final Runnable media3Fallback
+    ) {
+        long durationMs = 0L;
+        int displayWidth = 0;
+        int displayHeight = 0;
+        MediaMetadataRetriever mmr = new MediaMetadataRetriever();
+        try {
+            mmr.setDataSource(inputFile.getAbsolutePath());
+            String durStr = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
+            String wStr = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH);
+            String hStr = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT);
+            String rotStr = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION);
+            if (durStr != null) durationMs = Long.parseLong(durStr);
+            int rawW = wStr != null ? Integer.parseInt(wStr) : 0;
+            int rawH = hStr != null ? Integer.parseInt(hStr) : 0;
+            int rot = rotStr != null ? Integer.parseInt(rotStr) : 0;
+            if (rot == 90 || rot == 270) {
+                displayWidth = rawH;
+                displayHeight = rawW;
+            } else {
+                displayWidth = rawW;
+                displayHeight = rawH;
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            try {
+                mmr.release();
+            } catch (Throwable ignored) {
+            }
+        }
+
+        final boolean hasAudio = hasAudioTrack(inputFile.getAbsolutePath());
+        final String primaryCodec = "hevc".equalsIgnoreCase(requestedCodec) ? "hevc" : "h264";
+        final String[] codecsToTry = "hevc".equals(primaryCodec)
+            ? new String[] { "hevc", "h264" }
+            : new String[] { "h264" };
+
+        for (String codecAttempt : codecsToTry) {
+            final boolean useHevc = "hevc".equals(codecAttempt);
+            final File outFile = new File(stagingDir, System.currentTimeMillis() + "_" + finalFilename);
+            if (outFile.exists()) {
+                outFile.delete();
+            }
+
+            try {
+                final long videoKbps = Math.max(120L, Math.round(bitrateBps / 1000.0));
+                final long maxRateKbps = Math.max(videoKbps + 40L, Math.round((bitrateBps * 1.18) / 1000.0));
+                final long bufSizeKbps = Math.max(videoKbps * 2L, Math.round((bitrateBps * 2.0) / 1000.0));
+                final int audioKbps = Math.max(32, Math.min(192, (audioBitrateBps > 0 ? audioBitrateBps : 96_000) / 1000));
+                final int maxFps = (bitrateBps < 750_000) ? 24 : 30;
+                final String codecDisplay = useHevc ? "HEVC" : "H.264";
+
+                updateNotificationDirectly(
+                    appCtx,
+                    mediaTitle,
+                    "Memulai FFmpeg " + codecDisplay + " (" + videoKbps + " kbps)...",
+                    "convert",
+                    2
+                );
+                emitSnapshotProgress(taskId, snapshot, 2);
+
+                List<String> args = new ArrayList<>();
+                args.add("-y");
+                args.add("-i");
+                args.add(inputFile.getAbsolutePath());
+                args.add("-map");
+                args.add("0:v:0");
+                if (hasAudio) {
+                    args.add("-map");
+                    args.add("0:a:0?");
+                }
+                args.add("-sn");
+                args.add("-dn");
+
+                if (evenWidth > 0 && evenHeight > 0 && (displayWidth <= 0 || evenWidth != displayWidth || evenHeight != displayHeight)) {
+                    args.add("-vf");
+                    args.add("scale=" + evenWidth + ":" + evenHeight + ":flags=bilinear");
+                } else if ((displayWidth % 2 != 0) || (displayHeight % 2 != 0)) {
+                    args.add("-vf");
+                    args.add("scale=trunc(iw/2)*2:trunc(ih/2)*2");
+                }
+
+                args.add("-fpsmax");
+                args.add(String.valueOf(maxFps));
+
+                if (useHevc) {
+                    String x265Preset = (evenHeight > 720 || (evenHeight == 0 && displayHeight > 720))
+                        ? "superfast"
+                        : "veryfast";
+                    args.add("-c:v");
+                    args.add("libx265");
+                    args.add("-preset");
+                    args.add(x265Preset);
+                    args.add("-pix_fmt");
+                    args.add("yuv420p");
+                    args.add("-tag:v");
+                    args.add("hvc1");
+                    args.add("-g");
+                    args.add("48");
+                    args.add("-b:v");
+                    args.add(videoKbps + "k");
+                    args.add("-maxrate");
+                    args.add(maxRateKbps + "k");
+                    args.add("-bufsize");
+                    args.add(bufSizeKbps + "k");
+                    args.add("-x265-params");
+                    args.add("log-level=error:vbv-maxrate=" + maxRateKbps + ":vbv-bufsize=" + bufSizeKbps);
+                } else {
+                    args.add("-c:v");
+                    args.add("libx264");
+                    args.add("-preset");
+                    args.add("veryfast");
+                    args.add("-profile:v");
+                    args.add("high");
+                    args.add("-pix_fmt");
+                    args.add("yuv420p");
+                    args.add("-g");
+                    args.add("48");
+                    args.add("-b:v");
+                    args.add(videoKbps + "k");
+                    args.add("-maxrate");
+                    args.add(maxRateKbps + "k");
+                    args.add("-bufsize");
+                    args.add(bufSizeKbps + "k");
+                }
+                args.add("-threads");
+                args.add("0");
+
+                if (hasAudio) {
+                    args.add("-c:a");
+                    args.add("aac");
+                    args.add("-b:a");
+                    args.add(audioKbps + "k");
+                    args.add("-ac");
+                    args.add("2");
+                } else {
+                    args.add("-an");
+                }
+
+                args.add("-movflags");
+                args.add("+faststart");
+                args.add(outFile.getAbsolutePath());
+
+                final long totalDurMs = durationMs;
+                final CountDownLatch latch = new CountDownLatch(1);
+                final FFmpegSession[] sessionHolder = new FFmpegSession[1];
+
+                FFmpegKit.executeWithArgumentsAsync(
+                    args.toArray(new String[0]),
+                    new FFmpegSessionCompleteCallback() {
+                        @Override
+                        public void apply(FFmpegSession session) {
+                            sessionHolder[0] = session;
+                            latch.countDown();
+                        }
+                    },
+                    new LogCallback() {
+                        @Override
+                        public void apply(Log log) {
+                            // Handled via session output if needed
+                        }
+                    },
+                    new StatisticsCallback() {
+                        @Override
+                        public void apply(Statistics statistics) {
+                            if (statistics == null || totalDurMs <= 0L) return;
+                            double encodedMs = statistics.getTime();
+                            if (encodedMs <= 0.0) return;
+                            int pct = (int) Math.max(2, Math.min(98, Math.round((encodedMs * 97.0) / totalDurMs)));
+                            emitSnapshotProgress(taskId, snapshot, pct);
+                            updateNotificationDirectly(
+                                appCtx,
+                                mediaTitle,
+                                pct + "% • FFmpeg " + codecDisplay + " (" + videoKbps + " kbps)",
+                                "convert",
+                                pct
+                            );
+                        }
+                    }
+                );
+
+                latch.await();
+
+                FFmpegSession completedSession = sessionHolder[0];
+                ReturnCode rc = completedSession != null ? completedSession.getReturnCode() : null;
+                if (ReturnCode.isSuccess(rc) && outFile.exists() && outFile.length() > 0) {
+                    updateNotificationDirectly(appCtx, mediaTitle, "Menyimpan MP4 ke folder output...", "convert", 99);
+                    long outBytes = outFile.length();
+                    long outDurMs = probeDurationMs(outFile.getAbsolutePath());
+                    long refDurMs = outDurMs > 0L ? outDurMs : durationMs;
+                    long measuredTotalKbps = refDurMs > 0L ? Math.round((outBytes * 8.0) / refDurMs) : videoKbps;
+                    long measuredVideoKbps = hasAudio
+                        ? Math.max(50L, measuredTotalKbps - audioKbps)
+                        : measuredTotalKbps;
+
+                    String publicPath = saveToPublicMediaStore(appCtx, outFile, finalFilename, "video/mp4", targetDir);
+                    outFile.delete();
+
+                    snapshot.status = "success";
+                    snapshot.progress = 100;
+                    snapshot.downloadedBytes = outBytes;
+                    snapshot.totalBytes = outBytes;
+                    snapshot.publicPath = publicPath;
+                    snapshot.filename = finalFilename;
+                    snapshot.title = mediaTitle;
+                    snapshot.mimeType = "video/mp4";
+                    snapshot.encoderInfo =
+                        "ffmpeg " + (useHevc ? "libx265" : "libx264") + " [ABR] @ " + measuredVideoKbps + " kbps";
+
+                    DownloadCallback cb = taskCallbacks.remove(taskId);
+                    if (cb != null) {
+                        cb.onComplete(snapshot);
+                    }
+                    completeJob("Konversi MP4 Selesai", publicPath, true);
+                    return;
+                }
+
+                if (outFile.exists()) {
+                    outFile.delete();
+                }
+            } catch (Throwable err) {
+                if (outFile.exists()) {
+                    outFile.delete();
+                }
+                // Break to Media3 fallback if native FFmpeg library cannot load on this ABI
+                if (err instanceof UnsatisfiedLinkError) {
+                    break;
+                }
+            }
+        }
+
+        // Fallback to Media3 Transformer only if FFmpegKit could not run on this device/input
+        updateNotificationDirectly(appCtx, mediaTitle, "Beralih ke encoder Media3...", "convert", 2);
+        media3Fallback.run();
     }
 
     @SuppressWarnings("UnsafeOptInUsageError")

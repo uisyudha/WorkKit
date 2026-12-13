@@ -2,7 +2,7 @@
 **Nama Proyek:** WorkKit / WorkBench (Modular Personal Utility Suite)
 **Platform:** Web SPA (React + TypeScript + Vite + Express) & Android APK (Capacitor + Native Android)
 **Target Pengguna:** Internal / Personal Work Tool & Integrator Kesehatan
-**Versi Dokumen:** 1.1.6
+**Versi Dokumen:** 1.1.7
 **Terakhir Diperbarui:** 2026-12-13
 
 ---
@@ -21,7 +21,7 @@ Aplikasi ini dibangun sebagai wadah terpusat (*all-in-one workbench*) untuk alat
 ## 2. Arsitektur & Stack Teknologi
 * **Frontend:** React 19, TypeScript, Vite 6, Tailwind CSS v4 (desain sistem Google Stitch WorkBench dengan mode Terang & Gelap).
 * **Backend Proxy (Web/Dev):** Express (`server.ts`) pada port 3000 untuk media inspect/stream proxy (`/api/videograb/*`) serta CORS-safe API proxy dan dekripsi BPJS (`/api/health/proxy`, `/api/health/decrypt-bpjs`).
-* **Mobile Runtime (Android APK):** Capacitor v9 dengan bridge native (`WorkKitNativePlugin` termasuk `httpRequest` via `HttpURLConnection` agar API Explorer bebas kendala CORS WebView), `WorkKitForegroundService`, `Media3 Transformer` (encoding MP4 H.264+AAC seekable), Android `MediaStore`, dan Chaquopy Python 3.11 + `yt-dlp` untuk ekstraksi media langsung di perangkat.
+* **Mobile Runtime (Android APK):** Capacitor v9 dengan bridge native (`WorkKitNativePlugin` termasuk `httpRequest` via `HttpURLConnection` agar API Explorer bebas kendala CORS WebView), `WorkKitForegroundService`, **FFmpegKit (`libx265` / `libx264` + AAC)** sebagai mesin utama **Video Compressor** dengan fallback `Media3 Transformer` (yang juga dipakai **Video Editor** untuk trim & merge MP4 seekable), Android `MediaStore`, dan Chaquopy Python 3.11 + `yt-dlp` untuk ekstraksi media langsung di perangkat.
 * **Penyimpanan Lokal & CI Versioning:** `localStorage` untuk preferensi tema, pengaturan kredensial BPJS/SATUSEHAT per environment, dan variabel sesi Postman (`Org_id`, `Patient_id`, `Encounter_uuid`, dll.). Build Android APK dikelola otomatis oleh GitHub Actions dengan `versionCode` monotonik, sinkronisasi `latest` release tag, dan penandatanganan keystore persisten (`.github/signing/debug.keystore` + Actions cache).
 
 ---
@@ -34,13 +34,13 @@ Alat untuk memeriksa dan mengunduh media dari tautan web ke penyimpanan perangka
 * **Inspect-First Flow:** Memeriksa metadata dan daftar resolusi video (`1080p`, `720p`, `480p`, `360p`) atau format audio (`MP3`/`M4A`) beserta estimasi ukuran sebelum mengunduh.
 * **Eksekusi Latar Belakang:** Pada Android APK berjalan di dalam `WorkKitForegroundService` dengan dukungan resume sync dan notifikasi progres.
 
-### Modul 2: Video Compressor *(Diperbarui di v1.1.6)*
+### Modul 2: Video Compressor *(Diperbarui di v1.1.7)*
 Alat untuk memperkecil ukuran file video secara signifikan (mis. 239–300 MB menjadi ~100 MB atau lebih kecil) dengan kontrol resolusi dan bitrate yang presisi.
 * **Input:** Pemilih galeri maupun native File Manager (`ACTION_OPEN_DOCUMENT`), menampilkan dimensi asli, durasi, dan bitrate sumber.
 * **Kontrol Resolusi Output:** Memilih antara **Original** (tetap di resolusi asli sambil menekan bitrate) atau menurunkan ke **720p**, **480p**, atau **360p** sesuai rasio aspek (mendukung orientasi landscape maupun portrait tanpa *upscaling*).
-* **Target Kompresi & Pre-Flight Probe CBR Presisi:** Preset dinamis berbasis ukuran & durasi file (`Balanced ~50%`, `Small ~33%` sebagai *default*, `Max ~20%`, dan `Custom MB`), pilihan codec **H.265 (HEVC)** atau **H.264**, serta *pre-flight probe* cepat 6 detik dengan prioritas encoder CBR (`HW HEVC → HW H.264 → SW H.264 CBR → SW HEVC CBR`) dan *alignment fallback* agar mode `BITRATE_MODE_CBR` tetap aktif tanpa lonjakan bitrate VMAF-70 Android 12+.
-* **Persistensi & Queue Real-Time:** Progres (%) mulai dari *staging* file, pemilihan encoder, hingga encoding dan hasil kompresi tersimpan di state aplikasi serta disinkronkan real-time (event + polling) ke tab **Queue** dan kartu modul.
-* **Output:** Menghasilkan MP4 standar yang dapat di-seek penuh (`Media3 Transformer` di Android, `MediaRecorder` di browser) lengkap dengan log diagnostic encoder (`[CBR]`/`[VBR]` & bitrate).
+* **Target Kompresi & Engine FFmpeg Presisi (`libx265` / `libx264`):** Preset dinamis berbasis ukuran & durasi file (`Balanced ~50%`, `Small ~33%` sebagai *default*, `Max ~20%`, dan `Custom MB`), pilihan codec **H.265 (HEVC)** atau **H.264**, dikodekan menggunakan **FFmpegKit (`libx265` / `libx264` + AAC)** dengan kontrol ABR + VBV ketat (`-b:v`, `-maxrate`, `-bufsize`), pembatasan FPS adaptif (`-fpsmax 24/30`), konversi `yuv420p`, retry otomatis ke `libx264`, dan fallback ke `Media3 Transformer` jika diperlukan.
+* **Persistensi & Queue Real-Time:** Progres (%) dari `StatisticsCallback` FFmpeg dan *staging* file tersimpan di state aplikasi serta disinkronkan real-time (event + polling) ke notifikasi background, tab **Queue**, dan kartu modul.
+* **Output:** Menghasilkan MP4 standar (`+faststart`) yang dapat di-seek penuh (`FFmpegKit` / fallback `Media3 Transformer` di Android, `MediaRecorder` di browser) lengkap dengan log encoder (`ffmpeg libx265/libx264 [ABR]` & bitrate terukur).
 
 ### Modul 3: Video Editor (Unified Trim & Merge)
 Alat penyuntingan cepat untuk memotong dan menggabungkan beberapa klip video sekaligus dalam satu timeline.

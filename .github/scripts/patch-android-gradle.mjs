@@ -82,6 +82,13 @@ if (!gradle.includes('abiFilters')) {
   );
 }
 
+if (!gradle.includes('libc++_shared.so')) {
+  gradle = gradle.replace(
+    /android\s*\{/,
+    `android {\n    packaging {\n        jniLibs {\n            pickFirsts += ['**/libc++_shared.so']\n        }\n    }\n`
+  );
+}
+
 const media3Deps = [
   '    implementation "androidx.media3:media3-transformer:1.5.1"',
   '    implementation "androidx.media3:media3-effect:1.5.1"',
@@ -92,6 +99,15 @@ if (!gradle.includes('androidx.media3:media3-transformer')) {
     gradle = gradle.replace(/(dependencies\s*\{)/, `$1\n${media3Deps}`);
   } else {
     gradle += `\n\ndependencies {\n${media3Deps}\n}\n`;
+  }
+}
+
+const ffmpegDep = '    implementation "dev.ffmpegkit-maintained:ffmpeg-kit-min-gpl:8.1.9"';
+if (!gradle.includes('dev.ffmpegkit-maintained:ffmpeg-kit-min-gpl')) {
+  if (/dependencies\s*\{/.test(gradle)) {
+    gradle = gradle.replace(/(dependencies\s*\{)/, `$1\n${ffmpegDep}`);
+  } else {
+    gradle += `\n\ndependencies {\n${ffmpegDep}\n}\n`;
   }
 }
 
