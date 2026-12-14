@@ -7,6 +7,7 @@ import {
   EditorClip,
   EditorResolutionOption,
   EditorSessionState,
+  EditorSpeedOption,
   VideoMetadata,
   WorkKitSettings,
 } from '../types';
@@ -17,7 +18,12 @@ import {
   readVideoMetadata,
   readVideoMetadataFromSource,
 } from '../utils/media';
-import { isNativeBridgeAvailable, pickNativeFilesMetadata } from '../utils/nativeBridge';
+import {
+  isNativeBridgeAvailable,
+  NativePickedFile,
+  pickNativeFilesMetadata,
+  pickNativeGalleryMetadata,
+} from '../utils/nativeBridge';
 
 export interface EditorExportParams {
   targetWidth: number;
@@ -147,6 +153,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
     customTargetMb,
     customBitrateKbps,
     videoCodec,
+    speedMode,
     processing,
     progress,
     outputUrl,
@@ -458,30 +465,50 @@ export const EditorView: React.FC<EditorViewProps> = ({
     appendLoadedClips(loaded);
   };
 
+  const loadPickedNativeClips = async (picked: Array<NativePickedFile & { objectUrl: string }>) => {
+    if (picked.length === 0) return;
+    setSession((prev) => ({ ...prev, outputUrl: null, savedPublicPath: null }));
+    const loaded: VideoMetadata[] = [];
+    for (const item of picked) {
+      try {
+        const meta = await readVideoMetadataFromSource({
+          objectUrl: item.objectUrl,
+          name: item.name,
+          sizeBytes: item.size,
+          mimeType: item.mimeType,
+          nativePath: item.path,
+        });
+        loaded.push(meta);
+      } catch (err) {
+        onAddLog('Editor', `Skipped ${item.name}: ${err instanceof Error ? err.message : 'invalid'}`, 'warning');
+      }
+    }
+    appendLoadedClips(loaded);
+  };
+
+  const handlePickFromGallery = async () => {
+    setSession((prev) => ({ ...prev, errorMsg: null }));
+    try {
+      const picked = await pickNativeGalleryMetadata(true);
+      if (picked !== null) {
+        await loadPickedNativeClips(picked);
+        return;
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to open gallery';
+      setSession((prev) => ({ ...prev, errorMsg: msg }));
+      onAddLog('Editor', msg, 'error');
+      return;
+    }
+    galleryInputRef.current?.click();
+  };
+
   const handlePickFromFiles = async () => {
     setSession((prev) => ({ ...prev, errorMsg: null }));
     try {
       const picked = await pickNativeFilesMetadata(true);
       if (picked !== null) {
-        if (picked.length > 0) {
-          setSession((prev) => ({ ...prev, outputUrl: null, savedPublicPath: null }));
-          const loaded: VideoMetadata[] = [];
-          for (const item of picked) {
-            try {
-              const meta = await readVideoMetadataFromSource({
-                objectUrl: item.objectUrl,
-                name: item.name,
-                sizeBytes: item.size,
-                mimeType: item.mimeType,
-                nativePath: item.path,
-              });
-              loaded.push(meta);
-            } catch (err) {
-              onAddLog('Editor', `Skipped ${item.name}: ${err instanceof Error ? err.message : 'invalid'}`, 'warning');
-            }
-          }
-          appendLoadedClips(loaded);
-        }
+        await loadPickedNativeClips(picked);
         return;
       }
     } catch (err) {
@@ -494,11 +521,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
   };
 
   const handleQuickAddFromTimeline = () => {
-    if (nativeAvailable) {
-      void handlePickFromFiles();
-    } else {
-      galleryInputRef.current?.click();
-    }
+    void handlePickFromGallery();
   };
 
   const seekPreviewVideo = (sec: number) => {
@@ -849,7 +872,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
               ) : (
                 <button
                   type="button"
-                  onClick={() => galleryInputRef.current?.click()}
+                  onClick={() => void handlePickFromGallery()}
                   className="w-full h-full flex flex-col items-center justify-center gap-gutter-xs text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-primary dark:hover:text-dark-primary transition-colors"
                 >
                   <span className="material-symbols-outlined text-[32px]">movie_edit</span>
@@ -1499,7 +1522,13 @@ export const EditorView: React.FC<EditorViewProps> = ({
                       key={opt.id}
                       type="button"
                       disabled={processing}
-                      onClick={() => setSession((prev) => ({ ...prev, resolution: opt.id }))}
+                      onClick={() =>
+                        setSession((prev) => ({
+                          ...prev,
+                          resolution: opt.id,
+                          speedMode: opt.id !== 'original' && prev.speedMode === 'copy' ? 'fast' : prev.speedMode,
+                        }))
+                      }
                       className={`min-h-[42px] px-2 py-1.5 rounded border font-label text-label-sm transition-colors duration-100 ${
                         active
                           ? 'bg-light-secondary-container dark:bg-dark-secondary-container border-light-primary dark:border-dark-primary text-light-on-secondary-container dark:text-dark-on-secondary-container'
@@ -1610,7 +1639,13 @@ export const EditorView: React.FC<EditorViewProps> = ({
                       key={m.id}
                       type="button"
                       disabled={processing}
-                      onClick={() => setSession((prev) => ({ ...prev, bitrateMode: m.id }))}
+                      onClick={() =>
+                        setSession((prev) => ({
+                          ...prev,
+                          bitrateMode: m.id,
+                          speedMode: m.id !== 'auto' && prev.speedMode === 'copy' ? 'fast' : prev.speedMode,
+                        }))
+                      }
                       className={`min-h-[42px] px-2 py-1.5 rounded border font-label text-label-sm transition-colors duration-100 ${
                         active
                           ? 'bg-light-secondary-container dark:bg-dark-secondary-container border-light-primary dark:border-dark-primary text-light-on-secondary-container dark:text-dark-on-secondary-container'
@@ -1700,42 +1735,117 @@ export const EditorView: React.FC<EditorViewProps> = ({
                 </div>
               )}
 
-              {/* Video Codec on Android APK */}
+              {/* Encoding Speed & Video Codec on Android APK */}
               {nativeAvailable && (
-                <div className="flex items-center justify-between gap-gutter-sm pt-1">
-                  <span className="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                    Codec Encoder
-                  </span>
-                  <div className="flex items-center gap-1">
-                    {(['h264', 'hevc'] as CompressorCodecOption[]).map((codec) => {
-                      const active = videoCodec === codec;
-                      return (
-                        <button
-                          key={codec}
-                          type="button"
-                          disabled={processing}
-                          onClick={() => setSession((prev) => ({ ...prev, videoCodec: codec }))}
-                          className={`min-h-[36px] px-3 rounded border font-mono text-[11px] uppercase transition-colors ${
-                            active
-                              ? 'bg-light-secondary-container dark:bg-dark-secondary-container border-light-primary dark:border-dark-primary text-light-on-secondary-container dark:text-dark-on-secondary-container'
-                              : 'bg-light-surface-container dark:bg-dark-surface-container border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant'
-                          }`}
-                        >
-                          {codec === 'hevc' ? 'H.265 (HEVC)' : 'H.264'}
-                        </button>
-                      );
-                    })}
+                <>
+                  <div className="flex flex-col gap-gutter-xs pt-2 border-t border-light-outline-variant/60 dark:border-dark-outline-variant/60">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-label text-label-sm text-light-on-surface dark:text-dark-on-surface">
+                        Kecepatan Export
+                      </span>
+                      <span className="font-mono text-[10px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                        {speedMode === 'copy'
+                          ? 'Lossless Tanpa Re-encode'
+                          : speedMode === 'fast'
+                            ? 'Hardware + Fast Fallback'
+                            : speedMode === 'balanced'
+                              ? 'FFmpeg CPU Cepat'
+                              : 'Efisiensi Detail'}
+                      </span>
+                    </div>
+
+                    <div
+                      role="radiogroup"
+                      aria-label="Kecepatan export video"
+                      className="grid grid-cols-4 gap-1 p-1 rounded bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant"
+                    >
+                      {(
+                        [
+                          { id: 'fast', label: 'Auto HW', disabled: false },
+                          { id: 'balanced', label: 'Fast CPU', disabled: false },
+                          { id: 'quality', label: 'Quality', disabled: false },
+                          {
+                            id: 'copy',
+                            label: 'Instant',
+                            disabled: resolution !== 'original' || bitrateMode !== 'auto',
+                          },
+                        ] as Array<{ id: EditorSpeedOption; label: string; disabled: boolean }>
+                      ).map((opt) => {
+                        const active = speedMode === opt.id;
+                        const isDisabled = processing || opt.disabled;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            role="radio"
+                            aria-checked={active}
+                            disabled={isDisabled}
+                            onClick={() => setSession((prev) => ({ ...prev, speedMode: opt.id }))}
+                            className={`min-h-[38px] px-1.5 py-1 rounded-sm font-label text-[11px] transition-colors duration-100 disabled:opacity-40 ${
+                              active
+                                ? 'bg-light-secondary-container dark:bg-dark-secondary-container border border-light-primary dark:border-dark-primary text-light-on-secondary-container dark:text-dark-on-secondary-container'
+                                : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <p className="font-mono text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                      {speedMode === 'copy'
+                        ? 'Instant memotong/menggabungkan tanpa re-encode (hitungan detik). Jika resolusi atau codec antar klip berbeda, otomatis beralih ke Auto HW.'
+                        : speedMode === 'fast'
+                          ? 'Auto HW menguji encoder hardware (5×–10× lebih cepat) untuk trim & merge, lalu beralih ke FFmpeg cepat bila diperlukan.'
+                          : speedMode === 'balanced'
+                            ? 'Fast CPU menjalankan FFmpeg berkecepatan tinggi dengan kontrol ukuran & bitrate yang konsisten.'
+                            : 'Quality mempertahankan detail gambar lebih baik di bitrate ketat (proses lebih lambat).'}
+                    </p>
                   </div>
-                </div>
+
+                  <div className="flex items-center justify-between gap-gutter-sm pt-1">
+                    <span className="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                      Codec Encoder
+                    </span>
+                    <div className="flex items-center gap-1">
+                      {(['h264', 'hevc'] as CompressorCodecOption[]).map((codec) => {
+                        const active = videoCodec === codec;
+                        const isCopy = speedMode === 'copy';
+                        return (
+                          <button
+                            key={codec}
+                            type="button"
+                            disabled={processing || isCopy}
+                            onClick={() => setSession((prev) => ({ ...prev, videoCodec: codec }))}
+                            className={`min-h-[36px] px-3 rounded border font-mono text-[11px] uppercase transition-colors disabled:opacity-45 ${
+                              active
+                                ? 'bg-light-secondary-container dark:bg-dark-secondary-container border-light-primary dark:border-dark-primary text-light-on-secondary-container dark:text-dark-on-secondary-container'
+                                : 'bg-light-surface-container dark:bg-dark-surface-container border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant'
+                            }`}
+                          >
+                            {codec === 'hevc' ? 'H.265 (HEVC)' : 'H.264'}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </>
               )}
 
               {/* Live Output Estimate */}
               <div className="rounded bg-light-surface-container dark:bg-dark-surface-container px-3 py-2 flex items-center justify-between gap-2 font-mono text-mono-sm tabular-nums">
                 <span className="text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">
-                  {targetDims.width}×{targetDims.height} • {formatBitrate(exportPlan.videoBitrate)}
+                  {speedMode === 'copy'
+                    ? `${targetDims.width}×${targetDims.height} • Lossless Copy`
+                    : `${targetDims.width}×${targetDims.height} • ${formatBitrate(exportPlan.videoBitrate)}`}
                 </span>
                 <span className="text-light-primary dark:text-dark-primary shrink-0">
-                  {clips.length > 0 ? `Est. ${formatBytes(exportPlan.estimatedBytes)}` : 'Est. --'}
+                  {speedMode === 'copy' && clips.length > 0
+                    ? 'As Source'
+                    : clips.length > 0
+                      ? `Est. ${formatBytes(exportPlan.estimatedBytes)}`
+                      : 'Est. --'}
                 </span>
               </div>
             </div>
@@ -1747,7 +1857,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
               <button
                 type="button"
                 disabled={processing}
-                onClick={() => galleryInputRef.current?.click()}
+                onClick={() => void handlePickFromGallery()}
                 className="inline-flex items-center justify-center gap-gutter-xs min-h-[44px] px-gutter-sm py-gutter-sm rounded bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface font-label text-label-lg hover:bg-light-surface-container dark:hover:bg-dark-surface-container disabled:opacity-40 transition-colors duration-100"
               >
                 <span

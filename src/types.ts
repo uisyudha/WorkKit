@@ -93,6 +93,7 @@ export interface CompressorSessionState {
 
 export type EditorResolutionOption = 'original' | '1080' | '720' | '480' | '360' | 'custom';
 export type EditorBitrateMode = 'auto' | 'target-size' | 'custom-bitrate';
+export type EditorSpeedOption = 'fast' | 'balanced' | 'quality' | 'copy';
 
 export interface EditorClip extends VideoMetadata {
   uid: string;
@@ -111,6 +112,7 @@ export interface EditorSessionState {
   customTargetMb: string;
   customBitrateKbps: string;
   videoCodec: CompressorCodecOption;
+  speedMode: EditorSpeedOption;
   processing: boolean;
   progress: number;
   activeTaskId: string | null;

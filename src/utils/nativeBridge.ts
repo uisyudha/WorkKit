@@ -108,7 +108,7 @@ export interface WorkKitNativePlugin {
     bitrate: number;
     audioBitrate?: number;
     videoCodec?: 'h264' | 'hevc';
-    speedMode?: 'fast' | 'balanced' | 'quality';
+    speedMode?: 'fast' | 'balanced' | 'quality' | 'copy';
     forceTranscode?: boolean;
     filename: string;
     targetDir: string;
@@ -259,7 +259,7 @@ export async function runNativeVideoTransform(options: {
   bitrate: number;
   audioBitrate?: number;
   videoCodec?: 'h264' | 'hevc';
-  speedMode?: 'fast' | 'balanced' | 'quality';
+  speedMode?: 'fast' | 'balanced' | 'quality' | 'copy';
   forceTranscode?: boolean;
   filename: string;
   targetDir: string;

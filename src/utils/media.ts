@@ -49,10 +49,23 @@ export async function readVideoMetadataFromSource(source: {
     video.src = source.objectUrl;
 
     let resolved = false;
+    const cleanup = () => {
+      video.onloadeddata = null;
+      video.onloadedmetadata = null;
+      video.onerror = null;
+      try {
+        video.pause();
+        video.removeAttribute('src');
+        video.load();
+      } catch {
+        // Ignore cleanup errors
+      }
+    };
+
     const finish = (thumbnailUrl?: string) => {
       if (resolved) return;
       resolved = true;
-      resolve({
+      const meta: VideoMetadata = {
         file: source.file,
         nativePath: source.nativePath,
         objectUrl: source.objectUrl,
@@ -63,18 +76,20 @@ export async function readVideoMetadataFromSource(source: {
         durationSec: Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 10,
         codecLabel: inferCodecLabelFromMeta(source.mimeType, source.name),
         thumbnailUrl,
-      });
+      };
+      cleanup();
+      resolve(meta);
     };
 
     video.onloadeddata = () => {
       try {
         const canvas = document.createElement('canvas');
-        canvas.width = 192;
-        canvas.height = 128;
+        canvas.width = 160;
+        canvas.height = 90;
         const ctx = canvas.getContext('2d');
         if (ctx) {
           ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-          finish(canvas.toDataURL('image/jpeg', 0.7));
+          finish(canvas.toDataURL('image/jpeg', 0.65));
           return;
         }
       } catch {
@@ -88,6 +103,7 @@ export async function readVideoMetadataFromSource(source: {
     };
 
     video.onerror = () => {
+      cleanup();
       if (source.file) {
         URL.revokeObjectURL(source.objectUrl);
       }
@@ -117,14 +133,14 @@ export async function extractTimelineFramesWindow(
   return new Promise((resolve) => {
     const video = document.createElement('video');
     video.muted = true;
-    video.preload = 'auto';
+    video.preload = 'metadata';
     video.playsInline = true;
     video.src = objectUrl;
 
     const frames: string[] = [];
     const canvas = document.createElement('canvas');
-    canvas.width = 120;
-    canvas.height = 68;
+    canvas.width = 96;
+    canvas.height = 54;
     const ctx = canvas.getContext('2d');
 
     const cleanup = () => {
@@ -198,7 +214,7 @@ export async function extractTimelineFramesWindow(
       }
       try {
         ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-        frames.push(canvas.toDataURL('image/jpeg', 0.72));
+        frames.push(canvas.toDataURL('image/jpeg', 0.62));
       } catch {
         // Ignore frame capture errors
       }
