@@ -72,6 +72,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.Callable;
@@ -1108,35 +1109,29 @@ public class WorkKitForegroundService extends Service {
                 );
             };
 
-            // Use FFmpeg (libx265 / libx264 + AAC) as primary engine for Video Compressor so exact
-            // target size/bitrate is honored without Android VQApply VMAF-70 floor overrides.
-            if (forceTranscode && bitrateBps > 0 && clipsArr.length() == 1) {
-                JSONObject firstObj = clipsArr.getJSONObject(0);
-                String firstPath = firstObj.getString("path");
-                long firstStartMs = Math.max(0L, firstObj.optLong("startMs", 0L));
-                long firstEndMs = firstObj.optLong("endMs", -1L);
-                if (firstStartMs == 0L && firstEndMs <= 0L) {
-                    final File inputFile = new File(firstPath);
-                    downloadExecutor.execute(() ->
-                        runFfmpegCompressionJob(
-                            appCtx,
-                            stagingDir,
-                            inputFile,
-                            evenWidth,
-                            evenHeight,
-                            bitrateBps,
-                            audioBitrateBps,
-                            initialCodec,
-                            finalFilename,
-                            taskId,
-                            targetDir,
-                            mediaTitle,
-                            snapshot,
-                            startMedia3Pipeline
-                        )
-                    );
-                    return;
-                }
+            // Use FFmpeg (libx265 / libx264 + AAC) as primary engine whenever forceTranscode + bitrate
+            // is requested so exact target bitrate/size and custom resolutions are honored for single clips
+            // (trimmed or untrimmed) AND multi-clip merges without Android VQApply VMAF-70 floor overrides.
+            if (forceTranscode && bitrateBps > 0 && clipsArr.length() >= 1) {
+                downloadExecutor.execute(() ->
+                    runFfmpegTransformJob(
+                        appCtx,
+                        stagingDir,
+                        clipsArr,
+                        evenWidth,
+                        evenHeight,
+                        bitrateBps,
+                        audioBitrateBps,
+                        initialCodec,
+                        finalFilename,
+                        taskId,
+                        targetDir,
+                        mediaTitle,
+                        snapshot,
+                        startMedia3Pipeline
+                    )
+                );
+                return;
             }
 
             startMedia3Pipeline.run();
@@ -1151,6 +1146,10 @@ public class WorkKitForegroundService extends Service {
             }
             completeJob("Konversi MP4 Gagal", msg, false);
         }
+    }
+
+    private static String formatFfmpegSec(long ms) {
+        return String.format(Locale.US, "%.3f", Math.max(0L, ms) / 1000.0);
     }
 
     private static long probeDurationMs(String filePath) {
@@ -1169,6 +1168,35 @@ public class WorkKitForegroundService extends Service {
             }
         }
         return 0L;
+    }
+
+    private static int[] probeDisplaySize(String filePath) {
+        int displayWidth = 0;
+        int displayHeight = 0;
+        MediaMetadataRetriever mmr = new MediaMetadataRetriever();
+        try {
+            mmr.setDataSource(filePath);
+            String wStr = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH);
+            String hStr = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT);
+            String rotStr = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION);
+            int rawW = wStr != null ? Integer.parseInt(wStr) : 0;
+            int rawH = hStr != null ? Integer.parseInt(hStr) : 0;
+            int rot = rotStr != null ? Integer.parseInt(rotStr) : 0;
+            if (rot == 90 || rot == 270) {
+                displayWidth = rawH;
+                displayHeight = rawW;
+            } else {
+                displayWidth = rawW;
+                displayHeight = rawH;
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            try {
+                mmr.release();
+            } catch (Throwable ignored) {
+            }
+        }
+        return new int[] { displayWidth, displayHeight };
     }
 
     private static boolean hasAudioTrack(String filePath) {
@@ -1194,12 +1222,40 @@ public class WorkKitForegroundService extends Service {
         return false;
     }
 
-    private void runFfmpegCompressionJob(
+    private static final class ClipProbeSpec {
+        final File file;
+        final long startMs;
+        final long endMs;
+        final long effectiveDurMs;
+        final int displayWidth;
+        final int displayHeight;
+        final boolean hasAudio;
+
+        ClipProbeSpec(
+            File file,
+            long startMs,
+            long endMs,
+            long effectiveDurMs,
+            int displayWidth,
+            int displayHeight,
+            boolean hasAudio
+        ) {
+            this.file = file;
+            this.startMs = startMs;
+            this.endMs = endMs;
+            this.effectiveDurMs = effectiveDurMs;
+            this.displayWidth = displayWidth;
+            this.displayHeight = displayHeight;
+            this.hasAudio = hasAudio;
+        }
+    }
+
+    private void runFfmpegTransformJob(
         final Context appCtx,
         final File stagingDir,
-        final File inputFile,
-        final int evenWidth,
-        final int evenHeight,
+        final JSONArray clipsArr,
+        final int requestedEvenWidth,
+        final int requestedEvenHeight,
         final int bitrateBps,
         final int audioBitrateBps,
         final String requestedCodec,
@@ -1210,42 +1266,91 @@ public class WorkKitForegroundService extends Service {
         final DownloadTaskSnapshot snapshot,
         final Runnable media3Fallback
     ) {
-        long durationMs = 0L;
-        int displayWidth = 0;
-        int displayHeight = 0;
-        MediaMetadataRetriever mmr = new MediaMetadataRetriever();
+        final List<ClipProbeSpec> clipSpecs = new ArrayList<>();
+        long totalExpectedDurMs = 0L;
+        int highestW = 0;
+        int highestH = 0;
+        long maxPixels = 0L;
+        boolean anyAudio = false;
+
         try {
-            mmr.setDataSource(inputFile.getAbsolutePath());
-            String durStr = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
-            String wStr = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH);
-            String hStr = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT);
-            String rotStr = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION);
-            if (durStr != null) durationMs = Long.parseLong(durStr);
-            int rawW = wStr != null ? Integer.parseInt(wStr) : 0;
-            int rawH = hStr != null ? Integer.parseInt(hStr) : 0;
-            int rot = rotStr != null ? Integer.parseInt(rotStr) : 0;
-            if (rot == 90 || rot == 270) {
-                displayWidth = rawH;
-                displayHeight = rawW;
-            } else {
-                displayWidth = rawW;
-                displayHeight = rawH;
+            for (int i = 0; i < clipsArr.length(); i++) {
+                JSONObject itemObj = clipsArr.getJSONObject(i);
+                String path = itemObj.getString("path");
+                long startMs = Math.max(0L, itemObj.optLong("startMs", 0L));
+                long endMs = itemObj.optLong("endMs", -1L);
+                File f = new File(path);
+                if (!f.exists()) {
+                    throw new IllegalArgumentException("Input file not found: " + path);
+                }
+
+                long fileDurMs = probeDurationMs(path);
+                int[] dims = probeDisplaySize(path);
+                int dw = dims[0];
+                int dh = dims[1];
+                boolean clipAudio = hasAudioTrack(path);
+                if (clipAudio) {
+                    anyAudio = true;
+                }
+
+                long px = (long) Math.max(0, dw) * Math.max(0, dh);
+                if (px > maxPixels && dw > 0 && dh > 0) {
+                    maxPixels = px;
+                    highestW = dw;
+                    highestH = dh;
+                }
+
+                long effectiveEndMs = (endMs > startMs) ? endMs : fileDurMs;
+                long effectiveDurMs = effectiveEndMs > startMs ? Math.max(200L, effectiveEndMs - startMs) : 0L;
+                totalExpectedDurMs += effectiveDurMs;
+
+                clipSpecs.add(new ClipProbeSpec(f, startMs, endMs, effectiveDurMs, dw, dh, clipAudio));
             }
-        } catch (Throwable ignored) {
-        } finally {
-            try {
-                mmr.release();
-            } catch (Throwable ignored) {
-            }
+        } catch (Throwable err) {
+            updateNotificationDirectly(appCtx, mediaTitle, "Beralih ke encoder Media3...", "convert", 2);
+            media3Fallback.run();
+            return;
         }
 
-        final boolean hasAudio = hasAudioTrack(inputFile.getAbsolutePath());
+        if (clipSpecs.isEmpty()) {
+            media3Fallback.run();
+            return;
+        }
+
+        final int outWidth;
+        final int outHeight;
+        if (requestedEvenWidth > 0 && requestedEvenHeight > 0) {
+            outWidth = Math.max(144, (requestedEvenWidth / 2) * 2);
+            outHeight = Math.max(144, (requestedEvenHeight / 2) * 2);
+        } else if (highestW > 0 && highestH > 0) {
+            outWidth = Math.max(144, (highestW / 2) * 2);
+            outHeight = Math.max(144, (highestH / 2) * 2);
+        } else {
+            outWidth = 0;
+            outHeight = 0;
+        }
+
+        final boolean isMultiClip = clipSpecs.size() > 1;
+        final ClipProbeSpec firstSpec = clipSpecs.get(0);
         final String primaryCodec = "hevc".equalsIgnoreCase(requestedCodec) ? "hevc" : "h264";
         final String[] codecsToTry = "hevc".equals(primaryCodec)
             ? new String[] { "hevc", "h264" }
             : new String[] { "h264" };
 
         for (String codecAttempt : codecsToTry) {
+            if (isTaskCancelled(taskId)) {
+                snapshot.status = "failed";
+                snapshot.progress = 0;
+                snapshot.error = "Dibatalkan oleh pengguna";
+                DownloadCallback cb = taskCallbacks.remove(taskId);
+                if (cb != null) {
+                    cb.onError(snapshot);
+                }
+                cancelledTaskIds.remove(taskId);
+                completeJob("Ekspor Dibatalkan", mediaTitle, false);
+                return;
+            }
+
             final boolean useHevc = "hevc".equals(codecAttempt);
             final File outFile = new File(stagingDir, System.currentTimeMillis() + "_" + finalFilename);
             if (outFile.exists()) {
@@ -1271,32 +1376,147 @@ public class WorkKitForegroundService extends Service {
 
                 List<String> args = new ArrayList<>();
                 args.add("-y");
-                args.add("-i");
-                args.add(inputFile.getAbsolutePath());
-                args.add("-map");
-                args.add("0:v:0");
-                if (hasAudio) {
+
+                if (!isMultiClip) {
+                    if (firstSpec.startMs > 0L) {
+                        args.add("-ss");
+                        args.add(formatFfmpegSec(firstSpec.startMs));
+                    }
+                    if (firstSpec.endMs > firstSpec.startMs) {
+                        args.add("-t");
+                        args.add(formatFfmpegSec(firstSpec.endMs - firstSpec.startMs));
+                    }
+                    args.add("-i");
+                    args.add(firstSpec.file.getAbsolutePath());
                     args.add("-map");
-                    args.add("0:a:0?");
-                }
-                args.add("-sn");
-                args.add("-dn");
+                    args.add("0:v:0");
+                    if (firstSpec.hasAudio) {
+                        args.add("-map");
+                        args.add("0:a:0?");
+                    }
+                    args.add("-sn");
+                    args.add("-dn");
 
-                if (evenWidth > 0 && evenHeight > 0 && (displayWidth <= 0 || evenWidth != displayWidth || evenHeight != displayHeight)) {
-                    args.add("-vf");
-                    args.add("scale=" + evenWidth + ":" + evenHeight + ":flags=bilinear");
-                } else if ((displayWidth % 2 != 0) || (displayHeight % 2 != 0)) {
-                    args.add("-vf");
-                    args.add("scale=trunc(iw/2)*2:trunc(ih/2)*2");
-                }
+                    int dw = firstSpec.displayWidth;
+                    int dh = firstSpec.displayHeight;
+                    if (outWidth > 0 && outHeight > 0 && (dw <= 0 || outWidth != dw || outHeight != dh)) {
+                        boolean sameAspect =
+                            dw > 0 &&
+                            dh > 0 &&
+                            Math.abs((((double) dw) / dh) - (((double) outWidth) / outHeight)) < 0.025;
+                        args.add("-vf");
+                        if (sameAspect) {
+                            args.add("scale=" + outWidth + ":" + outHeight + ":flags=bilinear");
+                        } else {
+                            args.add(
+                                "scale=w=" +
+                                outWidth +
+                                ":h=" +
+                                outHeight +
+                                ":force_original_aspect_ratio=decrease:flags=bilinear,pad=" +
+                                outWidth +
+                                ":" +
+                                outHeight +
+                                ":(ow-iw)/2:(oh-ih)/2:color=black,setsar=1"
+                            );
+                        }
+                    } else if ((dw % 2 != 0) || (dh % 2 != 0)) {
+                        args.add("-vf");
+                        args.add("scale=trunc(iw/2)*2:trunc(ih/2)*2");
+                    }
 
-                args.add("-fpsmax");
-                args.add(String.valueOf(maxFps));
+                    args.add("-fpsmax");
+                    args.add(String.valueOf(maxFps));
+                } else {
+                    if (outWidth <= 0 || outHeight <= 0) {
+                        throw new IllegalStateException("Target dimensions unavailable for multi-clip FFmpeg");
+                    }
+
+                    for (ClipProbeSpec spec : clipSpecs) {
+                        if (spec.startMs > 0L) {
+                            args.add("-ss");
+                            args.add(formatFfmpegSec(spec.startMs));
+                        }
+                        if (spec.endMs > spec.startMs) {
+                            args.add("-t");
+                            args.add(formatFfmpegSec(spec.endMs - spec.startMs));
+                        }
+                        args.add("-i");
+                        args.add(spec.file.getAbsolutePath());
+                    }
+
+                    StringBuilder fc = new StringBuilder();
+                    StringBuilder concatInputs = new StringBuilder();
+                    for (int i = 0; i < clipSpecs.size(); i++) {
+                        ClipProbeSpec spec = clipSpecs.get(i);
+                        fc
+                            .append("[")
+                            .append(i)
+                            .append(":v]scale=w=")
+                            .append(outWidth)
+                            .append(":h=")
+                            .append(outHeight)
+                            .append(":force_original_aspect_ratio=decrease:flags=bilinear,pad=")
+                            .append(outWidth)
+                            .append(":")
+                            .append(outHeight)
+                            .append(":(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,fps=")
+                            .append(maxFps)
+                            .append(",setpts=PTS-STARTPTS,format=yuv420p[v")
+                            .append(i)
+                            .append("];");
+
+                        if (anyAudio) {
+                            if (spec.hasAudio) {
+                                fc
+                                    .append("[")
+                                    .append(i)
+                                    .append(":a]aformat=sample_rates=44100:channel_layouts=stereo,asetpts=PTS-STARTPTS[a")
+                                    .append(i)
+                                    .append("];");
+                            } else {
+                                long silentDurMs = spec.effectiveDurMs > 0L ? spec.effectiveDurMs : 1000L;
+                                fc
+                                    .append("anullsrc=channel_layout=stereo:sample_rate=44100,atrim=duration=")
+                                    .append(formatFfmpegSec(silentDurMs))
+                                    .append("[a")
+                                    .append(i)
+                                    .append("];");
+                            }
+                            concatInputs.append("[v").append(i).append("][a").append(i).append("]");
+                        } else {
+                            concatInputs.append("[v").append(i).append("]");
+                        }
+                    }
+
+                    if (anyAudio) {
+                        fc
+                            .append(concatInputs)
+                            .append("concat=n=")
+                            .append(clipSpecs.size())
+                            .append(":v=1:a=1[vout][aout]");
+                    } else {
+                        fc
+                            .append(concatInputs)
+                            .append("concat=n=")
+                            .append(clipSpecs.size())
+                            .append(":v=1:a=0[vout]");
+                    }
+
+                    args.add("-filter_complex");
+                    args.add(fc.toString());
+                    args.add("-map");
+                    args.add("[vout]");
+                    if (anyAudio) {
+                        args.add("-map");
+                        args.add("[aout]");
+                    }
+                    args.add("-sn");
+                    args.add("-dn");
+                }
 
                 if (useHevc) {
-                    String x265Preset = (evenHeight > 720 || (evenHeight == 0 && displayHeight > 720))
-                        ? "superfast"
-                        : "veryfast";
+                    String x265Preset = (outHeight > 720) ? "superfast" : "veryfast";
                     args.add("-c:v");
                     args.add("libx265");
                     args.add("-preset");
@@ -1336,7 +1556,7 @@ public class WorkKitForegroundService extends Service {
                 args.add("-threads");
                 args.add("0");
 
-                if (hasAudio) {
+                if (anyAudio) {
                     args.add("-c:a");
                     args.add("aac");
                     args.add("-b:a");
@@ -1351,7 +1571,7 @@ public class WorkKitForegroundService extends Service {
                 args.add("+faststart");
                 args.add(outFile.getAbsolutePath());
 
-                final long totalDurMs = durationMs;
+                final long expectedDurMs = totalExpectedDurMs;
                 final CountDownLatch latch = new CountDownLatch(1);
                 final FFmpegSession[] sessionHolder = new FFmpegSession[1];
 
@@ -1373,10 +1593,10 @@ public class WorkKitForegroundService extends Service {
                     new StatisticsCallback() {
                         @Override
                         public void apply(Statistics statistics) {
-                            if (statistics == null || totalDurMs <= 0L) return;
+                            if (statistics == null || expectedDurMs <= 0L) return;
                             double encodedMs = statistics.getTime();
                             if (encodedMs <= 0.0) return;
-                            int pct = (int) Math.max(2, Math.min(98, Math.round((encodedMs * 97.0) / totalDurMs)));
+                            int pct = (int) Math.max(2, Math.min(98, Math.round((encodedMs * 97.0) / expectedDurMs)));
                             emitSnapshotProgress(taskId, snapshot, pct);
                             updateNotificationDirectly(
                                 appCtx,
@@ -1407,7 +1627,7 @@ public class WorkKitForegroundService extends Service {
                         cb.onError(snapshot);
                     }
                     cancelledTaskIds.remove(taskId);
-                    completeJob("Kompresi Dibatalkan", mediaTitle, false);
+                    completeJob("Ekspor Dibatalkan", mediaTitle, false);
                     return;
                 }
 
@@ -1417,9 +1637,9 @@ public class WorkKitForegroundService extends Service {
                     updateNotificationDirectly(appCtx, mediaTitle, "Menyimpan MP4 ke folder output...", "convert", 99);
                     long outBytes = outFile.length();
                     long outDurMs = probeDurationMs(outFile.getAbsolutePath());
-                    long refDurMs = outDurMs > 0L ? outDurMs : durationMs;
+                    long refDurMs = outDurMs > 0L ? outDurMs : expectedDurMs;
                     long measuredTotalKbps = refDurMs > 0L ? Math.round((outBytes * 8.0) / refDurMs) : videoKbps;
-                    long measuredVideoKbps = hasAudio
+                    long measuredVideoKbps = anyAudio
                         ? Math.max(50L, measuredTotalKbps - audioKbps)
                         : measuredTotalKbps;
 
@@ -1464,10 +1684,9 @@ public class WorkKitForegroundService extends Service {
                         cb.onError(snapshot);
                     }
                     cancelledTaskIds.remove(taskId);
-                    completeJob("Kompresi Dibatalkan", mediaTitle, false);
+                    completeJob("Ekspor Dibatalkan", mediaTitle, false);
                     return;
                 }
-                // Break to Media3 fallback if native FFmpeg library cannot load on this ABI
                 if (err instanceof UnsatisfiedLinkError) {
                     break;
                 }

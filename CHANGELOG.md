@@ -2,6 +2,17 @@
 
 All notable changes to **WorkKit / WorkBench** are documented in this file.
 
+## [1.2.0] - 2026-12-14
+
+### Added
+- **Redesigned Video Editor UI & Multi-Clip Filmstrip Timeline (`EditorView`, `App`, `DashboardGrid`)**:
+  - Updated **Video Editor** layout to match the Stitch WorkBench design with a `16:9` preview player, unified **Transport & Global Timeline Seek Bar** (seamless sequential playback + scrubbing across trimmed clips), working **Undo / Redo** edit history stack, continuous horizontal **Multi-Clip Filmstrip** with `+ Add` tile, **Selected Clip** quick-action strip (**Split** at playhead, inline **Reorder** left/right, **Duplicate**, **Remove**), and touch-friendly draggable frame trim handles (`-0.5s`/`+0.5s`).
+  - Lifted `EditorSessionState` into `App.tsx` with `syncEditorSnapshot`, Home card live `%` badge (`editorProgress`), and **Batalkan** support from both the editor view and the unified **Queue** tab.
+- **Highest-Clip Original & Custom Resolution, Custom Bitrate, & Custom Target File Size (`EditorView`, `media.ts`, `WorkKitForegroundService`)**:
+  - **`Original`** resolution now automatically inspects all loaded clips in the timeline and selects the **highest pixel resolution** across all clips (preventing higher-resolution clips from being downscaled to an earlier low-res clip), alongside `1080p`, `720p`, `480p`, `360p`, and **`Custom` (`Width × Height` px)** with orientation swap and aspect presets.
+  - Added 3 **Bitrate & Target Size** modes: **`Auto`**, **`Target MB`** (duration-aware target MB size calculation), and **`Bitrate`** (`120–35000 kbps` numeric + slider control), plus `H.264` / `H.265 (HEVC)` encoder selection on Android APK and live estimated output size preview.
+  - Extended **`WorkKitForegroundService`** FFmpeg pipeline (`runFfmpegTransformJob`) to support trimmed single clips (`-ss` / `-t`) AND multi-clip trim + aspect-safe scale/pad + `concat` (including mixed audio/silent-track normalization via `anullsrc`) so custom target sizes and bitrates are enforced strictly on Android APK (with `Media3 Transformer` fallback), and updated `mergeVideosInBrowser` / `transcodeVideoInBrowser` to honor custom `videoBitsPerSecond`, aspect letterboxing, and `AbortSignal`.
+
 ## [1.1.9] - 2026-12-13
 
 ### Fixed

@@ -89,6 +89,37 @@ export interface CompressorSessionState {
   errorMsg: string | null;
 }
 
+export type EditorResolutionOption = 'original' | '1080' | '720' | '480' | '360' | 'custom';
+export type EditorBitrateMode = 'auto' | 'target-size' | 'custom-bitrate';
+
+export interface EditorClip extends VideoMetadata {
+  uid: string;
+  startSec: number;
+  endSec: number;
+  frames: string[];
+}
+
+export interface EditorSessionState {
+  clips: EditorClip[];
+  selectedIndex: number;
+  resolution: EditorResolutionOption;
+  customWidth: string;
+  customHeight: string;
+  bitrateMode: EditorBitrateMode;
+  customTargetMb: string;
+  customBitrateKbps: string;
+  videoCodec: CompressorCodecOption;
+  processing: boolean;
+  progress: number;
+  activeTaskId: string | null;
+  outputUrl: string | null;
+  outputFilename: string;
+  outputSizeBytes: number | null;
+  savedPublicPath: string | null;
+  encoderInfo: string | null;
+  errorMsg: string | null;
+}
+
 export interface SatuSehatEnvConfig {
   baseUrl: string;
   authUrl: string;

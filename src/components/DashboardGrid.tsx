@@ -18,6 +18,7 @@ interface DashboardGridProps {
   onToggleTheme: () => void;
   activeTasks: ActiveTaskMap;
   compressorProgress?: number;
+  editorProgress?: number;
   videoGrabProgress?: number;
   recentTask: RecentTaskSummary;
   queue: VideoGrabItem[];
@@ -84,6 +85,7 @@ export const DashboardGrid: React.FC<DashboardGridProps> = ({
   onToggleTheme,
   activeTasks,
   compressorProgress,
+  editorProgress,
   videoGrabProgress,
   recentTask,
   queue,
@@ -201,9 +203,11 @@ export const DashboardGrid: React.FC<DashboardGridProps> = ({
                             {isRunning
                               ? tool.id === 'compressor' && typeof compressorProgress === 'number'
                                 ? `${compressorProgress}%`
-                                : tool.id === 'videograb' && typeof videoGrabProgress === 'number'
-                                  ? `${videoGrabProgress}%`
-                                  : 'Active'
+                                : tool.id === 'editor' && typeof editorProgress === 'number'
+                                  ? `${editorProgress}%`
+                                  : tool.id === 'videograb' && typeof videoGrabProgress === 'number'
+                                    ? `${videoGrabProgress}%`
+                                    : 'Active'
                               : tool.badgeText}
                           </span>
                         </span>

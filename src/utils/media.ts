@@ -291,7 +291,17 @@ export async function transcodeVideoInBrowser(options: {
             return;
           }
 
-          ctx.drawImage(video, 0, 0, targetWidth, targetHeight);
+          ctx.fillStyle = '#0F1115';
+          ctx.fillRect(0, 0, targetWidth, targetHeight);
+          const srcW = video.videoWidth || targetWidth;
+          const srcH = video.videoHeight || targetHeight;
+          const scale = Math.min(targetWidth / srcW, targetHeight / srcH);
+          const drawW = srcW * scale;
+          const drawH = srcH * scale;
+          const offsetX = (targetWidth - drawW) / 2;
+          const offsetY = (targetHeight - drawH) / 2;
+          ctx.drawImage(video, offsetX, offsetY, drawW, drawH);
+
           const elapsed = Math.max(0, video.currentTime - clipStart);
           const pct = Math.min(99, Math.round((elapsed / clipDuration) * 100));
           onProgress(pct);
@@ -325,9 +335,18 @@ export async function mergeVideosInBrowser(options: {
   clips: MergeClipInput[];
   targetWidth: number;
   targetHeight: number;
+  videoBitsPerSecond?: number;
   onProgress: (pct: number, clipIdx: number) => void;
+  signal?: AbortSignal;
 }): Promise<{ blob: Blob; mimeType: string }> {
-  const { clips, targetWidth, targetHeight, onProgress } = options;
+  const {
+    clips,
+    targetWidth,
+    targetHeight,
+    videoBitsPerSecond = 2_500_000,
+    onProgress,
+    signal,
+  } = options;
   if (clips.length < 2) {
     throw new Error('Select at least 2 video clips to merge.');
   }
@@ -348,17 +367,28 @@ export async function mergeVideosInBrowser(options: {
   const mimeType = getSupportedRecorderMimeType();
   const chunks: BlobPart[] = [];
 
-  const recorder = new MediaRecorder(stream, {
-    mimeType,
-    videoBitsPerSecond: 2_500_000,
-  });
+  let recorder: MediaRecorder;
+  try {
+    recorder = new MediaRecorder(stream, {
+      mimeType,
+      videoBitsPerSecond,
+    });
+  } catch {
+    recorder = new MediaRecorder(stream);
+  }
 
   recorder.ondataavailable = (e) => {
     if (e.data && e.data.size > 0) chunks.push(e.data);
   };
 
-  const completionPromise = new Promise<{ blob: Blob; mimeType: string }>((resolve) => {
-    recorder.onstop = () => resolve({ blob: new Blob(chunks, { type: mimeType }), mimeType });
+  const completionPromise = new Promise<{ blob: Blob; mimeType: string }>((resolve, reject) => {
+    recorder.onstop = () => {
+      if (signal?.aborted) {
+        reject(new Error('Operation cancelled by user.'));
+      } else {
+        resolve({ blob: new Blob(chunks, { type: mimeType }), mimeType });
+      }
+    };
   });
 
   recorder.start(250);
@@ -366,6 +396,10 @@ export async function mergeVideosInBrowser(options: {
   let accumulatedTime = 0;
 
   for (let i = 0; i < clips.length; i++) {
+    if (signal?.aborted) {
+      if (recorder.state !== 'inactive') recorder.stop();
+      break;
+    }
     const clip = clips[i];
     const startAt = Math.max(0, Math.min(clip.startSec ?? 0, clip.durationSec - 0.1));
     const endAt = Math.min(clip.durationSec, clip.endSec ?? clip.durationSec);
@@ -377,10 +411,17 @@ export async function mergeVideosInBrowser(options: {
       video.muted = true;
       video.playsInline = true;
 
+      const onAbort = () => {
+        video.pause();
+        rejectClip(new Error('Operation cancelled by user.'));
+      };
+      signal?.addEventListener('abort', onAbort, { once: true });
+
       const beginDrawLoop = async () => {
         try {
           await video.play();
         } catch (err) {
+          signal?.removeEventListener('abort', onAbort);
           rejectClip(err);
           return;
         }
@@ -394,6 +435,13 @@ export async function mergeVideosInBrowser(options: {
         };
 
         const drawFrame = () => {
+          if (signal?.aborted) {
+            video.pause();
+            if (recorder.state !== 'inactive') recorder.stop();
+            resolveClip();
+            return;
+          }
+
           ctx.fillStyle = '#0F1115';
           ctx.fillRect(0, 0, targetWidth, targetHeight);
           const scale = Math.min(targetWidth / (video.videoWidth || targetWidth), targetHeight / (video.videoHeight || targetHeight));
@@ -412,6 +460,7 @@ export async function mergeVideosInBrowser(options: {
 
           if (video.ended || video.currentTime >= endAt - 0.05) {
             video.pause();
+            signal?.removeEventListener('abort', onAbort);
             accumulatedTime += span;
             resolveClip();
             return;
@@ -438,11 +487,16 @@ export async function mergeVideosInBrowser(options: {
         }
       };
 
-      video.onerror = () => rejectClip(new Error(`Failed to decode clip: ${clip.name}`));
+      video.onerror = () => {
+        signal?.removeEventListener('abort', onAbort);
+        rejectClip(new Error(`Failed to decode clip: ${clip.name}`));
+      };
     });
   }
 
-  onProgress(100, clips.length - 1);
+  if (!signal?.aborted) {
+    onProgress(100, clips.length - 1);
+  }
   if (recorder.state !== 'inactive') {
     recorder.stop();
   }

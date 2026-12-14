@@ -5,6 +5,7 @@ import {
   ActiveTaskMap,
   AppLogEntry,
   CompressorSessionState,
+  EditorSessionState,
   HomeTab,
   MediaQueueItem,
   RecentTaskSummary,
@@ -12,7 +13,7 @@ import {
   VideoGrabItem,
   WorkKitSettings,
 } from './types';
-import { formatBytes, transcodeVideoInBrowser } from './utils/media';
+import { formatBytes, mergeVideosInBrowser, transcodeVideoInBrowser } from './utils/media';
 import {
   isNativeBridgeAvailable,
   runNativeVideoTransform,
@@ -22,7 +23,7 @@ import { loadSettings, saveSettings } from './utils/storage';
 import { DashboardGrid } from './components/DashboardGrid';
 import { VideoGrabView } from './components/VideoGrabView';
 import { CompressorView } from './components/CompressorView';
-import { EditorView } from './components/EditorView';
+import { EditorExportParams, EditorView } from './components/EditorView';
 import { HealthApiView } from './components/HealthApiView';
 import { SettingsModal } from './components/SettingsModal';
 
@@ -67,6 +68,26 @@ export function App() {
     encoderInfo: null,
     errorMsg: null,
   }));
+  const [editorSession, setEditorSession] = useState<EditorSessionState>(() => ({
+    clips: [],
+    selectedIndex: 0,
+    resolution: 'original',
+    customWidth: '1920',
+    customHeight: '1080',
+    bitrateMode: 'auto',
+    customTargetMb: '50',
+    customBitrateKbps: '2500',
+    videoCodec: 'h264',
+    processing: false,
+    progress: 0,
+    activeTaskId: null,
+    outputUrl: null,
+    outputFilename: 'edited_video.mp4',
+    outputSizeBytes: null,
+    savedPublicPath: null,
+    encoderInfo: null,
+    errorMsg: null,
+  }));
   const [logs, setLogs] = useState<AppLogEntry[]>([
     {
       id: 'init',
@@ -89,6 +110,11 @@ export function App() {
 
   const compressorTaskIdRef = useRef<string | null>(null);
   compressorTaskIdRef.current = compressorSession.activeTaskId;
+
+  const editorTaskIdRef = useRef<string | null>(null);
+  editorTaskIdRef.current = editorSession.activeTaskId;
+
+  const editorAbortRef = useRef<AbortController | null>(null);
 
   const videoGrabQueueRef = useRef<VideoGrabItem[]>(videoGrabQueue);
   videoGrabQueueRef.current = videoGrabQueue;
@@ -429,6 +455,69 @@ export function App() {
     [addLog, setTaskRunning, updateMediaQueueItem]
   );
 
+  const syncEditorSnapshot = useCallback(
+    (tid: string) => {
+      void WorkKitNative.getDownloadTaskState({ taskId: tid })
+        .then((snap) => {
+          if (!snap.found) return;
+          if (snap.status === 'downloading') {
+            if (typeof snap.progress === 'number') {
+              const nextPct = Math.max(0, Math.min(99, snap.progress));
+              setEditorSession((prev) => ({
+                ...prev,
+                progress: Math.max(prev.progress, nextPct),
+              }));
+              setMediaQueue((prev) =>
+                prev.map((x) =>
+                  x.id === tid ? { ...x, progress: Math.max(x.progress, nextPct) } : x
+                )
+              );
+            }
+          } else if (snap.status === 'success') {
+            const sizeStr =
+              typeof snap.totalBytes === 'number' && snap.totalBytes > 0
+                ? formatBytes(snap.totalBytes)
+                : '';
+            setEditorSession((prev) => ({
+              ...prev,
+              processing: false,
+              activeTaskId: null,
+              progress: 100,
+              savedPublicPath: snap.publicPath || prev.savedPublicPath,
+              outputFilename: snap.filename || prev.outputFilename,
+              outputSizeBytes:
+                typeof snap.totalBytes === 'number' && snap.totalBytes > 0
+                  ? snap.totalBytes
+                  : prev.outputSizeBytes,
+              encoderInfo: snap.encoderInfo || prev.encoderInfo,
+            }));
+            updateMediaQueueItem(tid, {
+              progress: 100,
+              status: 'success',
+              publicPath: snap.publicPath,
+              sizeLabel: sizeStr || 'Completed',
+            });
+            setTaskRunning('editor', false);
+            if (snap.encoderInfo) {
+              addLog('Editor', `Encoder used: ${snap.encoderInfo}`, 'info');
+            }
+          } else if (snap.status === 'failed') {
+            const errText = snap.error || 'Export failed';
+            setEditorSession((prev) => ({
+              ...prev,
+              processing: false,
+              activeTaskId: null,
+              errorMsg: errText,
+            }));
+            updateMediaQueueItem(tid, { status: 'failed', errorMessage: errText });
+            setTaskRunning('editor', false);
+          }
+        })
+        .catch(() => {});
+    },
+    [addLog, setTaskRunning, updateMediaQueueItem]
+  );
+
   const syncAllActiveVideoGrabDownloads = useCallback(() => {
     if (!isNativeBridgeAvailable()) return;
     const runningItems = videoGrabQueueRef.current.filter((item) => item.status === 'downloading');
@@ -549,7 +638,7 @@ export function App() {
     };
   }, []);
 
-  // Keep native compressor & VideoGrab progress synced after minimize/resume
+  // Keep native compressor, editor & VideoGrab progress synced after minimize/resume
   useEffect(() => {
     if (!isNativeBridgeAvailable()) return;
     let removed = false;
@@ -559,6 +648,9 @@ export function App() {
       if (!isActive) return;
       if (compressorTaskIdRef.current) {
         syncCompressorSnapshot(compressorTaskIdRef.current);
+      }
+      if (editorTaskIdRef.current) {
+        syncEditorSnapshot(editorTaskIdRef.current);
       }
       syncAllActiveVideoGrabDownloads();
     }).then((h) => {
@@ -575,7 +667,7 @@ export function App() {
         void handle.remove();
       }
     };
-  }, [syncAllActiveVideoGrabDownloads, syncCompressorSnapshot]);
+  }, [syncAllActiveVideoGrabDownloads, syncCompressorSnapshot, syncEditorSnapshot]);
 
   // Periodic poll fallback while active native compression runs so Queue tab never freezes at 0%
   useEffect(() => {
@@ -591,6 +683,21 @@ export function App() {
       window.clearInterval(timer);
     };
   }, [compressorSession.activeTaskId, compressorSession.processing, syncCompressorSnapshot]);
+
+  // Periodic poll fallback while active native editor export runs
+  useEffect(() => {
+    if (!isNativeBridgeAvailable()) return;
+    const tid = editorSession.activeTaskId;
+    if (!editorSession.processing || !tid) return;
+
+    const timer = window.setInterval(() => {
+      syncEditorSnapshot(tid);
+    }, 750);
+
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [editorSession.activeTaskId, editorSession.processing, syncEditorSnapshot]);
 
   // Periodic poll fallback while active native VideoGrab downloads run so Queue tab stays synced
   useEffect(() => {
@@ -637,6 +744,9 @@ export function App() {
       if (isNativeBridgeAvailable()) {
         void WorkKitNative.cancelTask({ taskId }).catch(() => {});
       }
+      if (editorTaskIdRef.current === taskId && editorAbortRef.current) {
+        editorAbortRef.current.abort();
+      }
       updateMediaQueueItem(taskId, {
         progress: 0,
         status: 'failed',
@@ -652,6 +762,16 @@ export function App() {
           errorMsg: 'Dibatalkan oleh pengguna',
         }));
         setTaskRunning('compressor', false);
+      }
+      if (editorTaskIdRef.current === taskId) {
+        setEditorSession((prev) => ({
+          ...prev,
+          processing: false,
+          activeTaskId: null,
+          progress: 0,
+          errorMsg: 'Dibatalkan oleh pengguna',
+        }));
+        setTaskRunning('editor', false);
       }
       addLog('System', `Cancelled task ${taskId}`, 'warning');
     },
@@ -854,6 +974,239 @@ export function App() {
     ]
   );
 
+  const handleStartEditorExport = useCallback(
+    async (params: EditorExportParams) => {
+      const clips = editorSession.clips;
+      if (clips.length === 0 || editorSession.processing) return;
+
+      const primary = clips[0];
+      const isMerge = clips.length >= 2;
+      const anyTrimmed = clips.some((c) => c.startSec > 0.05 || c.endSec < c.durationSec - 0.05);
+      const nativeAvailable = isNativeBridgeAvailable();
+      const prefix = isMerge ? 'merge' : 'edit';
+      const initialOutName = `workbench_${prefix}_${Date.now()}.mp4`;
+      const queueId = `ed_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+
+      const taskLabel = isMerge
+        ? anyTrimmed
+          ? `Trim & merging ${clips.length} clips`
+          : `Merging ${clips.length} clips`
+        : `Exporting ${primary.name}`;
+      const bgTitle = isMerge ? `Menggabungkan ${clips.length} Video` : `Mengekspor ${primary.name}`;
+
+      setEditorSession((prev) => ({
+        ...prev,
+        processing: true,
+        activeTaskId: queueId,
+        progress: 1,
+        outputUrl: null,
+        outputSizeBytes: null,
+        savedPublicPath: null,
+        encoderInfo: null,
+        errorMsg: null,
+      }));
+      setTaskRunning('editor', true);
+      setRecentTask({ label: taskLabel, status: 'running' });
+
+      const detailLabel = `${params.targetWidth}×${params.targetHeight} • ${Math.round(params.videoBitrate / 1000)} kbps`;
+      upsertMediaQueueItem({
+        id: queueId,
+        tool: 'editor',
+        filename: initialOutName,
+        detailLabel,
+        progress: 1,
+        sizeLabel: `Est. ${formatBytes(params.estimatedBytes)}`,
+        status: 'running',
+        createdAt: new Date().toLocaleTimeString('en-US', { hour12: false }),
+      });
+
+      const abortController = new AbortController();
+      editorAbortRef.current = abortController;
+
+      try {
+        if (nativeAvailable) {
+          const transformClips = clips.map((c) => {
+            const isClipTrimmed = c.startSec > 0.05 || c.endSec < c.durationSec - 0.05;
+            if (!isClipTrimmed) {
+              return {
+                name: c.name,
+                file: c.file,
+                nativePath: c.nativePath,
+              };
+            }
+            const startMs = Math.max(0, Math.round(c.startSec * 1000));
+            const endMs = Math.max(startMs + 200, Math.round(c.endSec * 1000));
+            return {
+              name: c.name,
+              file: c.file,
+              nativePath: c.nativePath,
+              startMs,
+              endMs,
+            };
+          });
+
+          const res = await runNativeVideoTransform({
+            taskId: queueId,
+            clips: transformClips,
+            targetWidth: params.targetWidth,
+            targetHeight: params.targetHeight,
+            bitrate: params.videoBitrate,
+            audioBitrate: params.audioBitrate,
+            videoCodec: editorSession.videoCodec,
+            forceTranscode: true,
+            filename: initialOutName,
+            targetDir: settings.videoOutputDir,
+            title: bgTitle,
+            onProgress: (pct) => {
+              setEditorSession((prev) => ({
+                ...prev,
+                progress: Math.max(prev.progress, pct),
+              }));
+              setMediaQueue((prev) =>
+                prev.map((x) =>
+                  x.id === queueId ? { ...x, progress: Math.max(x.progress, pct) } : x
+                )
+              );
+            },
+            onClipStaged: (idx, nativePath) => {
+              setEditorSession((prev) => ({
+                ...prev,
+                clips: prev.clips.map((c, i) => (i === idx ? { ...c, nativePath } : c)),
+              }));
+            },
+          });
+
+          const sizeLabel = formatBytes(res.sizeBytes);
+          setEditorSession((prev) => ({
+            ...prev,
+            processing: false,
+            activeTaskId: null,
+            progress: 100,
+            outputFilename: res.filename,
+            outputSizeBytes: res.sizeBytes,
+            savedPublicPath: res.publicPath,
+            encoderInfo: res.encoderInfo || null,
+          }));
+          updateMediaQueueItem(queueId, {
+            filename: res.filename,
+            progress: 100,
+            sizeLabel,
+            status: 'success',
+            publicPath: res.publicPath,
+          });
+          addLog(
+            'Editor',
+            `Exported ${res.filename} (${params.targetWidth}x${params.targetHeight}${res.encoderInfo ? `, ${res.encoderInfo}` : ''}) -> ${sizeLabel} (${res.publicPath})`,
+            'success'
+          );
+          setRecentTask({
+            label: isMerge ? 'Clips trimmed & merged (MP4)' : 'Video exported (MP4)',
+            sizeLabel,
+            status: 'success',
+          });
+        } else {
+          const result = isMerge
+            ? await mergeVideosInBrowser({
+                clips,
+                targetWidth: params.targetWidth,
+                targetHeight: params.targetHeight,
+                videoBitsPerSecond: params.videoBitrate,
+                signal: abortController.signal,
+                onProgress: (pct) => {
+                  setEditorSession((prev) => ({ ...prev, progress: pct }));
+                  updateMediaQueueItem(queueId, { progress: pct });
+                },
+              })
+            : await transcodeVideoInBrowser({
+                sourceUrl: primary.objectUrl,
+                startSec: primary.startSec,
+                endSec: primary.endSec,
+                targetWidth: params.targetWidth,
+                targetHeight: params.targetHeight,
+                videoBitsPerSecond: params.videoBitrate,
+                signal: abortController.signal,
+                onProgress: (pct) => {
+                  setEditorSession((prev) => ({ ...prev, progress: pct }));
+                  updateMediaQueueItem(queueId, { progress: pct });
+                },
+              });
+
+          const ext = result.mimeType.includes('mp4') ? 'mp4' : 'webm';
+          const outName = `workbench_${prefix}_${Date.now()}.${ext}`;
+          const objUrl = URL.createObjectURL(result.blob);
+          const sizeLabel = formatBytes(result.blob.size);
+
+          setEditorSession((prev) => ({
+            ...prev,
+            processing: false,
+            activeTaskId: null,
+            progress: 100,
+            outputUrl: objUrl,
+            outputFilename: outName,
+            outputSizeBytes: result.blob.size,
+          }));
+          updateMediaQueueItem(queueId, {
+            filename: outName,
+            progress: 100,
+            sizeLabel,
+            status: 'success',
+            downloadUrl: objUrl,
+          });
+          addLog(
+            'Editor',
+            `Exported ${outName} (${params.targetWidth}x${params.targetHeight}, ${Math.round(params.videoBitrate / 1000)} kbps) -> ${sizeLabel}`,
+            'success'
+          );
+          setRecentTask({
+            label: isMerge ? 'Clips trimmed & merged' : 'Video exported',
+            sizeLabel,
+            status: 'success',
+          });
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Export failed';
+        const cancelled = msg === 'Dibatalkan oleh pengguna' || msg === 'Operation cancelled by user.';
+        setEditorSession((prev) => ({
+          ...prev,
+          processing: false,
+          activeTaskId: null,
+          progress: 0,
+          errorMsg: msg,
+        }));
+        updateMediaQueueItem(queueId, {
+          status: 'failed',
+          sizeLabel: cancelled ? 'Dibatalkan' : 'Failed',
+          errorMessage: msg,
+        });
+        addLog('Editor', msg, cancelled ? 'warning' : 'error');
+        setRecentTask({
+          label: cancelled ? 'Video export cancelled' : 'Video export failed',
+          status: 'error',
+        });
+      } finally {
+        if (editorAbortRef.current === abortController) {
+          editorAbortRef.current = null;
+        }
+        setEditorSession((prev) => ({
+          ...prev,
+          processing: false,
+          activeTaskId: null,
+        }));
+        setTaskRunning('editor', false);
+      }
+    },
+    [
+      addLog,
+      editorSession.clips,
+      editorSession.processing,
+      editorSession.videoCodec,
+      setTaskRunning,
+      settings.videoOutputDir,
+      updateMediaQueueItem,
+      upsertMediaQueueItem,
+    ]
+  );
+
   const handleSaveSettings = (next: WorkKitSettings) => {
     setSettings(next);
     saveSettings(next);
@@ -891,6 +1244,7 @@ export function App() {
           onToggleTheme={() => setIsDark((d) => !d)}
           activeTasks={activeTasks}
           compressorProgress={compressorSession.processing ? compressorSession.progress : undefined}
+          editorProgress={editorSession.processing ? editorSession.progress : undefined}
           videoGrabProgress={
             videoGrabQueue.find((q) => q.status === 'downloading')?.progress
           }
@@ -944,11 +1298,15 @@ export function App() {
         <EditorView
           onBack={handleBackFromUI}
           settings={settings}
-          onTaskStateChange={(running) => setTaskRunning('editor', running)}
+          session={editorSession}
+          setSession={setEditorSession}
+          onStartExport={handleStartEditorExport}
+          onCancelExport={() => {
+            if (editorSession.activeTaskId) {
+              handleCancelMediaTask(editorSession.activeTaskId);
+            }
+          }}
           onAddLog={addLog}
-          onUpdateRecentTask={setRecentTask}
-          onUpsertMediaQueue={upsertMediaQueueItem}
-          onUpdateMediaQueue={updateMediaQueueItem}
         />
       )}
 

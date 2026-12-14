@@ -2,8 +2,8 @@
 **Nama Proyek:** WorkKit / WorkBench (Modular Personal Utility Suite)
 **Platform:** Web SPA (React + TypeScript + Vite + Express) & Android APK (Capacitor + Native Android)
 **Target Pengguna:** Internal / Personal Work Tool & Integrator Kesehatan
-**Versi Dokumen:** 1.1.9
-**Terakhir Diperbarui:** 2026-12-13
+**Versi Dokumen:** 1.2.0
+**Terakhir Diperbarui:** 2026-12-14
 
 ---
 
@@ -21,7 +21,7 @@ Aplikasi ini dibangun sebagai wadah terpusat (*all-in-one workbench*) untuk alat
 ## 2. Arsitektur & Stack Teknologi
 * **Frontend:** React 19, TypeScript, Vite 6, Tailwind CSS v4 (desain sistem Google Stitch WorkBench dengan mode Terang & Gelap).
 * **Backend Proxy (Web/Dev):** Express (`server.ts`) pada port 3000 untuk media inspect/stream proxy (`/api/videograb/*`) serta CORS-safe API proxy dan dekripsi BPJS (`/api/health/proxy`, `/api/health/decrypt-bpjs`).
-* **Mobile Runtime (Android APK):** Capacitor v9 dengan bridge native (`WorkKitNativePlugin` termasuk `httpRequest` via `HttpURLConnection` agar API Explorer bebas kendala CORS WebView dan `cancelTask` untuk pembatalan tugas), `WorkKitForegroundService` (lengkap dengan pengunduh HTTP Range paralel 4-koneksi), **`WorkKitJsBridge`** (`androidx.javascriptengine` V8 isolate / `WebView` Worker fallback untuk menyelesaikan tantangan JS `n`/`sig` YouTube), **FFmpegKit `full-gpl` (`libx265` / `libx264` + AAC + `libmp3lame`)** sebagai mesin utama **Video Compressor** dan konversi **MP3** di **VideoGrab** dengan fallback `Media3 Transformer` (yang juga dipakai **Video Editor** untuk trim & merge MP4 seekable), Android `MediaStore`, dan Chaquopy Python 3.11 + `yt-dlp` + `yt-dlp-ejs` untuk ekstraksi media langsung di perangkat.
+* **Mobile Runtime (Android APK):** Capacitor v9 dengan bridge native (`WorkKitNativePlugin` termasuk `httpRequest` via `HttpURLConnection` agar API Explorer bebas kendala CORS WebView dan `cancelTask` untuk pembatalan tugas), `WorkKitForegroundService` (lengkap dengan pengunduh HTTP Range paralel 4-koneksi), **`WorkKitJsBridge`** (`androidx.javascriptengine` V8 isolate / `WebView` Worker fallback untuk menyelesaikan tantangan JS `n`/`sig` YouTube), **FFmpegKit `full-gpl` (`libx265` / `libx264` + AAC + `libmp3lame`)** sebagai mesin utama **Video Compressor**, **Video Editor** (trim tunggal maupun multi-klip `concat`), dan konversi **MP3** di **VideoGrab** dengan fallback `Media3 Transformer`, Android `MediaStore`, dan Chaquopy Python 3.11 + `yt-dlp` + `yt-dlp-ejs` untuk ekstraksi media langsung di perangkat.
 * **Penyimpanan Lokal & CI Versioning:** `localStorage` untuk preferensi tema, pengaturan kredensial BPJS/SATUSEHAT per environment, dan variabel sesi Postman (`Org_id`, `Patient_id`, `Encounter_uuid`, dll.). Build Android APK dikelola otomatis oleh GitHub Actions dengan `versionCode` monotonik, sinkronisasi `latest` release tag, dan penandatanganan keystore persisten (`.github/signing/debug.keystore` + Actions cache).
 
 ---
@@ -44,9 +44,12 @@ Alat untuk memperkecil ukuran file video secara signifikan (mis. 239–300 MB me
 * **Persistensi & Queue Real-Time:** Progres (%) dari `StatisticsCallback` FFmpeg dan *staging* file tersimpan di state aplikasi serta disinkronkan real-time (event + polling) ke notifikasi background, tab **Queue**, dan kartu modul.
 * **Output:** Menghasilkan MP4 standar (`+faststart`) yang dapat di-seek penuh (`FFmpegKit` / fallback `Media3 Transformer` di Android, `MediaRecorder` di browser) lengkap dengan log encoder (`ffmpeg libx265/libx264 [ABR]` & bitrate terukur).
 
-### Modul 3: Video Editor (Unified Trim & Merge)
-Alat penyuntingan cepat untuk memotong dan menggabungkan beberapa klip video sekaligus dalam satu timeline.
-* **Unified Timeline:** Setiap klip dapat dipotong (*trim*) secara independen, diduplikasi (untuk mengambil beberapa segmen dari video yang sama), diatur urutannya, dipratinjau di player `16:9`, lalu digabung menjadi satu file MP4.
+### Modul 3: Video Editor (Unified Trim, Split & Merge) *(Diperbarui di v1.2.0)*
+Alat penyuntingan video lengkap dengan timeline horizontal multi-klip serta kontrol resolusi, bitrate, dan ukuran output presisi.
+* **Preview & Timeline Terpadu:** Player `16:9` dengan *Transport & Seek Bar* global lintas klip, **Undo / Redo** riwayat suntingan, filmstrip horizontal berkesinambungan (`+ Add`), serta panel **Selected Clip** untuk aksi **Split**, **Reorder** kiri/kanan, **Duplicate**, **Remove**, dan trim presisi (*handle* visual + `-0.5s`/`+0.5s`).
+* **Kontrol Resolusi Output (`Original` Tertinggi & `Custom`):** Pilihan **`Original`** secara otomatis membaca **resolusi tertinggi di antara seluruh klip** yang masuk di timeline, di samping preset **`1080p`**, **`720p`**, **`480p`**, **`360p`**, dan mode **`Custom` (`Width × Height` px)** lengkap dengan tukar orientasi.
+* **Kontrol Bitrate & Target Ukuran File:** Mode **`Auto`**, **`Target MB`** (penghitungan bitrate otomatis berbasis durasi output total), dan **`Bitrate`** (`kbps`/slider) dengan pilihan codec **`H.264`** / **`H.265 (HEVC)`** di APK Android serta estimasi ukuran file sebelum ekspor.
+* **Eksekusi Latar Belakang & FFmpeg Multi-Klip:** Berjalan persisten di `WorkKitForegroundService` via **FFmpegKit** (mendukung `-ss`/`-t`, `scale+pad+setsar`, dan `concat` audio/silent-track) dengan fallback `Media3 Transformer`, sinkronisasi progres ke Home & tab **Queue**, serta tombol **Batalkan**.
 
 ### Modul 4: SATUSEHAT & BPJS API Explorer *(Diperbarui di v1.1.0)*
 Modul terpadu untuk pengujian dan eksplorasi API **SATUSEHAT FHIR R4** (berbasis Postman Collection resmi Kemenkes) dan **BPJS Kesehatan**.
