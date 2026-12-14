@@ -108,6 +108,7 @@ export interface WorkKitNativePlugin {
     bitrate: number;
     audioBitrate?: number;
     videoCodec?: 'h264' | 'hevc';
+    speedMode?: 'fast' | 'balanced' | 'quality';
     forceTranscode?: boolean;
     filename: string;
     targetDir: string;
@@ -121,6 +122,10 @@ export interface WorkKitNativePlugin {
     encoderInfo?: string;
   }>;
   pickFromFiles(options: { multiple?: boolean }): Promise<{
+    cancelled: boolean;
+    files: NativePickedFile[];
+  }>;
+  pickFromGallery(options: { multiple?: boolean }): Promise<{
     cancelled: boolean;
     files: NativePickedFile[];
   }>;
@@ -159,6 +164,22 @@ export async function pickNativeFilesMetadata(
   if (!isNativeBridgeAvailable()) return null;
 
   const res = await WorkKitNative.pickFromFiles({ multiple });
+  if (res.cancelled || !res.files || res.files.length === 0) {
+    return [];
+  }
+
+  return res.files.map((item) => ({
+    ...item,
+    objectUrl: Capacitor.convertFileSrc(item.path),
+  }));
+}
+
+export async function pickNativeGalleryMetadata(
+  multiple = false
+): Promise<Array<NativePickedFile & { objectUrl: string }> | null> {
+  if (!isNativeBridgeAvailable()) return null;
+
+  const res = await WorkKitNative.pickFromGallery({ multiple });
   if (res.cancelled || !res.files || res.files.length === 0) {
     return [];
   }
@@ -210,7 +231,7 @@ export async function stageBlobToNativeCache(
   onProgress?: (fraction: number) => void
 ): Promise<string> {
   const { uploadId } = await WorkKitNative.beginSaveMedia({ filename });
-  const chunkSize = 512 * 1024;
+  const chunkSize = 2 * 1024 * 1024;
   const totalSize = Math.max(1, file.size);
   for (let offset = 0; offset < file.size; offset += chunkSize) {
     const end = Math.min(file.size, offset + chunkSize);
@@ -238,6 +259,7 @@ export async function runNativeVideoTransform(options: {
   bitrate: number;
   audioBitrate?: number;
   videoCodec?: 'h264' | 'hevc';
+  speedMode?: 'fast' | 'balanced' | 'quality';
   forceTranscode?: boolean;
   filename: string;
   targetDir: string;
@@ -304,6 +326,7 @@ export async function runNativeVideoTransform(options: {
       bitrate: options.bitrate,
       audioBitrate: options.audioBitrate,
       videoCodec: options.videoCodec,
+      speedMode: options.speedMode ?? 'fast',
       forceTranscode: options.forceTranscode,
       filename: options.filename,
       targetDir: options.targetDir,

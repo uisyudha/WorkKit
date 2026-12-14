@@ -6,6 +6,7 @@ import {
   CompressorPresetOption,
   CompressorResolutionOption,
   CompressorSessionState,
+  CompressorSpeedOption,
   VideoMetadata,
   WorkKitSettings,
 } from '../types';
@@ -17,6 +18,7 @@ import {
 import {
   isNativeBridgeAvailable,
   pickNativeFilesMetadata,
+  pickNativeGalleryMetadata,
 } from '../utils/nativeBridge';
 
 interface CompressorViewProps {
@@ -89,6 +91,7 @@ export const CompressorView: React.FC<CompressorViewProps> = ({
     preset,
     customTargetMb,
     videoCodec,
+    speedMode,
     processing,
     progress,
     outputUrl,
@@ -106,6 +109,8 @@ export const CompressorView: React.FC<CompressorViewProps> = ({
     setSession((prev) => ({ ...prev, customTargetMb: next }));
   const setVideoCodec = (next: CompressorCodecOption) =>
     setSession((prev) => ({ ...prev, videoCodec: next }));
+  const setSpeedMode = (next: CompressorSpeedOption) =>
+    setSession((prev) => ({ ...prev, speedMode: next }));
 
   const applySelectedMetadata = (meta: VideoMetadata) => {
     const defaultCustomMb = Math.max(1, Math.round((meta.sizeBytes / (1024 * 1024)) * 0.33));
@@ -174,6 +179,33 @@ export const CompressorView: React.FC<CompressorViewProps> = ({
       return;
     }
     filesInputRef.current?.click();
+  };
+
+  const handlePickFromGallery = async () => {
+    setSession((prev) => ({ ...prev, errorMsg: null }));
+    try {
+      const picked = await pickNativeGalleryMetadata(false);
+      if (picked !== null) {
+        const first = picked[0];
+        if (first) {
+          const meta = await readVideoMetadataFromSource({
+            objectUrl: first.objectUrl,
+            name: first.name,
+            sizeBytes: first.size,
+            mimeType: first.mimeType,
+            nativePath: first.path,
+          });
+          applySelectedMetadata(meta);
+        }
+        return;
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to open gallery';
+      setSession((prev) => ({ ...prev, errorMsg: msg }));
+      onAddLog('Compressor', msg, 'error');
+      return;
+    }
+    galleryInputRef.current?.click();
   };
 
   const sourceShortSide = video ? Math.min(video.width, video.height) : 1080;
@@ -308,7 +340,7 @@ export const CompressorView: React.FC<CompressorViewProps> = ({
           <div className="grid grid-cols-2 gap-gutter-md">
             <button
               type="button"
-              onClick={() => galleryInputRef.current?.click()}
+              onClick={() => void handlePickFromGallery()}
               className="inline-flex items-center justify-center gap-gutter-xs min-h-[44px] px-gutter-xs py-gutter-sm rounded bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface font-label text-label-lg hover:bg-light-surface-container dark:hover:bg-dark-surface-container focus-visible:outline focus-visible:outline-2 focus-visible:outline-light-primary dark:focus-visible:outline-dark-primary transition-colors duration-100"
             >
               <span
@@ -507,15 +539,54 @@ export const CompressorView: React.FC<CompressorViewProps> = ({
               </label>
             )}
 
+            {nativeAvailable && (
+              <div className="flex flex-col gap-1 pt-0.5">
+                <span className="font-label text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                  Encoding Speed
+                </span>
+                <div
+                  role="radiogroup"
+                  aria-label="Encoding speed"
+                  className="grid grid-cols-3 gap-gutter-xs p-gutter-xs rounded bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant"
+                >
+                  {(
+                    [
+                      { id: 'fast', label: 'Auto HW' },
+                      { id: 'balanced', label: 'Fast CPU' },
+                      { id: 'quality', label: 'Quality' },
+                    ] as Array<{ id: CompressorSpeedOption; label: string }>
+                  ).map((opt) => {
+                    const active = speedMode === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        onClick={() => setSpeedMode(opt.id)}
+                        className={`min-h-[34px] px-1.5 py-1 rounded-sm font-label text-[11px] transition-colors duration-100 ${
+                          active
+                            ? 'bg-light-primary-container dark:bg-dark-primary-container text-light-on-primary-container dark:text-dark-on-primary-container'
+                            : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
             <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant text-pretty">
               {videoCodec === 'hevc' && nativeAvailable
-                ? 'H.265 (HEVC) menghasilkan ukuran ~35–45% lebih hemat daripada H.264 dengan ketajaman lebih baik (otomatis beralih ke H.264 bila perangkat tidak mendukung).'
-                : 'Menggunakan encoder H.264 + AAC dengan bitrate target dinamis sesuai durasi video agar ukuran file turun drastis.'}
+                ? 'H.265 (HEVC) lebih hemat detail di bitrate rendah, namun encoding CPU lebih berat. Mode Auto HW memakai encoder hardware bila bitrate sesuai, atau beralih ke FFmpeg cepat.'
+                : 'H.264 adalah pilihan tercepat (hingga 5× lebih cepat dari H.265 CPU) dengan ukuran target MB yang tetap presisi dan kompatibel di semua perangkat.'}
             </p>
 
             {showResolutionTip && (
               <p className="rounded bg-light-warning-container/60 dark:bg-dark-warning-container/30 px-gutter-sm py-1.5 font-body text-[12px] text-light-on-warning-container dark:text-dark-warning">
-                Bitrate target cukup ketat untuk resolusi {sourceShortSide}p. Bila encoder hardware HP mengabaikan bitrate rendah, sistem otomatis beralih ke encoder software presisi (lebih lama). Turunkan ke 720p atau 480p untuk hasil cepat &amp; lebih tajam.
+                Bitrate target cukup ketat untuk resolusi {sourceShortSide}p. Jika encoder hardware HP mengabaikan bitrate rendah, sistem otomatis beralih ke FFmpeg cepat. Turunkan ke 720p atau 480p untuk hasil lebih cepat &amp; tajam.
               </p>
             )}
           </article>

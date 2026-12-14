@@ -57,6 +57,7 @@ export type CompressionPreset = 'balanced' | 'high-fidelity' | 'custom';
 export type CompressorResolutionOption = 'original' | '720' | '480' | '360';
 export type CompressorPresetOption = 'balanced' | 'compact' | 'ultra' | 'custom';
 export type CompressorCodecOption = 'hevc' | 'h264';
+export type CompressorSpeedOption = 'fast' | 'balanced' | 'quality';
 
 export interface MediaQueueItem {
   id: string;
@@ -78,6 +79,7 @@ export interface CompressorSessionState {
   preset: CompressorPresetOption;
   customTargetMb: string;
   videoCodec: CompressorCodecOption;
+  speedMode: CompressorSpeedOption;
   processing: boolean;
   progress: number;
   activeTaskId: string | null;

@@ -36,13 +36,13 @@ Alat untuk memeriksa dan mengunduh media dari tautan web ke penyimpanan perangka
 * **Konversi ke MP3 (`.mp3`):** Opsi toggle pada mode *Audio Only* untuk mengonversi unduhan audio secara otomatis ke format **MP3 (`libmp3lame` `128–192 kbps`, ID3v2.3)** via **FFmpegKit** sebelum disimpan ke `Music/WorkKit`.
 * **Eksekusi Latar Belakang, Sync Queue & Pembatalan:** Berjalan di `WorkKitForegroundService` dengan sinkronisasi progres global (event + polling `750ms` + resume recovery) antara notifikasi, tab **Queue**, dan kartu beranda, serta tombol **Batalkan** untuk menghentikan semua soket/proses aktif secara langsung.
 
-### Modul 2: Video Compressor *(Diperbarui di v1.1.7)*
-Alat untuk memperkecil ukuran file video secara signifikan (mis. 239–300 MB menjadi ~100 MB atau lebih kecil) dengan kontrol resolusi dan bitrate yang presisi.
-* **Input:** Pemilih galeri maupun native File Manager (`ACTION_OPEN_DOCUMENT`), menampilkan dimensi asli, durasi, dan bitrate sumber.
+### Modul 2: Video Compressor *(Diperbarui di v1.2.0)*
+Alat untuk memperkecil ukuran file video secara signifikan (mis. 239–300 MB menjadi ~100 MB atau lebih kecil) dengan kontrol resolusi, bitrate, dan kecepatan kompresi yang presisi.
+* **Input & Staging Non-Cache:** Pemilih galeri native (`ACTION_GET_CONTENT`) maupun File Manager (`ACTION_OPEN_DOCUMENT`) menyalin file ber-buffer `512 KB` ke direktori kerja aman (`getNoBackupFilesDir()`) dengan pembersihan otomatis file sementara usang serta pemeriksaan ruang kosong pra-eksekusi.
 * **Kontrol Resolusi Output:** Memilih antara **Original** (tetap di resolusi asli sambil menekan bitrate) atau menurunkan ke **720p**, **480p**, atau **360p** sesuai rasio aspek (mendukung orientasi landscape maupun portrait tanpa *upscaling*).
-* **Target Kompresi & Engine FFmpeg Presisi (`libx265` / `libx264`):** Preset dinamis berbasis ukuran & durasi file (`Balanced ~50%`, `Small ~33%` sebagai *default*, `Max ~20%`, dan `Custom MB`), pilihan codec **H.265 (HEVC)** atau **H.264**, dikodekan menggunakan **FFmpegKit (`libx265` / `libx264` + AAC)** dengan kontrol ABR + VBV ketat (`-b:v`, `-maxrate`, `-bufsize`), pembatasan FPS adaptif (`-fpsmax 24/30`), konversi `yuv420p`, retry otomatis ke `libx264`, dan fallback ke `Media3 Transformer` jika diperlukan.
-* **Persistensi & Queue Real-Time:** Progres (%) dari `StatisticsCallback` FFmpeg dan *staging* file tersimpan di state aplikasi serta disinkronkan real-time (event + polling) ke notifikasi background, tab **Queue**, dan kartu modul.
-* **Output:** Menghasilkan MP4 standar (`+faststart`) yang dapat di-seek penuh (`FFmpegKit` / fallback `Media3 Transformer` di Android, `MediaRecorder` di browser) lengkap dengan log encoder (`ffmpeg libx265/libx264 [ABR]` & bitrate terukur).
+* **Target Kompresi, Codec & Encoding Speed (`Auto HW` / `Fast CPU` / `Quality`):** Preset dinamis (`Balanced ~50%`, `Small ~33%` sebagai *default*, `Max ~20%`, dan `Custom MB`), pilihan codec **H.264** (*default* cepat) atau **H.265 (HEVC)**, serta pemilih **Encoding Speed** (`Auto HW` menguji akselerasi hardware dalam 3,5 detik dan langsung memakainya bila bitrate patuh `<= 1.18×`, lalu beralih mulus ke **FFmpegKit** multi-thread yang dioptimasi `libx264 superfast` / `libx265 ultrafast ctu=32` dengan flag toleran frame akhir korup `+genpts+discardcorrupt`).
+* **Persistensi & Queue Real-Time:** Progres (%) tersimpan di state aplikasi serta disinkronkan real-time (event + polling) ke notifikasi background, tab **Queue**, dan kartu modul lengkap dengan dukungan **Batalkan**.
+* **Output:** Menghasilkan MP4 standar (`+faststart`) yang dapat di-seek penuh lengkap dengan log encoder terukur.
 
 ### Modul 3: Video Editor (Unified Trim, Split & Merge) *(Diperbarui di v1.2.0)*
 Alat penyuntingan video lengkap dengan timeline horizontal multi-klip serta kontrol resolusi, bitrate, dan ukuran output presisi.

@@ -34,6 +34,7 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -279,7 +280,9 @@ public class WorkKitNativePlugin extends Plugin {
     @PluginMethod
     public void beginSaveMedia(PluginCall call) {
         String filename = call.getString("filename", "output.mp4").replaceAll("[^a-zA-Z0-9._-]", "_");
-        File dir = new File(getContext().getCacheDir(), "export_staging");
+        Context appCtx = getContext().getApplicationContext();
+        WorkKitForegroundService.pruneWorkTempFiles(appCtx, Collections.emptySet());
+        File dir = WorkKitForegroundService.getWorkSubdir(appCtx, "export_staging");
         if (!dir.exists()) {
             dir.mkdirs();
         }
@@ -374,6 +377,7 @@ public class WorkKitNativePlugin extends Plugin {
         int bitrate = call.getInt("bitrate", 1_600_000);
         int audioBitrate = call.getInt("audioBitrate", 0);
         String videoCodec = call.getString("videoCodec", "h264");
+        String speedMode = call.getString("speedMode", "fast");
         boolean forceTranscode = Boolean.TRUE.equals(call.getBoolean("forceTranscode", false));
         String filename = call.getString("filename", "compressed.mp4");
         String targetDir = call.getString("targetDir", "Movies/WorkKit");
@@ -426,6 +430,7 @@ public class WorkKitNativePlugin extends Plugin {
             intent.putExtra(WorkKitForegroundService.EXTRA_BITRATE, bitrate);
             intent.putExtra(WorkKitForegroundService.EXTRA_AUDIO_BITRATE, audioBitrate);
             intent.putExtra(WorkKitForegroundService.EXTRA_VIDEO_CODEC, videoCodec);
+            intent.putExtra(WorkKitForegroundService.EXTRA_SPEED_MODE, speedMode);
             intent.putExtra(WorkKitForegroundService.EXTRA_FORCE_TRANSCODE, forceTranscode);
             intent.putExtra(WorkKitForegroundService.EXTRA_OUT_FILENAME, filename);
             intent.putExtra(WorkKitForegroundService.EXTRA_TARGET_DIR, targetDir);
@@ -452,6 +457,17 @@ public class WorkKitNativePlugin extends Plugin {
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType("*/*");
         intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[] { "video/*", "application/octet-stream" });
+        intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, multiple);
+        startActivityForResult(call, intent, "handlePickFromFilesResult");
+    }
+
+    @PluginMethod
+    public void pickFromGallery(PluginCall call) {
+        boolean multiple = Boolean.TRUE.equals(call.getBoolean("multiple", false));
+        Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("video/*");
+        intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[] { "video/*" });
         intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, multiple);
         startActivityForResult(call, intent, "handlePickFromFilesResult");
     }
@@ -485,12 +501,14 @@ public class WorkKitNativePlugin extends Plugin {
 
         executor.execute(() -> {
             try {
-                File cacheDir = new File(getContext().getCacheDir(), "picked_media");
-                if (!cacheDir.exists()) {
-                    cacheDir.mkdirs();
+                Context appCtx = getContext().getApplicationContext();
+                WorkKitForegroundService.pruneWorkTempFiles(appCtx, Collections.emptySet());
+                File workDir = WorkKitForegroundService.getWorkSubdir(appCtx, "picked_media");
+                if (!workDir.exists()) {
+                    workDir.mkdirs();
                 }
 
-                ContentResolver resolver = getContext().getContentResolver();
+                ContentResolver resolver = appCtx.getContentResolver();
                 JSArray filesArr = new JSArray();
 
                 for (Uri uri : uris) {
@@ -505,11 +523,11 @@ public class WorkKitNativePlugin extends Plugin {
                     }
 
                     String safeName = displayName.replaceAll("[^a-zA-Z0-9._-]", "_");
-                    File outFile = new File(cacheDir, System.currentTimeMillis() + "_" + safeName);
+                    File outFile = new File(workDir, System.currentTimeMillis() + "_" + safeName);
                     try (InputStream in = resolver.openInputStream(uri);
                          OutputStream out = new FileOutputStream(outFile)) {
                         if (in != null) {
-                            byte[] buffer = new byte[16384];
+                            byte[] buffer = new byte[524288];
                             int len;
                             while ((len = in.read(buffer)) != -1) {
                                 out.write(buffer, 0, len);

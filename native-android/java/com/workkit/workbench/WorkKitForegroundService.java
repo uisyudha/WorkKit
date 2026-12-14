@@ -70,7 +70,9 @@ import java.net.URL;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.Iterator;
+import java.util.LinkedList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -116,6 +118,7 @@ public class WorkKitForegroundService extends Service {
     public static final String EXTRA_BITRATE = "bitrate";
     public static final String EXTRA_AUDIO_BITRATE = "audioBitrate";
     public static final String EXTRA_VIDEO_CODEC = "videoCodec";
+    public static final String EXTRA_SPEED_MODE = "speedMode";
     public static final String EXTRA_FORCE_TRANSCODE = "forceTranscode";
     public static final String EXTRA_OUT_FILENAME = "outFilename";
 
@@ -150,6 +153,7 @@ public class WorkKitForegroundService extends Service {
     private static final Map<String, DownloadCallback> taskCallbacks = new ConcurrentHashMap<>();
     private static final Set<String> cancelledTaskIds = ConcurrentHashMap.newKeySet();
     private static final Map<String, Long> activeFfmpegSessionIds = new ConcurrentHashMap<>();
+    private static final Map<String, Transformer> activeMedia3Transformers = new ConcurrentHashMap<>();
     private static final Map<String, Set<HttpURLConnection>> activeHttpConnections = new ConcurrentHashMap<>();
     private static final AtomicInteger activeJobs = new AtomicInteger(0);
     private static volatile long lastNotifyMs = 0L;
@@ -203,6 +207,16 @@ public class WorkKitForegroundService extends Service {
             }
         }
 
+        final Transformer activeTr = activeMedia3Transformers.remove(taskId);
+        if (activeTr != null) {
+            new Handler(Looper.getMainLooper()).post(() -> {
+                try {
+                    activeTr.cancel();
+                } catch (Throwable ignored) {
+                }
+            });
+        }
+
         final Set<HttpURLConnection> activeConns = activeHttpConnections.remove(taskId);
         if (activeConns != null && !activeConns.isEmpty()) {
             final List<HttpURLConnection> copy = new ArrayList<>(activeConns);
@@ -228,6 +242,73 @@ public class WorkKitForegroundService extends Service {
         }
         if (ctx != null && snap != null) {
             updateNotificationDirectly(ctx, snap.title, "Membatalkan proses...", "download", 0);
+        }
+    }
+
+    public static File getWorkSubdir(Context ctx, String folderName) {
+        File base = null;
+        try {
+            base = ctx.getNoBackupFilesDir();
+        } catch (Throwable ignored) {
+        }
+        if (base == null) {
+            try {
+                base = ctx.getFilesDir();
+            } catch (Throwable ignored) {
+            }
+        }
+        if (base == null) {
+            base = ctx.getCacheDir();
+        }
+        File dir = new File(base, folderName);
+        if (!dir.exists()) {
+            dir.mkdirs();
+        }
+        return dir;
+    }
+
+    public static void pruneWorkTempFiles(Context ctx, Set<String> protectedPaths) {
+        if (ctx == null) return;
+        final long maxAgeMs = 2L * 60L * 60L * 1000L; // 2 hours
+        final long now = System.currentTimeMillis();
+        final String[] folders = new String[] { "picked_media", "export_staging", "transform_staging" };
+        List<File> roots = new ArrayList<>();
+        try {
+            File nb = ctx.getNoBackupFilesDir();
+            if (nb != null) roots.add(nb);
+        } catch (Throwable ignored) {
+        }
+        try {
+            File files = ctx.getFilesDir();
+            if (files != null) roots.add(files);
+        } catch (Throwable ignored) {
+        }
+        try {
+            File cache = ctx.getCacheDir();
+            if (cache != null) roots.add(cache);
+        } catch (Throwable ignored) {
+        }
+
+        for (File root : roots) {
+            for (String folder : folders) {
+                File dir = new File(root, folder);
+                if (!dir.exists() || !dir.isDirectory()) continue;
+                File[] entries = dir.listFiles();
+                if (entries == null) continue;
+                for (File f : entries) {
+                    if (!f.isFile()) continue;
+                    String abs = f.getAbsolutePath();
+                    if (protectedPaths != null && protectedPaths.contains(abs)) {
+                        continue;
+                    }
+                    if (now - f.lastModified() > maxAgeMs) {
+                        try {
+                            f.delete();
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -397,11 +478,17 @@ public class WorkKitForegroundService extends Service {
             final int audioBitrate = intent.getIntExtra(EXTRA_AUDIO_BITRATE, 0);
             final String videoCodecRaw = intent.getStringExtra(EXTRA_VIDEO_CODEC);
             final String videoCodec = (videoCodecRaw != null && !videoCodecRaw.isEmpty()) ? videoCodecRaw : "h264";
+            final String speedModeRaw = intent.getStringExtra(EXTRA_SPEED_MODE);
+            final String speedMode = (speedModeRaw != null && !speedModeRaw.isEmpty()) ? speedModeRaw : "fast";
             final boolean forceTranscode = intent.getBooleanExtra(EXTRA_FORCE_TRANSCODE, false);
             final String outFilename = intent.getStringExtra(EXTRA_OUT_FILENAME);
             final String taskId = intent.getStringExtra(EXTRA_TASK_ID);
             final String targetDir = intent.getStringExtra(EXTRA_TARGET_DIR);
             final String mediaTitle = title;
+
+            if (taskId != null) {
+                cancelledTaskIds.remove(taskId);
+            }
 
             DownloadTaskSnapshot snapshot = new DownloadTaskSnapshot();
             snapshot.taskId = taskId;
@@ -420,6 +507,7 @@ public class WorkKitForegroundService extends Service {
                 bitrate,
                 audioBitrate,
                 videoCodec,
+                speedMode,
                 forceTranscode,
                 outFilename != null ? outFilename : ("workkit_" + System.currentTimeMillis() + ".mp4"),
                 taskId != null ? taskId : "",
@@ -963,6 +1051,7 @@ public class WorkKitForegroundService extends Service {
         int bitrateBps,
         int audioBitrateBps,
         String requestedVideoCodec,
+        String speedModeRaw,
         boolean forceTranscode,
         String outFilenameRaw,
         String taskId,
@@ -975,6 +1064,7 @@ public class WorkKitForegroundService extends Service {
         final String finalFilename = safeFilename.toLowerCase().endsWith(".mp4")
             ? safeFilename
             : (safeFilename + ".mp4");
+        final String speedMode = (speedModeRaw != null && !speedModeRaw.isEmpty()) ? speedModeRaw : "fast";
 
         try {
             final JSONArray clipsArr = new JSONArray(clipsJson);
@@ -982,19 +1072,56 @@ public class WorkKitForegroundService extends Service {
                 throw new IllegalArgumentException("No input clips provided");
             }
 
-            final File stagingDir = new File(appCtx.getCacheDir(), "transform_staging");
+            final Set<String> protectedPaths = new HashSet<>();
+            long totalExpectedDurMs = 0L;
+            float firstSourceFps = 0f;
+            for (int i = 0; i < clipsArr.length(); i++) {
+                JSONObject itemObj = clipsArr.getJSONObject(i);
+                String path = itemObj.getString("path");
+                protectedPaths.add(path);
+                File f = new File(path);
+                if (!f.exists() || f.length() <= 0L) {
+                    throw new IllegalArgumentException("File sumber tidak ditemukan atau kosong: " + f.getName());
+                }
+                long startMs = Math.max(0L, itemObj.optLong("startMs", 0L));
+                long endMs = itemObj.optLong("endMs", -1L);
+                long fileDurMs = probeDurationMs(path);
+                long effectiveEndMs = (endMs > startMs) ? endMs : fileDurMs;
+                if (effectiveEndMs > startMs) {
+                    totalExpectedDurMs += (effectiveEndMs - startMs);
+                }
+                if (i == 0) {
+                    firstSourceFps = probeVideoFps(path);
+                }
+            }
+            pruneWorkTempFiles(appCtx, protectedPaths);
+
+            final File stagingDir = getWorkSubdir(appCtx, "transform_staging");
             if (!stagingDir.exists()) {
                 stagingDir.mkdirs();
+            }
+
+            long estimatedBytes = (bitrateBps > 0 && totalExpectedDurMs > 0L)
+                ? (((long) (bitrateBps + Math.max(64_000, audioBitrateBps)) * totalExpectedDurMs) / 8000L)
+                : 0L;
+            long minNeededBytes = Math.max(48L * 1024L * 1024L, estimatedBytes + 24L * 1024L * 1024L);
+            long usableBytes = stagingDir.getUsableSpace();
+            if (usableBytes > 0L && usableBytes < minNeededBytes) {
+                long needMb = Math.max(50L, minNeededBytes / (1024L * 1024L));
+                long freeMb = usableBytes / (1024L * 1024L);
+                throw new IllegalStateException(
+                    "Penyimpanan perangkat hampir penuh (" + freeMb + " MB tersedia, butuh ~" + needMb + " MB)."
+                );
             }
 
             final int evenWidth = requestedWidth > 0 ? Math.max(144, (requestedWidth / 2) * 2) : 0;
             final int evenHeight = requestedHeight > 0 ? Math.max(144, (requestedHeight / 2) * 2) : 0;
             final List<Effect> videoEffects = new ArrayList<>();
             if (forceTranscode) {
-                // Cap fps (24fps for aggressive bitrates <750kbps, 30fps otherwise) and add a 0.2%
-                // imperceptible Contrast effect so Media3 never transmuxes Original resolution.
                 float targetFps = (bitrateBps > 0 && bitrateBps < 750_000) ? 24f : 30f;
-                videoEffects.add(FrameDropEffect.createDefaultFrameDropEffect(targetFps));
+                if (firstSourceFps <= 0f || firstSourceFps > (targetFps + 1.5f)) {
+                    videoEffects.add(FrameDropEffect.createDefaultFrameDropEffect(targetFps));
+                }
                 videoEffects.add(new Contrast(0.002f));
             }
             if (evenWidth > 0 && evenHeight > 0) {
@@ -1010,13 +1137,9 @@ public class WorkKitForegroundService extends Service {
             for (int i = 0; i < clipsArr.length(); i++) {
                 JSONObject itemObj = clipsArr.getJSONObject(i);
                 String path = itemObj.getString("path");
-                long startMs = itemObj.optLong("startMs", 0L);
+                long startMs = Math.max(0L, itemObj.optLong("startMs", 0L));
                 long endMs = itemObj.optLong("endMs", -1L);
-
                 File inFile = new File(path);
-                if (!inFile.exists()) {
-                    throw new IllegalArgumentException("Input file not found: " + path);
-                }
 
                 MediaItem.Builder mediaBuilder = new MediaItem.Builder().setUri(Uri.fromFile(inFile));
                 if (startMs > 0L || endMs > startMs) {
@@ -1101,6 +1224,7 @@ public class WorkKitForegroundService extends Service {
                     forceTranscode,
                     false,
                     false,
+                    null,
                     finalFilename,
                     taskId,
                     targetDir,
@@ -1109,28 +1233,87 @@ public class WorkKitForegroundService extends Service {
                 );
             };
 
-            // Use FFmpeg (libx265 / libx264 + AAC) as primary engine whenever forceTranscode + bitrate
-            // is requested so exact target bitrate/size and custom resolutions are honored for single clips
-            // (trimmed or untrimmed) AND multi-clip merges without Android VQApply VMAF-70 floor overrides.
+            final Runnable startFfmpegPipeline = () -> downloadExecutor.execute(() ->
+                runFfmpegTransformJob(
+                    appCtx,
+                    stagingDir,
+                    clipsArr,
+                    evenWidth,
+                    evenHeight,
+                    bitrateBps,
+                    audioBitrateBps,
+                    initialCodec,
+                    speedMode,
+                    finalFilename,
+                    taskId,
+                    targetDir,
+                    mediaTitle,
+                    snapshot,
+                    startMedia3Pipeline
+                )
+            );
+
+            // Fast mode on single-clip compress/export: probe Media3 Hardware for 3.5s first!
+            // If device HW encoder obeys target bitrate (<= 1.18x), run full HW encode (5-10x faster),
+            // and seamlessly fall back to speed-tuned FFmpeg if HW clamps bitrate or hits Asset loader error.
+            if ("fast".equalsIgnoreCase(speedMode) && forceTranscode && bitrateBps > 0 && clipsArr.length() == 1) {
+                downloadExecutor.execute(() -> {
+                    try {
+                        JSONObject firstObj = clipsArr.getJSONObject(0);
+                        String firstPath = firstObj.getString("path");
+                        long firstStartMs = Math.max(0L, firstObj.optLong("startMs", 0L));
+                        long firstEndMs = firstObj.optLong("endMs", -1L);
+                        long fileDurMs = probeDurationMs(firstPath);
+                        long effectiveEndMs = (firstEndMs > firstStartMs) ? firstEndMs : fileDurMs;
+                        long effectiveDurMs = Math.max(0L, effectiveEndMs - firstStartMs);
+
+                        if (effectiveDurMs >= 18_000L) {
+                            long probeStartMs = firstStartMs + Math.min(4_000L, Math.max(0L, (effectiveDurMs - 3_500L) / 3L));
+                            long probeEndMs = probeStartMs + 3_500L;
+                            MediaItem probeItem = new MediaItem.Builder()
+                                .setUri(Uri.fromFile(new File(firstPath)))
+                                .setClippingConfiguration(
+                                    new MediaItem.ClippingConfiguration.Builder()
+                                        .setStartPositionMs(probeStartMs)
+                                        .setEndPositionMs(probeEndMs)
+                                        .build()
+                                )
+                                .build();
+                            EditedMediaItem probeEdited = new EditedMediaItem.Builder(probeItem)
+                                .setEffects(effects)
+                                .build();
+                            Composition probeComposition = new Composition.Builder(
+                                new EditedMediaItemSequence(Collections.singletonList(probeEdited))
+                            ).build();
+
+                            updateNotificationDirectly(appCtx, mediaTitle, "Menguji akselerasi hardware (cepat)...", "convert", 2);
+                            emitSnapshotProgress(taskId, snapshot, 2);
+                            probeFastHardwareThenRun(
+                                appCtx,
+                                stagingDir,
+                                probeComposition,
+                                composition,
+                                bitrateBps,
+                                audioBitrateBps,
+                                initialCodec,
+                                finalFilename,
+                                taskId,
+                                targetDir,
+                                mediaTitle,
+                                snapshot,
+                                startFfmpegPipeline
+                            );
+                            return;
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                    startFfmpegPipeline.run();
+                });
+                return;
+            }
+
             if (forceTranscode && bitrateBps > 0 && clipsArr.length() >= 1) {
-                downloadExecutor.execute(() ->
-                    runFfmpegTransformJob(
-                        appCtx,
-                        stagingDir,
-                        clipsArr,
-                        evenWidth,
-                        evenHeight,
-                        bitrateBps,
-                        audioBitrateBps,
-                        initialCodec,
-                        finalFilename,
-                        taskId,
-                        targetDir,
-                        mediaTitle,
-                        snapshot,
-                        startMedia3Pipeline
-                    )
-                );
+                startFfmpegPipeline.run();
                 return;
             }
 
@@ -1222,6 +1405,31 @@ public class WorkKitForegroundService extends Service {
         return false;
     }
 
+    private static float probeVideoFps(String filePath) {
+        MediaExtractor extractor = new MediaExtractor();
+        try {
+            extractor.setDataSource(filePath);
+            int count = extractor.getTrackCount();
+            for (int i = 0; i < count; i++) {
+                MediaFormat format = extractor.getTrackFormat(i);
+                String mime = format.getString(MediaFormat.KEY_MIME);
+                if (mime != null && mime.startsWith("video/") && format.containsKey(MediaFormat.KEY_FRAME_RATE)) {
+                    int fps = format.getInteger(MediaFormat.KEY_FRAME_RATE);
+                    if (fps > 0) {
+                        return (float) fps;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            try {
+                extractor.release();
+            } catch (Throwable ignored) {
+            }
+        }
+        return 0f;
+    }
+
     private static final class ClipProbeSpec {
         final File file;
         final long startMs;
@@ -1259,6 +1467,7 @@ public class WorkKitForegroundService extends Service {
         final int bitrateBps,
         final int audioBitrateBps,
         final String requestedCodec,
+        final String speedModeRaw,
         final String finalFilename,
         final String taskId,
         final String targetDir,
@@ -1266,6 +1475,9 @@ public class WorkKitForegroundService extends Service {
         final DownloadTaskSnapshot snapshot,
         final Runnable media3Fallback
     ) {
+        final String speedMode = (speedModeRaw != null && !speedModeRaw.isEmpty()) ? speedModeRaw : "fast";
+        final boolean isFastSpeed = "fast".equalsIgnoreCase(speedMode);
+        final boolean isQualitySpeed = "quality".equalsIgnoreCase(speedMode);
         final List<ClipProbeSpec> clipSpecs = new ArrayList<>();
         long totalExpectedDurMs = 0L;
         int highestW = 0;
@@ -1280,7 +1492,7 @@ public class WorkKitForegroundService extends Service {
                 long startMs = Math.max(0L, itemObj.optLong("startMs", 0L));
                 long endMs = itemObj.optLong("endMs", -1L);
                 File f = new File(path);
-                if (!f.exists()) {
+                if (!f.exists() || f.length() <= 0L) {
                     throw new IllegalArgumentException("Input file not found: " + path);
                 }
 
@@ -1332,10 +1544,13 @@ public class WorkKitForegroundService extends Service {
 
         final boolean isMultiClip = clipSpecs.size() > 1;
         final ClipProbeSpec firstSpec = clipSpecs.get(0);
+        final float firstSourceFps = !isMultiClip ? probeVideoFps(firstSpec.file.getAbsolutePath()) : 0f;
         final String primaryCodec = "hevc".equalsIgnoreCase(requestedCodec) ? "hevc" : "h264";
         final String[] codecsToTry = "hevc".equals(primaryCodec)
             ? new String[] { "hevc", "h264" }
             : new String[] { "h264" };
+
+        String lastFfmpegError = "";
 
         for (String codecAttempt : codecsToTry) {
             if (isTaskCancelled(taskId)) {
@@ -1364,18 +1579,25 @@ public class WorkKitForegroundService extends Service {
                 final int audioKbps = Math.max(32, Math.min(192, (audioBitrateBps > 0 ? audioBitrateBps : 96_000) / 1000));
                 final int maxFps = (bitrateBps < 750_000) ? 24 : 30;
                 final String codecDisplay = useHevc ? "HEVC" : "H.264";
+                final String gopStr = isFastSpeed ? "96" : (isQualitySpeed ? "48" : "72");
 
                 updateNotificationDirectly(
                     appCtx,
                     mediaTitle,
-                    "Memulai FFmpeg " + codecDisplay + " (" + videoKbps + " kbps)...",
+                    "FFmpeg " + codecDisplay + " (" + videoKbps + " kbps)...",
                     "convert",
-                    2
+                    Math.max(2, snapshot.progress)
                 );
-                emitSnapshotProgress(taskId, snapshot, 2);
+                emitSnapshotProgress(taskId, snapshot, Math.max(2, snapshot.progress));
 
                 List<String> args = new ArrayList<>();
                 args.add("-y");
+                args.add("-threads");
+                args.add("0");
+                args.add("-fflags");
+                args.add("+genpts+discardcorrupt");
+                args.add("-err_detect");
+                args.add("ignore_err");
 
                 if (!isMultiClip) {
                     if (firstSpec.startMs > 0L) {
@@ -1399,16 +1621,16 @@ public class WorkKitForegroundService extends Service {
 
                     int dw = firstSpec.displayWidth;
                     int dh = firstSpec.displayHeight;
+                    List<String> vfParts = new ArrayList<>();
                     if (outWidth > 0 && outHeight > 0 && (dw <= 0 || outWidth != dw || outHeight != dh)) {
                         boolean sameAspect =
                             dw > 0 &&
                             dh > 0 &&
                             Math.abs((((double) dw) / dh) - (((double) outWidth) / outHeight)) < 0.025;
-                        args.add("-vf");
                         if (sameAspect) {
-                            args.add("scale=" + outWidth + ":" + outHeight + ":flags=bilinear");
+                            vfParts.add("scale=" + outWidth + ":" + outHeight + ":flags=bilinear");
                         } else {
-                            args.add(
+                            vfParts.add(
                                 "scale=w=" +
                                 outWidth +
                                 ":h=" +
@@ -1421,12 +1643,15 @@ public class WorkKitForegroundService extends Service {
                             );
                         }
                     } else if ((dw % 2 != 0) || (dh % 2 != 0)) {
-                        args.add("-vf");
-                        args.add("scale=trunc(iw/2)*2:trunc(ih/2)*2");
+                        vfParts.add("scale=trunc(iw/2)*2:trunc(ih/2)*2");
                     }
-
-                    args.add("-fpsmax");
-                    args.add(String.valueOf(maxFps));
+                    if (firstSourceFps > (maxFps + 1.5f)) {
+                        vfParts.add("fps=" + maxFps);
+                    }
+                    if (!vfParts.isEmpty()) {
+                        args.add("-vf");
+                        args.add(String.join(",", vfParts));
+                    }
                 } else {
                     if (outWidth <= 0 || outHeight <= 0) {
                         throw new IllegalStateException("Target dimensions unavailable for multi-clip FFmpeg");
@@ -1516,7 +1741,16 @@ public class WorkKitForegroundService extends Service {
                 }
 
                 if (useHevc) {
-                    String x265Preset = (outHeight > 720) ? "superfast" : "veryfast";
+                    String x265Preset = isFastSpeed ? "ultrafast" : (isQualitySpeed ? "veryfast" : "superfast");
+                    String x265Params = isFastSpeed
+                        ? ("log-level=error:no-sao=1:rc-lookahead=10:ctu=32:max-tu-size=16:ref=1:rd=2:wpp=1:vbv-maxrate=" +
+                            maxRateKbps +
+                            ":vbv-bufsize=" +
+                            bufSizeKbps)
+                        : ("log-level=error:ctu=32:wpp=1:vbv-maxrate=" +
+                            maxRateKbps +
+                            ":vbv-bufsize=" +
+                            bufSizeKbps);
                     args.add("-c:v");
                     args.add("libx265");
                     args.add("-preset");
@@ -1526,7 +1760,7 @@ public class WorkKitForegroundService extends Service {
                     args.add("-tag:v");
                     args.add("hvc1");
                     args.add("-g");
-                    args.add("48");
+                    args.add(gopStr);
                     args.add("-b:v");
                     args.add(videoKbps + "k");
                     args.add("-maxrate");
@@ -1534,18 +1768,25 @@ public class WorkKitForegroundService extends Service {
                     args.add("-bufsize");
                     args.add(bufSizeKbps + "k");
                     args.add("-x265-params");
-                    args.add("log-level=error:vbv-maxrate=" + maxRateKbps + ":vbv-bufsize=" + bufSizeKbps);
+                    args.add(x265Params);
                 } else {
+                    String x264Preset = isFastSpeed ? "superfast" : (isQualitySpeed ? "faster" : "veryfast");
                     args.add("-c:v");
                     args.add("libx264");
                     args.add("-preset");
-                    args.add("veryfast");
+                    args.add(x264Preset);
+                    if (isFastSpeed) {
+                        args.add("-tune");
+                        args.add("fastdecode");
+                        args.add("-x264-params");
+                        args.add("rc-lookahead=10:ref=1");
+                    }
                     args.add("-profile:v");
                     args.add("high");
                     args.add("-pix_fmt");
                     args.add("yuv420p");
                     args.add("-g");
-                    args.add("48");
+                    args.add(gopStr);
                     args.add("-b:v");
                     args.add(videoKbps + "k");
                     args.add("-maxrate");
@@ -1563,10 +1804,14 @@ public class WorkKitForegroundService extends Service {
                     args.add(audioKbps + "k");
                     args.add("-ac");
                     args.add("2");
+                    args.add("-ar");
+                    args.add("44100");
                 } else {
                     args.add("-an");
                 }
 
+                args.add("-max_muxing_queue_size");
+                args.add("2048");
                 args.add("-movflags");
                 args.add("+faststart");
                 args.add(outFile.getAbsolutePath());
@@ -1574,6 +1819,7 @@ public class WorkKitForegroundService extends Service {
                 final long expectedDurMs = totalExpectedDurMs;
                 final CountDownLatch latch = new CountDownLatch(1);
                 final FFmpegSession[] sessionHolder = new FFmpegSession[1];
+                final LinkedList<String> recentLogs = new LinkedList<>();
 
                 FFmpegSession launchedSession = FFmpegKit.executeWithArgumentsAsync(
                     args.toArray(new String[0]),
@@ -1587,7 +1833,15 @@ public class WorkKitForegroundService extends Service {
                     new LogCallback() {
                         @Override
                         public void apply(Log log) {
-                            // Handled via session output if needed
+                            if (log == null || log.getMessage() == null) return;
+                            String msg = log.getMessage().trim();
+                            if (msg.isEmpty()) return;
+                            synchronized (recentLogs) {
+                                if (recentLogs.size() >= 15) {
+                                    recentLogs.removeFirst();
+                                }
+                                recentLogs.addLast(msg);
+                            }
                         }
                     },
                     new StatisticsCallback() {
@@ -1665,10 +1919,16 @@ public class WorkKitForegroundService extends Service {
                     return;
                 }
 
+                synchronized (recentLogs) {
+                    if (!recentLogs.isEmpty()) {
+                        lastFfmpegError = recentLogs.getLast();
+                    }
+                }
                 if (outFile.exists()) {
                     outFile.delete();
                 }
             } catch (Throwable err) {
+                lastFfmpegError = err.getMessage() != null ? err.getMessage() : err.getClass().getSimpleName();
                 if (taskId != null) {
                     activeFfmpegSessionIds.remove(taskId);
                 }
@@ -1694,8 +1954,206 @@ public class WorkKitForegroundService extends Service {
         }
 
         // Fallback to Media3 Transformer only if FFmpegKit could not run on this device/input
-        updateNotificationDirectly(appCtx, mediaTitle, "Beralih ke encoder Media3...", "convert", 2);
+        updateNotificationDirectly(
+            appCtx,
+            mediaTitle,
+            lastFfmpegError.isEmpty() ? "Beralih ke encoder Media3..." : ("FFmpeg fallback: " + lastFfmpegError),
+            "convert",
+            2
+        );
         media3Fallback.run();
+    }
+
+    @SuppressWarnings("UnsafeOptInUsageError")
+    @UnstableApi
+    private void probeFastHardwareThenRun(
+        final Context appCtx,
+        final File stagingDir,
+        final Composition probeComposition,
+        final Composition fullComposition,
+        final int bitrateBps,
+        final int audioBitrateBps,
+        final String requestedCodec,
+        final String finalFilename,
+        final String taskId,
+        final String targetDir,
+        final String mediaTitle,
+        final DownloadTaskSnapshot snapshot,
+        final Runnable ffmpegFallback
+    ) {
+        if (isTaskCancelled(taskId)) {
+            snapshot.status = "failed";
+            snapshot.progress = 0;
+            snapshot.error = "Dibatalkan oleh pengguna";
+            DownloadCallback cb = taskCallbacks.remove(taskId);
+            if (cb != null) {
+                cb.onError(snapshot);
+            }
+            cancelledTaskIds.remove(taskId);
+            completeJob("Ekspor Dibatalkan", mediaTitle, false);
+            return;
+        }
+
+        final boolean isHevc = "hevc".equalsIgnoreCase(requestedCodec);
+        final String targetMime = isHevc ? MimeTypes.VIDEO_H265 : MimeTypes.VIDEO_H264;
+        final File probeOut = new File(stagingDir, "hw_probe_" + System.currentTimeMillis() + ".mp4");
+        if (probeOut.exists()) {
+            probeOut.delete();
+        }
+
+        DefaultEncoderFactory.Builder encoderBuilder = new DefaultEncoderFactory.Builder(appCtx)
+            .setEnableFallback(true)
+            .setVideoEncoderSelector(buildEncoderSelector(false, true));
+        VideoEncoderSettings videoSettings = new VideoEncoderSettings.Builder()
+            .setBitrate(bitrateBps)
+            .setBitrateMode(MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR)
+            .build();
+        encoderBuilder.setRequestedVideoEncoderSettings(videoSettings);
+        if (audioBitrateBps > 0) {
+            encoderBuilder.setRequestedAudioEncoderSettings(
+                new AudioEncoderSettings.Builder().setBitrate(audioBitrateBps).build()
+            );
+        }
+
+        final AtomicBoolean probeFinished = new AtomicBoolean(false);
+        final Transformer[] probeRef = new Transformer[1];
+        final Runnable[] watchdogRef = new Runnable[1];
+
+        final Transformer.Listener probeListener = new Transformer.Listener() {
+            @Override
+            public void onCompleted(@NonNull Composition comp, @NonNull ExportResult exportResult) {
+                if (!probeFinished.compareAndSet(false, true)) return;
+                activeMedia3Transformers.remove(taskId);
+                if (watchdogRef[0] != null) {
+                    mainHandler.removeCallbacks(watchdogRef[0]);
+                }
+                long outBytes = probeOut.length();
+                if (probeOut.exists()) {
+                    probeOut.delete();
+                }
+                if (isTaskCancelled(taskId)) {
+                    snapshot.status = "failed";
+                    snapshot.progress = 0;
+                    snapshot.error = "Dibatalkan oleh pengguna";
+                    DownloadCallback cb = taskCallbacks.remove(taskId);
+                    if (cb != null) {
+                        cb.onError(snapshot);
+                    }
+                    cancelledTaskIds.remove(taskId);
+                    completeJob("Ekspor Dibatalkan", mediaTitle, false);
+                    return;
+                }
+
+                long durMs = Math.max(1000L, exportResult.durationMs);
+                long expectedBytes = ((long) (bitrateBps + Math.max(64_000, audioBitrateBps)) * durMs) / 8000L;
+                long actualBps = exportResult.averageVideoBitrate;
+                boolean transmuxed = exportResult.videoEncoderName == null;
+                boolean overshot =
+                    (actualBps > 0 && actualBps > (long) (bitrateBps * 1.18)) ||
+                    (expectedBytes > 0 && outBytes > (long) (expectedBytes * 1.18));
+
+                if (!transmuxed && !overshot) {
+                    updateNotificationDirectly(
+                        appCtx,
+                        mediaTitle,
+                        "Hardware " + (isHevc ? "HEVC" : "H.264") + " aktif (mode cepat)...",
+                        "convert",
+                        4
+                    );
+                    emitSnapshotProgress(taskId, snapshot, 4);
+                    startTransformAttempt(
+                        appCtx,
+                        stagingDir,
+                        fullComposition,
+                        bitrateBps,
+                        audioBitrateBps,
+                        true,
+                        requestedCodec,
+                        true,
+                        false,
+                        true,
+                        ffmpegFallback,
+                        finalFilename,
+                        taskId,
+                        targetDir,
+                        mediaTitle,
+                        snapshot
+                    );
+                    return;
+                }
+
+                // Device HW encoder ignored/clamped low bitrate -> switch immediately to tuned FFmpeg
+                ffmpegFallback.run();
+            }
+
+            @Override
+            public void onError(
+                @NonNull Composition comp,
+                @NonNull ExportResult exportResult,
+                @NonNull ExportException exportException
+            ) {
+                if (!probeFinished.compareAndSet(false, true)) return;
+                activeMedia3Transformers.remove(taskId);
+                if (watchdogRef[0] != null) {
+                    mainHandler.removeCallbacks(watchdogRef[0]);
+                }
+                if (probeOut.exists()) {
+                    probeOut.delete();
+                }
+                if (isTaskCancelled(taskId)) {
+                    snapshot.status = "failed";
+                    snapshot.progress = 0;
+                    snapshot.error = "Dibatalkan oleh pengguna";
+                    DownloadCallback cb = taskCallbacks.remove(taskId);
+                    if (cb != null) {
+                        cb.onError(snapshot);
+                    }
+                    cancelledTaskIds.remove(taskId);
+                    completeJob("Ekspor Dibatalkan", mediaTitle, false);
+                    return;
+                }
+                ffmpegFallback.run();
+            }
+        };
+
+        final Transformer probeTransformer = new Transformer.Builder(appCtx)
+            .setLooper(Looper.getMainLooper())
+            .setVideoMimeType(targetMime)
+            .setAudioMimeType(MimeTypes.AUDIO_AAC)
+            .setEncoderFactory(encoderBuilder.build())
+            .addListener(probeListener)
+            .build();
+        probeRef[0] = probeTransformer;
+
+        watchdogRef[0] = () -> {
+            if (!probeFinished.compareAndSet(false, true)) return;
+            activeMedia3Transformers.remove(taskId);
+            try {
+                if (probeRef[0] != null) {
+                    probeRef[0].cancel();
+                }
+            } catch (Throwable ignored) {
+            }
+            if (probeOut.exists()) {
+                probeOut.delete();
+            }
+            ffmpegFallback.run();
+        };
+
+        mainHandler.post(() -> {
+            try {
+                activeMedia3Transformers.put(taskId, probeTransformer);
+                probeTransformer.start(probeComposition, probeOut.getAbsolutePath());
+                mainHandler.postDelayed(watchdogRef[0], 7_000L);
+            } catch (Throwable err) {
+                activeMedia3Transformers.remove(taskId);
+                if (probeFinished.compareAndSet(false, true)) {
+                    mainHandler.removeCallbacks(watchdogRef[0]);
+                    if (probeOut.exists()) probeOut.delete();
+                    ffmpegFallback.run();
+                }
+            }
+        });
     }
 
     @SuppressWarnings("UnsafeOptInUsageError")
@@ -1820,6 +2278,7 @@ public class WorkKitForegroundService extends Service {
                     true,
                     true,
                     true,
+                    null,
                     finalFilename,
                     taskId,
                     targetDir,
@@ -1861,6 +2320,7 @@ public class WorkKitForegroundService extends Service {
                         true,
                         probeSoftware,
                         probeSoftware || !isHevc,
+                        null,
                         finalFilename,
                         taskId,
                         targetDir,
@@ -1940,6 +2400,7 @@ public class WorkKitForegroundService extends Service {
         final boolean useCbr,
         final boolean useSoftwareEncoder,
         final boolean triedFallbackCodec,
+        final Runnable ffmpegFallbackIfFailed,
         final String finalFilename,
         final String taskId,
         final String targetDir,
@@ -1953,10 +2414,8 @@ public class WorkKitForegroundService extends Service {
 
         final boolean useHevc = "hevc".equalsIgnoreCase(codecMode);
         final String targetVideoMime = useHevc ? MimeTypes.VIDEO_H265 : MimeTypes.VIDEO_H264;
-        final String codecLabel = (useHevc ? "HEVC" : "H.264") + (useSoftwareEncoder ? " SW" : "") + (useCbr ? " CBR" : "");
+        final String codecLabel = (useHevc ? "HEVC" : "H.264") + (useSoftwareEncoder ? " SW" : " HW") + (useCbr ? " CBR" : "");
 
-        // Always allow fallback resolution/profile negotiation inside Media3 so 1920x1080
-        // does not throw ExportException and drop CBR down into VBR VMAF-70 floor.
         DefaultEncoderFactory.Builder encoderBuilder = new DefaultEncoderFactory.Builder(appCtx)
             .setEnableFallback(true)
             .setVideoEncoderSelector(buildEncoderSelector(useSoftwareEncoder, useCbr));
@@ -1988,12 +2447,27 @@ public class WorkKitForegroundService extends Service {
             @Override
             public void onCompleted(@NonNull Composition comp, @NonNull ExportResult exportResult) {
                 if (!finished.compareAndSet(false, true)) return;
+                activeMedia3Transformers.remove(taskId);
                 if (pollRef[0] != null) {
                     mainHandler.removeCallbacks(pollRef[0]);
                 }
 
+                if (isTaskCancelled(taskId)) {
+                    if (outFile.exists()) outFile.delete();
+                    snapshot.status = "failed";
+                    snapshot.progress = 0;
+                    snapshot.error = "Dibatalkan oleh pengguna";
+                    DownloadCallback cb = taskCallbacks.remove(taskId);
+                    if (cb != null) {
+                        cb.onError(snapshot);
+                    }
+                    cancelledTaskIds.remove(taskId);
+                    completeJob("Ekspor Dibatalkan", mediaTitle, false);
+                    return;
+                }
+
                 // If hardware (or SW HEVC) encoder ignored our target bitrate (or Media3 transmuxed),
-                // retry automatically with software encoder / strict H.264 CBR to guarantee target size.
+                // recover cleanly to FFmpeg (when available) or SW H.264 CBR.
                 if (forceTranscode && bitrateBps > 0) {
                     long actualVideoBitrate = exportResult.averageVideoBitrate;
                     long outBytes = outFile.length();
@@ -2007,10 +2481,21 @@ public class WorkKitForegroundService extends Service {
                         (expectedTotalBytes > 0 && outBytes > (long) (expectedTotalBytes * 1.25));
 
                     if (transmuxed || bitrateIgnored) {
+                        if (outFile.exists()) {
+                            outFile.delete();
+                        }
+                        if (ffmpegFallbackIfFailed != null && !useSoftwareEncoder) {
+                            updateNotificationDirectly(
+                                appCtx,
+                                mediaTitle,
+                                "Beralih ke FFmpeg presisi...",
+                                "convert",
+                                2
+                            );
+                            ffmpegFallbackIfFailed.run();
+                            return;
+                        }
                         if (!useSoftwareEncoder) {
-                            if (outFile.exists()) {
-                                outFile.delete();
-                            }
                             snapshot.progress = 1;
                             updateNotificationDirectly(
                                 appCtx,
@@ -2030,6 +2515,7 @@ public class WorkKitForegroundService extends Service {
                                 true,
                                 true,
                                 true,
+                                null,
                                 finalFilename,
                                 taskId,
                                 targetDir,
@@ -2038,9 +2524,6 @@ public class WorkKitForegroundService extends Service {
                             );
                             return;
                         } else if (useHevc && !triedFallbackCodec) {
-                            if (outFile.exists()) {
-                                outFile.delete();
-                            }
                             snapshot.progress = 1;
                             updateNotificationDirectly(
                                 appCtx,
@@ -2060,6 +2543,7 @@ public class WorkKitForegroundService extends Service {
                                 true,
                                 true,
                                 true,
+                                null,
                                 finalFilename,
                                 taskId,
                                 targetDir,
@@ -2123,6 +2607,7 @@ public class WorkKitForegroundService extends Service {
                 @NonNull ExportException exportException
             ) {
                 if (!finished.compareAndSet(false, true)) return;
+                activeMedia3Transformers.remove(taskId);
                 if (pollRef[0] != null) {
                     mainHandler.removeCallbacks(pollRef[0]);
                 }
@@ -2130,7 +2615,37 @@ public class WorkKitForegroundService extends Service {
                     outFile.delete();
                 }
 
-                if (!useSoftwareEncoder && useCbr && forceTranscode) {
+                if (isTaskCancelled(taskId)) {
+                    snapshot.status = "failed";
+                    snapshot.progress = 0;
+                    snapshot.error = "Dibatalkan oleh pengguna";
+                    DownloadCallback cb = taskCallbacks.remove(taskId);
+                    if (cb != null) {
+                        cb.onError(snapshot);
+                    }
+                    cancelledTaskIds.remove(taskId);
+                    completeJob("Ekspor Dibatalkan", mediaTitle, false);
+                    return;
+                }
+
+                // If Hardware Media3 fast-path failed (e.g. Asset loader error near EOF or decoder glitch),
+                // recover cleanly with tolerant FFmpeg instead of retrying another Media3 AssetLoader pass!
+                if (ffmpegFallbackIfFailed != null && !useSoftwareEncoder) {
+                    updateNotificationDirectly(
+                        appCtx,
+                        mediaTitle,
+                        "Hardware terkendala — melanjutkan dengan FFmpeg...",
+                        "convert",
+                        Math.max(2, snapshot.progress)
+                    );
+                    ffmpegFallbackIfFailed.run();
+                    return;
+                }
+
+                String rawErrMsg = exportException.getMessage() != null ? exportException.getMessage() : "";
+                boolean isAssetLoaderFailure = rawErrMsg.toLowerCase(Locale.US).contains("asset loader");
+
+                if (!isAssetLoaderFailure && !useSoftwareEncoder && useCbr && forceTranscode) {
                     updateNotificationDirectly(appCtx, mediaTitle, "Beralih ke H.264 SW presisi...", "convert", 1);
                     startTransformAttempt(
                         appCtx,
@@ -2143,6 +2658,7 @@ public class WorkKitForegroundService extends Service {
                         true,
                         true,
                         true,
+                        null,
                         finalFilename,
                         taskId,
                         targetDir,
@@ -2152,7 +2668,7 @@ public class WorkKitForegroundService extends Service {
                     return;
                 }
 
-                if (useSoftwareEncoder && useHevc && !triedFallbackCodec) {
+                if (!isAssetLoaderFailure && useSoftwareEncoder && useHevc && !triedFallbackCodec) {
                     updateNotificationDirectly(appCtx, mediaTitle, "Beralih ke H.264 SW untuk kompatibilitas...", "convert", 1);
                     startTransformAttempt(
                         appCtx,
@@ -2165,6 +2681,7 @@ public class WorkKitForegroundService extends Service {
                         useCbr,
                         true,
                         true,
+                        null,
                         finalFilename,
                         taskId,
                         targetDir,
@@ -2174,7 +2691,7 @@ public class WorkKitForegroundService extends Service {
                     return;
                 }
 
-                if (useSoftwareEncoder && useCbr) {
+                if (!isAssetLoaderFailure && useSoftwareEncoder && useCbr) {
                     startTransformAttempt(
                         appCtx,
                         stagingDir,
@@ -2186,6 +2703,7 @@ public class WorkKitForegroundService extends Service {
                         false,
                         true,
                         true,
+                        null,
                         finalFilename,
                         taskId,
                         targetDir,
@@ -2195,7 +2713,7 @@ public class WorkKitForegroundService extends Service {
                     return;
                 }
 
-                if (!forceTranscode && useHevc && !triedFallbackCodec) {
+                if (!isAssetLoaderFailure && !forceTranscode && useHevc && !triedFallbackCodec) {
                     updateNotificationDirectly(appCtx, mediaTitle, "Beralih ke H.264 untuk kompatibilitas perangkat...", "convert", 1);
                     startTransformAttempt(
                         appCtx,
@@ -2208,6 +2726,7 @@ public class WorkKitForegroundService extends Service {
                         false,
                         false,
                         true,
+                        null,
                         finalFilename,
                         taskId,
                         targetDir,
@@ -2217,8 +2736,10 @@ public class WorkKitForegroundService extends Service {
                     return;
                 }
 
-                String msg = exportException.getMessage() != null
-                    ? exportException.getMessage()
+                String msg = !rawErrMsg.isEmpty()
+                    ? (isAssetLoaderFailure
+                        ? ("Asset loader error (" + exportException.errorCode + "): file sumber terpotong/korup atau memori cache penuh.")
+                        : rawErrMsg)
                     : ("Media3 transform error (" + exportException.errorCode + ")");
                 snapshot.status = "failed";
                 snapshot.progress = 0;
@@ -2247,6 +2768,26 @@ public class WorkKitForegroundService extends Service {
                 if (finished.get() || transformerRef[0] == null) {
                     return;
                 }
+                if (isTaskCancelled(taskId)) {
+                    if (finished.compareAndSet(false, true)) {
+                        activeMedia3Transformers.remove(taskId);
+                        try {
+                            transformerRef[0].cancel();
+                        } catch (Throwable ignored) {
+                        }
+                        if (outFile.exists()) outFile.delete();
+                        snapshot.status = "failed";
+                        snapshot.progress = 0;
+                        snapshot.error = "Dibatalkan oleh pengguna";
+                        DownloadCallback cb = taskCallbacks.remove(taskId);
+                        if (cb != null) {
+                            cb.onError(snapshot);
+                        }
+                        cancelledTaskIds.remove(taskId);
+                        completeJob("Ekspor Dibatalkan", mediaTitle, false);
+                    }
+                    return;
+                }
                 try {
                     int state = transformerRef[0].getProgress(progressHolder);
                     if (state == Transformer.PROGRESS_STATE_AVAILABLE) {
@@ -2271,11 +2812,17 @@ public class WorkKitForegroundService extends Service {
 
         mainHandler.post(() -> {
             try {
+                activeMedia3Transformers.put(taskId, transformer);
                 transformer.start(composition, outFile.getAbsolutePath());
                 mainHandler.postDelayed(pollRef[0], 350);
             } catch (Throwable err) {
+                activeMedia3Transformers.remove(taskId);
                 if (finished.compareAndSet(false, true)) {
                     if (outFile.exists()) outFile.delete();
+                    if (ffmpegFallbackIfFailed != null && !useSoftwareEncoder) {
+                        ffmpegFallbackIfFailed.run();
+                        return;
+                    }
                     if (!useSoftwareEncoder && forceTranscode) {
                         startTransformAttempt(
                             appCtx,
@@ -2288,6 +2835,7 @@ public class WorkKitForegroundService extends Service {
                             true,
                             true,
                             triedFallbackCodec,
+                            null,
                             finalFilename,
                             taskId,
                             targetDir,
@@ -2308,6 +2856,7 @@ public class WorkKitForegroundService extends Service {
                             useCbr,
                             true,
                             true,
+                            null,
                             finalFilename,
                             taskId,
                             targetDir,
@@ -2328,6 +2877,7 @@ public class WorkKitForegroundService extends Service {
                             false,
                             true,
                             true,
+                            null,
                             finalFilename,
                             taskId,
                             targetDir,
@@ -2348,6 +2898,7 @@ public class WorkKitForegroundService extends Service {
                             false,
                             false,
                             true,
+                            null,
                             finalFilename,
                             taskId,
                             targetDir,
@@ -2904,7 +3455,7 @@ public class WorkKitForegroundService extends Service {
                 try (InputStream in = new FileInputStream(sourceFile);
                      OutputStream out = resolver.openOutputStream(itemUri)) {
                     if (out != null) {
-                        byte[] buffer = new byte[16384];
+                        byte[] buffer = new byte[524288];
                         int len;
                         while ((len = in.read(buffer)) != -1) {
                             out.write(buffer, 0, len);
@@ -2929,7 +3480,7 @@ public class WorkKitForegroundService extends Service {
             File target = new File(outDir, filename);
             try (InputStream in = new FileInputStream(sourceFile);
                  OutputStream out = new FileOutputStream(target)) {
-                byte[] buffer = new byte[16384];
+                byte[] buffer = new byte[524288];
                 int len;
                 while ((len = in.read(buffer)) != -1) {
                     out.write(buffer, 0, len);
