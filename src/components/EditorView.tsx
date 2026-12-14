@@ -12,6 +12,7 @@ import {
 } from '../types';
 import {
   extractTimelineFrames,
+  extractTimelineFramesWindow,
   formatBytes,
   readVideoMetadata,
   readVideoMetadataFromSource,
@@ -82,6 +83,14 @@ function shortTimeDec(sec: number): string {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${dec}`;
 }
 
+function shortTimeMs(sec: number): string {
+  if (!Number.isFinite(sec) || sec < 0) return '00:00.00';
+  const mins = Math.floor(sec / 60);
+  const secs = Math.floor(sec % 60);
+  const cs = Math.floor((sec % 1) * 100);
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${String(cs).padStart(2, '0')}`;
+}
+
 function formatBitrate(bps: number): string {
   if (bps >= 1_000_000) {
     return `${(bps / 1_000_000).toFixed(2)} Mbps`;
@@ -113,12 +122,16 @@ export const EditorView: React.FC<EditorViewProps> = ({
   const trimTrackRef = useRef<HTMLDivElement | null>(null);
 
   const pendingSeekRef = useRef<number | null>(null);
+  const desiredVideoTimeRef = useRef<number | null>(null);
   const autoContinuePlayRef = useRef(false);
   const preDragSnapshotRef = useRef<HistorySnapshot | null>(null);
 
   const [currentSec, setCurrentSec] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
-  const [draggingHandle, setDraggingHandle] = useState<'left' | 'right' | null>(null);
+  const [draggingHandle, setDraggingHandle] = useState<'left' | 'right' | 'playhead' | null>(null);
+  const [scrubZoom, setScrubZoom] = useState<'full' | '10s' | '3s'>('full');
+  const [zoomAnchorSec, setZoomAnchorSec] = useState(0);
+  const [zoomFrames, setZoomFrames] = useState<string[]>([]);
   const [reorderOpen, setReorderOpen] = useState(false);
 
   const [historyPast, setHistoryPast] = useState<HistorySnapshot[]>([]);
@@ -182,24 +195,46 @@ export const EditorView: React.FC<EditorViewProps> = ({
     setIsPlaying(false);
   };
 
-  // Keep local preview playhead clamped to activeClip trim bounds when clip changes externally
+  // Keep local preview playhead clamped and reset zoom window when active clip changes
   useEffect(() => {
+    desiredVideoTimeRef.current = null;
+    setScrubZoom('full');
+    setZoomFrames([]);
     if (!activeClip) {
       setCurrentSec(0);
       setIsPlaying(false);
       return;
     }
+    setZoomAnchorSec(activeClip.startSec);
     if (currentSec < activeClip.startSec || currentSec > activeClip.endSec) {
       setCurrentSec(activeClip.startSec);
     }
   }, [activeClip?.uid]);
 
-  // Lazily extract thumbnail strip for any clip that doesn't have frames yet
+  // Compute precision scrub window ([0..dur] for full, or zoomed 10s / 3s window around anchor)
+  const scrubWindow = useMemo(() => {
+    if (!activeClip) {
+      return { start: 0, end: 1 };
+    }
+    const dur = Math.max(0.1, activeClip.durationSec);
+    if (scrubZoom === 'full') {
+      return { start: 0, end: dur };
+    }
+    const span = scrubZoom === '3s' ? 3 : 10;
+    if (dur <= span) {
+      return { start: 0, end: dur };
+    }
+    const half = span / 2;
+    const start = Math.max(0, Math.min(dur - span, zoomAnchorSec - half));
+    return { start, end: start + span };
+  }, [activeClip, scrubZoom, zoomAnchorSec]);
+
+  // Lazily extract 12 thumbnail frames for any clip that doesn't have base frames yet
   useEffect(() => {
     const missing = clips.find((c) => c.frames.length === 0);
     if (!missing) return;
     let cancelled = false;
-    void extractTimelineFrames(missing.objectUrl, missing.durationSec, 8).then((thumbs) => {
+    void extractTimelineFrames(missing.objectUrl, missing.durationSec, 12).then((thumbs) => {
       if (cancelled || thumbs.length === 0) return;
       setSession((prev) => ({
         ...prev,
@@ -214,6 +249,32 @@ export const EditorView: React.FC<EditorViewProps> = ({
       cancelled = true;
     };
   }, [clips, setSession]);
+
+  // Extract detailed frames specifically across the zoomed window when 10s or 3s zoom is active
+  useEffect(() => {
+    if (!activeClip || scrubZoom === 'full') {
+      setZoomFrames([]);
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void extractTimelineFramesWindow(
+        activeClip.objectUrl,
+        scrubWindow.start,
+        scrubWindow.end,
+        12,
+        () => cancelled
+      ).then((thumbs) => {
+        if (!cancelled && thumbs.length > 0) {
+          setZoomFrames(thumbs);
+        }
+      });
+    }, 90);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [activeClip?.uid, activeClip?.objectUrl, scrubWindow.end, scrubWindow.start, scrubZoom]);
 
   // Compute the clip with the highest pixel resolution among ALL loaded clips
   const highestClipMeta = useMemo(() => {
@@ -440,6 +501,33 @@ export const EditorView: React.FC<EditorViewProps> = ({
     }
   };
 
+  const seekPreviewVideo = (sec: number) => {
+    const v = videoElRef.current;
+    if (!v || !activeClip) return;
+    const clamped = Math.max(0, Math.min(sec, activeClip.durationSec));
+    if (!v.paused) {
+      autoContinuePlayRef.current = false;
+      v.pause();
+      setIsPlaying(false);
+    }
+    if (v.seeking) {
+      desiredVideoTimeRef.current = clamped;
+    } else {
+      desiredVideoTimeRef.current = null;
+      v.currentTime = clamped;
+    }
+  };
+
+  const stepPlayheadBy = (deltaSec: number) => {
+    if (!activeClip) return;
+    const nextSec = Math.max(0, Math.min(activeClip.durationSec, currentSec + deltaSec));
+    setCurrentSec(nextSec);
+    seekPreviewVideo(nextSec);
+    if (scrubZoom !== 'full' && (nextSec < scrubWindow.start || nextSec > scrubWindow.end)) {
+      setZoomAnchorSec(nextSec);
+    }
+  };
+
   const applyClipTrim = (nextStart: number, nextEnd: number, recordHistory: boolean) => {
     if (!activeClip) return;
     const minSpan = Math.min(0.3, activeClip.durationSec * 0.5);
@@ -460,28 +548,28 @@ export const EditorView: React.FC<EditorViewProps> = ({
   const handleTimelinePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!draggingHandle || !trimTrackRef.current || !activeClip) return;
     const rect = trimTrackRef.current.getBoundingClientRect();
-    const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-    const sec = ratio * activeClip.durationSec;
+    const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+    const windowSpan = Math.max(0.1, scrubWindow.end - scrubWindow.start);
+    const sec = Math.max(0, Math.min(activeClip.durationSec, scrubWindow.start + ratio * windowSpan));
 
-    if (draggingHandle === 'left') {
+    if (draggingHandle === 'playhead') {
+      setCurrentSec(sec);
+      seekPreviewVideo(sec);
+    } else if (draggingHandle === 'left') {
       applyClipTrim(sec, activeClip.endSec, false);
       const targetTime = Math.max(0, Math.min(sec, activeClip.endSec - 0.3));
       setCurrentSec(targetTime);
-      if (videoElRef.current) {
-        videoElRef.current.currentTime = targetTime;
-      }
+      seekPreviewVideo(targetTime);
     } else {
       applyClipTrim(activeClip.startSec, sec, false);
       const targetTime = Math.min(activeClip.durationSec, Math.max(sec, activeClip.startSec + 0.3));
       setCurrentSec(targetTime);
-      if (videoElRef.current) {
-        videoElRef.current.currentTime = targetTime;
-      }
+      seekPreviewVideo(targetTime);
     }
   };
 
   const finishHandleDrag = () => {
-    if (draggingHandle && preDragSnapshotRef.current) {
+    if ((draggingHandle === 'left' || draggingHandle === 'right') && preDragSnapshotRef.current) {
       const oldClip = preDragSnapshotRef.current.clips[preDragSnapshotRef.current.selectedIndex];
       const curClip = clips[safeIndex];
       if (oldClip && curClip && (oldClip.startSec !== curClip.startSec || oldClip.endSec !== curClip.endSec)) {
@@ -516,8 +604,8 @@ export const EditorView: React.FC<EditorViewProps> = ({
         if (i !== safeIndex) {
           pendingSeekRef.current = localTime;
           setSession((prev) => ({ ...prev, selectedIndex: i }));
-        } else if (videoElRef.current) {
-          videoElRef.current.currentTime = localTime;
+        } else {
+          seekPreviewVideo(localTime);
         }
         return;
       }
@@ -635,8 +723,17 @@ export const EditorView: React.FC<EditorViewProps> = ({
   const activeTrimmed = activeClip
     ? activeClip.startSec > 0.05 || activeClip.endSec < activeClip.durationSec - 0.05
     : false;
-  const leftPct = activeClip ? (activeClip.startSec / Math.max(0.1, activeClip.durationSec)) * 100 : 0;
-  const rightPct = activeClip ? (activeClip.endSec / Math.max(0.1, activeClip.durationSec)) * 100 : 100;
+  const windowSpan = Math.max(0.1, scrubWindow.end - scrubWindow.start);
+  const leftPct = activeClip ? ((activeClip.startSec - scrubWindow.start) / windowSpan) * 100 : 0;
+  const rightPct = activeClip ? ((activeClip.endSec - scrubWindow.start) / windowSpan) * 100 : 100;
+  const playheadPct = activeClip
+    ? Math.max(0, Math.min(100, ((currentSec - scrubWindow.start) / windowSpan) * 100))
+    : 0;
+  const currentFrameNumber = Math.max(1, Math.round(currentSec * 30) + 1);
+  const displayedFrames =
+    activeClip && scrubZoom !== 'full' && zoomFrames.length > 0
+      ? zoomFrames
+      : activeClip?.frames ?? [];
 
   const headerResolutionBadge =
     clips.length === 0
@@ -711,11 +808,22 @@ export const EditorView: React.FC<EditorViewProps> = ({
                       setIsPlaying(true);
                     }
                   }}
+                  onSeeked={() => {
+                    const v = videoElRef.current;
+                    if (!v) return;
+                    if (desiredVideoTimeRef.current !== null) {
+                      const nextSec = desiredVideoTimeRef.current;
+                      desiredVideoTimeRef.current = null;
+                      v.currentTime = nextSec;
+                    }
+                  }}
                   onTimeUpdate={() => {
                     const v = videoElRef.current;
                     if (!v || !activeClip) return;
-                    setCurrentSec(v.currentTime);
-                    if (v.currentTime >= activeClip.endSec - 0.04) {
+                    if (!draggingHandle) {
+                      setCurrentSec(v.currentTime);
+                    }
+                    if (!v.paused && v.currentTime >= activeClip.endSec - 0.04) {
                       v.pause();
                       if (safeIndex < clips.length - 1) {
                         autoContinuePlayRef.current = true;
@@ -827,13 +935,13 @@ export const EditorView: React.FC<EditorViewProps> = ({
                 </div>
               </div>
 
-              {/* Interactive Seek Scrubber */}
+              {/* Interactive Global Timeline Seek Scrubber */}
               <div className="flex items-center gap-gutter-sm py-1" data-no-swipe-back="true">
                 <input
                   type="range"
                   min={0}
                   max={Math.max(0.1, totalOutDuration)}
-                  step={0.05}
+                  step={0.033}
                   disabled={!activeClip}
                   value={Math.min(totalOutDuration, globalTimelineSec)}
                   onChange={(e) => handleSeekGlobalTimeline(Number(e.target.value))}
@@ -1049,92 +1157,262 @@ export const EditorView: React.FC<EditorViewProps> = ({
                 </div>
               )}
 
-              {/* Draggable Frame Trim Bar & Precision In/Out Nudges */}
+              {/* Precision Frame Scrubber, Zoom Window & Trim Handles */}
               {activeClip && (
-                <div className="flex flex-col gap-gutter-xs pt-1 border-t border-light-outline-variant/50 dark:border-dark-outline-variant/50">
-                  <div className="flex items-center justify-between">
-                    <span className="font-mono text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                      Trim Clip #{safeIndex + 1} • Cut {shortTimeDec(activeTrimDuration)}
-                    </span>
-                    {activeTrimmed && (
-                      <button
-                        type="button"
-                        onClick={() => applyClipTrim(0, activeClip.durationSec, true)}
-                        className="font-mono text-[11px] text-light-primary dark:text-dark-primary hover:underline"
-                      >
-                        Reset Cut
-                      </button>
-                    )}
+                <div className="flex flex-col gap-gutter-xs pt-2 border-t border-light-outline-variant/50 dark:border-dark-outline-variant/50">
+                  <div className="flex items-center justify-between gap-gutter-xs flex-wrap">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="font-mono text-[11px] font-semibold text-light-primary dark:text-dark-primary tabular-nums">
+                        F{currentFrameNumber} • {shortTimeMs(currentSec)}
+                      </span>
+                      <span className="font-mono text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">
+                        Cut {shortTimeDec(activeTrimDuration)}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-1 shrink-0">
+                      {activeTrimmed && (
+                        <button
+                          type="button"
+                          onClick={() => applyClipTrim(0, activeClip.durationSec, true)}
+                          className="mr-1 font-mono text-[11px] text-light-primary dark:text-dark-primary hover:underline"
+                        >
+                          Reset
+                        </button>
+                      )}
+                      {(['full', '10s', '3s'] as const).map((zMode) => {
+                        const active = scrubZoom === zMode;
+                        const disabled =
+                          zMode !== 'full' && activeClip.durationSec <= (zMode === '3s' ? 3 : 10);
+                        return (
+                          <button
+                            key={zMode}
+                            type="button"
+                            disabled={disabled}
+                            onClick={() => {
+                              setZoomAnchorSec(currentSec);
+                              setScrubZoom(zMode);
+                            }}
+                            className={`min-h-[28px] px-2 rounded border font-mono text-[10px] uppercase transition-colors disabled:opacity-35 ${
+                              active
+                                ? 'bg-light-secondary-container dark:bg-dark-secondary-container border-light-primary dark:border-dark-primary text-light-on-secondary-container dark:text-dark-on-secondary-container'
+                                : 'bg-light-surface-container dark:bg-dark-surface-container border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant'
+                            }`}
+                          >
+                            {zMode === 'full' ? '1×' : zMode}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
 
+                  {scrubZoom !== 'full' && (
+                    <div className="flex items-center justify-between gap-2 font-mono text-[10px] text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">
+                      <button
+                        type="button"
+                        disabled={scrubWindow.start <= 0.05}
+                        onClick={() => {
+                          const span = scrubZoom === '3s' ? 3 : 10;
+                          setZoomAnchorSec((a) => Math.max(0, a - span * 0.65));
+                        }}
+                        className="px-2 py-0.5 rounded bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant disabled:opacity-35"
+                      >
+                        ◀ Geser
+                      </button>
+                      <span>
+                        Window {shortTimeMs(scrubWindow.start)} – {shortTimeMs(scrubWindow.end)}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={scrubWindow.end >= activeClip.durationSec - 0.05}
+                        onClick={() => {
+                          const span = scrubZoom === '3s' ? 3 : 10;
+                          setZoomAnchorSec((a) => Math.min(activeClip.durationSec, a + span * 0.65));
+                        }}
+                        className="px-2 py-0.5 rounded bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant disabled:opacity-35"
+                      >
+                        Geser ▶
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Draggable Frame Filmstrip with Live Playhead Needle & In/Out Handles */}
                   <div
                     ref={trimTrackRef}
                     data-no-swipe-back="true"
+                    onPointerDown={(e) => {
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+                      const sec = Math.max(
+                        0,
+                        Math.min(activeClip.durationSec, scrubWindow.start + ratio * windowSpan)
+                      );
+                      e.currentTarget.setPointerCapture(e.pointerId);
+                      setDraggingHandle('playhead');
+                      setCurrentSec(sec);
+                      seekPreviewVideo(sec);
+                    }}
                     onPointerMove={handleTimelinePointerMove}
                     onPointerUp={finishHandleDrag}
                     onPointerCancel={finishHandleDrag}
-                    className="relative h-12 rounded-sm overflow-hidden bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant select-none touch-none flex"
+                    className="relative h-16 rounded-sm overflow-hidden bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant select-none touch-none flex cursor-ew-resize"
                   >
-                    {activeClip.frames.length > 0 ? (
-                      activeClip.frames.map((src, i) => (
+                    {displayedFrames.length > 0 ? (
+                      displayedFrames.map((src, i) => (
                         <img
                           key={i}
                           src={src}
                           alt=""
                           draggable={false}
-                          className="h-full flex-1 object-cover"
+                          className="h-full flex-1 min-w-0 object-cover"
                         />
                       ))
                     ) : (
                       <div className="w-full h-full flex items-center justify-center font-mono text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                        Loading frames...
+                        Memuat frame video...
                       </div>
                     )}
 
+                    {/* Dim trimmed-out areas within the visible window */}
+                    {leftPct > 0 && (
+                      <div
+                        className="pointer-events-none absolute inset-y-0 left-0 bg-black/60"
+                        style={{ width: `${Math.min(100, leftPct)}%` }}
+                      />
+                    )}
+                    {rightPct < 100 && (
+                      <div
+                        className="pointer-events-none absolute inset-y-0 right-0 bg-black/60"
+                        style={{ width: `${Math.max(0, Math.min(100, 100 - rightPct))}%` }}
+                      />
+                    )}
+
+                    {/* Live Playhead Needle */}
                     <div
-                      className="pointer-events-none absolute inset-y-0 left-0 bg-black/60"
-                      style={{ width: `${leftPct}%` }}
-                    />
-                    <div
-                      className="pointer-events-none absolute inset-y-0 right-0 bg-black/60"
-                      style={{ width: `${100 - rightPct}%` }}
-                    />
-                    <div
-                      role="slider"
-                      aria-label="Start trim handle"
-                      aria-valuenow={Math.round(activeClip.startSec)}
-                      onPointerDown={(e) => {
-                        e.currentTarget.setPointerCapture(e.pointerId);
-                        preDragSnapshotRef.current = { clips, selectedIndex: safeIndex };
-                        setDraggingHandle('left');
-                      }}
-                      style={{ left: `calc(${leftPct}% - 7px)` }}
-                      className="absolute inset-y-0 z-10 w-3.5 rounded-sm bg-light-primary dark:bg-dark-primary flex items-center justify-center cursor-ew-resize"
+                      aria-hidden="true"
+                      style={{ left: `${playheadPct}%` }}
+                      className="pointer-events-none absolute inset-y-0 z-20 -translate-x-1/2 flex flex-col items-center"
                     >
-                      <span className="w-0.5 h-5 bg-light-on-primary dark:bg-dark-on-primary rounded-full" />
+                      <span className="w-2.5 h-2.5 rounded-full bg-white border-2 border-light-primary dark:border-dark-primary shadow" />
+                      <span className="w-0.5 flex-1 bg-white shadow-[0_0_0_1px_rgba(0,0,0,0.75)]" />
                     </div>
-                    <div
-                      role="slider"
-                      aria-label="End trim handle"
-                      aria-valuenow={Math.round(activeClip.endSec)}
-                      onPointerDown={(e) => {
-                        e.currentTarget.setPointerCapture(e.pointerId);
-                        preDragSnapshotRef.current = { clips, selectedIndex: safeIndex };
-                        setDraggingHandle('right');
-                      }}
-                      style={{ left: `calc(${rightPct}% - 7px)` }}
-                      className="absolute inset-y-0 z-10 w-3.5 rounded-sm bg-light-primary dark:bg-dark-primary flex items-center justify-center cursor-ew-resize"
-                    >
-                      <span className="w-0.5 h-5 bg-light-on-primary dark:bg-dark-on-primary rounded-full" />
-                    </div>
+
+                    {/* Start Trim Handle */}
+                    {leftPct >= -3 && leftPct <= 103 && (
+                      <div
+                        role="slider"
+                        aria-label="Start trim handle"
+                        aria-valuenow={Math.round(activeClip.startSec)}
+                        onPointerDown={(e) => {
+                          e.stopPropagation();
+                          e.currentTarget.setPointerCapture(e.pointerId);
+                          preDragSnapshotRef.current = { clips, selectedIndex: safeIndex };
+                          setDraggingHandle('left');
+                        }}
+                        style={{ left: `calc(${Math.max(0, Math.min(100, leftPct))}% - 7px)` }}
+                        className="absolute inset-y-0 z-30 w-3.5 rounded-sm bg-light-primary dark:bg-dark-primary flex items-center justify-center cursor-ew-resize"
+                      >
+                        <span className="w-0.5 h-6 bg-light-on-primary dark:bg-dark-on-primary rounded-full" />
+                      </div>
+                    )}
+
+                    {/* End Trim Handle */}
+                    {rightPct >= -3 && rightPct <= 103 && (
+                      <div
+                        role="slider"
+                        aria-label="End trim handle"
+                        aria-valuenow={Math.round(activeClip.endSec)}
+                        onPointerDown={(e) => {
+                          e.stopPropagation();
+                          e.currentTarget.setPointerCapture(e.pointerId);
+                          preDragSnapshotRef.current = { clips, selectedIndex: safeIndex };
+                          setDraggingHandle('right');
+                        }}
+                        style={{ left: `calc(${Math.max(0, Math.min(100, rightPct))}% - 7px)` }}
+                        className="absolute inset-y-0 z-30 w-3.5 rounded-sm bg-light-primary dark:bg-dark-primary flex items-center justify-center cursor-ew-resize"
+                      >
+                        <span className="w-0.5 h-6 bg-light-on-primary dark:bg-dark-on-primary rounded-full" />
+                      </div>
+                    )}
                   </div>
 
+                  {/* Dedicated Precision Slider Under Frame Strip (finger never blocks thumbnails) */}
+                  <div className="flex flex-col gap-0.5 pt-0.5" data-no-swipe-back="true">
+                    <input
+                      type="range"
+                      min={scrubWindow.start}
+                      max={scrubWindow.end}
+                      step={0.01}
+                      value={Math.max(scrubWindow.start, Math.min(scrubWindow.end, currentSec))}
+                      onChange={(e) => {
+                        const sec = Number(e.target.value);
+                        setCurrentSec(sec);
+                        seekPreviewVideo(sec);
+                      }}
+                      aria-label="Precision frame scrubber slider"
+                      className="w-full h-2.5 rounded-full appearance-none bg-light-surface-container-high dark:bg-dark-surface-container-high accent-light-primary dark:accent-dark-primary cursor-pointer"
+                    />
+                  </div>
+
+                  {/* Frame-by-Frame Step & Mark In/Out Controls */}
+                  <div className="grid grid-cols-6 gap-1">
+                    <button
+                      type="button"
+                      onClick={() => stepPlayheadBy(-0.1)}
+                      className="min-h-[38px] rounded bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-mono text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface"
+                      aria-label="Mundur 0.1 detik"
+                    >
+                      -0.1s
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => stepPlayheadBy(-1 / 30)}
+                      className="min-h-[38px] rounded bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-mono text-[11px] font-semibold text-light-primary dark:text-dark-primary"
+                      aria-label="Mundur 1 frame"
+                    >
+                      ◀ 1f
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => applyClipTrim(currentSec, activeClip.endSec, true)}
+                      className="min-h-[38px] rounded bg-light-secondary-container dark:bg-dark-secondary-container border border-light-outline-variant dark:border-dark-outline-variant font-mono text-[10px] font-semibold text-light-on-secondary-container dark:text-dark-on-secondary-container"
+                      aria-label="Set In pada frame ini"
+                    >
+                      Set In
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => applyClipTrim(activeClip.startSec, currentSec, true)}
+                      className="min-h-[38px] rounded bg-light-secondary-container dark:bg-dark-secondary-container border border-light-outline-variant dark:border-dark-outline-variant font-mono text-[10px] font-semibold text-light-on-secondary-container dark:text-dark-on-secondary-container"
+                      aria-label="Set Out pada frame ini"
+                    >
+                      Set Out
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => stepPlayheadBy(1 / 30)}
+                      className="min-h-[38px] rounded bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-mono text-[11px] font-semibold text-light-primary dark:text-dark-primary"
+                      aria-label="Maju 1 frame"
+                    >
+                      1f ▶
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => stepPlayheadBy(0.1)}
+                      className="min-h-[38px] rounded bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-mono text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface"
+                      aria-label="Maju 0.1 detik"
+                    >
+                      +0.1s
+                    </button>
+                  </div>
+
+                  {/* Quick -0.5s / +0.5s Trim Boundary Nudge */}
                   <div className="grid grid-cols-2 gap-gutter-xs">
                     <div className="flex items-center justify-between px-1.5 py-1 rounded bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant">
                       <button
                         type="button"
                         onClick={() => applyClipTrim(activeClip.startSec - 0.5, activeClip.endSec, true)}
-                        className="min-h-[36px] px-2 rounded font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container-low dark:hover:bg-dark-surface-container-low"
+                        className="min-h-[34px] px-2 rounded font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container-low dark:hover:bg-dark-surface-container-low"
                         aria-label="Move start 0.5s earlier"
                       >
                         -0.5s
@@ -1145,7 +1423,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
                       <button
                         type="button"
                         onClick={() => applyClipTrim(activeClip.startSec + 0.5, activeClip.endSec, true)}
-                        className="min-h-[36px] px-2 rounded font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container-low dark:hover:bg-dark-surface-container-low"
+                        className="min-h-[34px] px-2 rounded font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container-low dark:hover:bg-dark-surface-container-low"
                         aria-label="Move start 0.5s later"
                       >
                         +0.5s
@@ -1156,7 +1434,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
                       <button
                         type="button"
                         onClick={() => applyClipTrim(activeClip.startSec, activeClip.endSec - 0.5, true)}
-                        className="min-h-[36px] px-2 rounded font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container-low dark:hover:bg-dark-surface-container-low"
+                        className="min-h-[34px] px-2 rounded font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container-low dark:hover:bg-dark-surface-container-low"
                         aria-label="Move end 0.5s earlier"
                       >
                         -0.5s
@@ -1167,7 +1445,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
                       <button
                         type="button"
                         onClick={() => applyClipTrim(activeClip.startSec, activeClip.endSec + 0.5, true)}
-                        className="min-h-[36px] px-2 rounded font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container-low dark:hover:bg-dark-surface-container-low"
+                        className="min-h-[34px] px-2 rounded font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container-low dark:hover:bg-dark-surface-container-low"
                         aria-label="Move end 0.5s later"
                       >
                         +0.5s

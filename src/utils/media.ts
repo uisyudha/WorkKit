@@ -107,37 +107,79 @@ export async function readVideoMetadata(file: File): Promise<VideoMetadata> {
   });
 }
 
-export async function extractTimelineFrames(
+export async function extractTimelineFramesWindow(
   objectUrl: string,
-  durationSec: number,
-  frameCount = 10
+  startSec: number,
+  endSec: number,
+  frameCount = 12,
+  shouldAbort?: () => boolean
 ): Promise<string[]> {
   return new Promise((resolve) => {
     const video = document.createElement('video');
     video.muted = true;
     video.preload = 'auto';
+    video.playsInline = true;
     video.src = objectUrl;
 
     const frames: string[] = [];
     const canvas = document.createElement('canvas');
-    canvas.width = 96;
-    canvas.height = 56;
+    canvas.width = 120;
+    canvas.height = 68;
     const ctx = canvas.getContext('2d');
 
+    const cleanup = () => {
+      video.onloadeddata = null;
+      video.onseeked = null;
+      video.onerror = null;
+      try {
+        video.pause();
+        video.removeAttribute('src');
+        video.load();
+      } catch {
+        // Ignore cleanup errors
+      }
+    };
+
     if (!ctx) {
+      cleanup();
       resolve([]);
       return;
     }
 
+    const safeStart = Math.max(0, startSec);
+    const safeSpan = Math.max(0.1, endSec - safeStart);
+    const count = Math.max(2, frameCount);
+    const step = count > 1 ? safeSpan / (count - 1) : safeSpan;
     let index = 0;
-    const step = Math.max(durationSec / frameCount, 0.1);
+    let finished = false;
+    let seekTimeout: number | null = null;
+
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      if (seekTimeout !== null) {
+        window.clearTimeout(seekTimeout);
+        seekTimeout = null;
+      }
+      cleanup();
+      resolve(frames);
+    };
 
     const captureNext = () => {
-      if (index >= frameCount) {
-        resolve(frames);
+      if (finished || shouldAbort?.() || index >= count) {
+        finish();
         return;
       }
-      const targetTime = Math.min(index * step, Math.max(durationSec - 0.05, 0));
+      const rawTarget = safeStart + index * step;
+      const maxDur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration - 0.04 : endSec;
+      const targetTime = Math.max(0, Math.min(rawTarget, Math.max(0, maxDur)));
+
+      if (seekTimeout !== null) window.clearTimeout(seekTimeout);
+      seekTimeout = window.setTimeout(() => {
+        index += 1;
+        captureNext();
+      }, 900);
+
       video.currentTime = targetTime;
     };
 
@@ -146,9 +188,17 @@ export async function extractTimelineFrames(
     };
 
     video.onseeked = () => {
+      if (seekTimeout !== null) {
+        window.clearTimeout(seekTimeout);
+        seekTimeout = null;
+      }
+      if (shouldAbort?.()) {
+        finish();
+        return;
+      }
       try {
         ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-        frames.push(canvas.toDataURL('image/jpeg', 0.6));
+        frames.push(canvas.toDataURL('image/jpeg', 0.72));
       } catch {
         // Ignore frame capture errors
       }
@@ -156,8 +206,16 @@ export async function extractTimelineFrames(
       captureNext();
     };
 
-    video.onerror = () => resolve(frames);
+    video.onerror = () => finish();
   });
+}
+
+export async function extractTimelineFrames(
+  objectUrl: string,
+  durationSec: number,
+  frameCount = 12
+): Promise<string[]> {
+  return extractTimelineFramesWindow(objectUrl, 0, Math.max(0.1, durationSec), frameCount);
 }
 
 export function getSupportedRecorderMimeType(): string {
