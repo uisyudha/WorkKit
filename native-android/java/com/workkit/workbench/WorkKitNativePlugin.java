@@ -6,7 +6,12 @@ import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.res.AssetFileDescriptor;
 import android.database.Cursor;
+import android.graphics.Bitmap;
+import android.media.MediaExtractor;
+import android.media.MediaFormat;
+import android.media.MediaMetadataRetriever;
 import android.net.Uri;
 import android.os.Build;
 import android.provider.OpenableColumns;
@@ -25,6 +30,7 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
@@ -37,6 +43,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -522,17 +529,12 @@ public class WorkKitNativePlugin extends Plugin {
                         mimeType = "video/mp4";
                     }
 
-                    String safeName = displayName.replaceAll("[^a-zA-Z0-9._-]", "_");
+                    String safeName = ensureVideoExtension(displayName.replaceAll("[^a-zA-Z0-9._-]", "_"), mimeType);
                     File outFile = new File(workDir, System.currentTimeMillis() + "_" + safeName);
-                    try (InputStream in = resolver.openInputStream(uri);
-                         OutputStream out = new FileOutputStream(outFile)) {
-                        if (in != null) {
-                            byte[] buffer = new byte[524288];
-                            int len;
-                            while ((len = in.read(buffer)) != -1) {
-                                out.write(buffer, 0, len);
-                            }
-                        }
+                    long copiedBytes = copyUriToFile(resolver, uri, outFile);
+                    if (copiedBytes <= 0L || !outFile.exists() || outFile.length() <= 0L) {
+                        if (outFile.exists()) outFile.delete();
+                        throw new IllegalStateException("File video kosong atau tidak dapat dibaca: " + displayName);
                     }
 
                     JSObject fileObj = new JSObject();
@@ -540,6 +542,7 @@ public class WorkKitNativePlugin extends Plugin {
                     fileObj.put("path", outFile.getAbsolutePath());
                     fileObj.put("size", outFile.length());
                     fileObj.put("mimeType", mimeType);
+                    probeLocalVideoMetadata(outFile, displayName, mimeType, fileObj);
                     filesArr.put(fileObj);
                 }
 
@@ -551,6 +554,177 @@ public class WorkKitNativePlugin extends Plugin {
                 call.reject(err.getMessage() != null ? err.getMessage() : "Failed to read selected file");
             }
         });
+    }
+
+    private static String ensureVideoExtension(String safeName, String mimeType) {
+        String lower = safeName.toLowerCase(Locale.US);
+        if (
+            lower.endsWith(".mp4") ||
+            lower.endsWith(".mkv") ||
+            lower.endsWith(".webm") ||
+            lower.endsWith(".mov") ||
+            lower.endsWith(".m4v") ||
+            lower.endsWith(".avi") ||
+            lower.endsWith(".3gp")
+        ) {
+            return safeName;
+        }
+        String mime = mimeType != null ? mimeType.toLowerCase(Locale.US) : "";
+        if (mime.contains("webm")) return safeName + ".webm";
+        if (mime.contains("matroska")) return safeName + ".mkv";
+        if (mime.contains("quicktime")) return safeName + ".mov";
+        return safeName + ".mp4";
+    }
+
+    private static long copyUriToFile(ContentResolver resolver, Uri uri, File outFile) throws Exception {
+        InputStream in = null;
+        AssetFileDescriptor afd = null;
+        try {
+            in = resolver.openInputStream(uri);
+            if (in == null) {
+                afd = resolver.openAssetFileDescriptor(uri, "r");
+                if (afd != null) {
+                    in = afd.createInputStream();
+                }
+            }
+            if (in == null) {
+                throw new IllegalStateException("Tidak dapat membuka stream file dari URI.");
+            }
+            long total = 0L;
+            try (OutputStream out = new FileOutputStream(outFile)) {
+                byte[] buffer = new byte[524288];
+                int len;
+                while ((len = in.read(buffer)) != -1) {
+                    if (len > 0) {
+                        out.write(buffer, 0, len);
+                        total += len;
+                    }
+                }
+                out.flush();
+            }
+            return total;
+        } finally {
+            if (in != null) {
+                try {
+                    in.close();
+                } catch (Throwable ignored) {
+                }
+            }
+            if (afd != null) {
+                try {
+                    afd.close();
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+    }
+
+    private static void probeLocalVideoMetadata(File file, String displayName, String mimeType, JSObject outObj) {
+        int displayWidth = 0;
+        int displayHeight = 0;
+        long durMs = 0L;
+        String thumbnailDataUrl = null;
+        String codecLabel = null;
+
+        MediaMetadataRetriever mmr = new MediaMetadataRetriever();
+        try {
+            mmr.setDataSource(file.getAbsolutePath());
+            String durStr = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
+            if (durStr != null) {
+                durMs = Long.parseLong(durStr);
+            }
+            String wStr = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH);
+            String hStr = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT);
+            String rotStr = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION);
+            int rawW = wStr != null ? Integer.parseInt(wStr) : 0;
+            int rawH = hStr != null ? Integer.parseInt(hStr) : 0;
+            int rot = rotStr != null ? Integer.parseInt(rotStr) : 0;
+            if (rot == 90 || rot == 270) {
+                displayWidth = rawH;
+                displayHeight = rawW;
+            } else {
+                displayWidth = rawW;
+                displayHeight = rawH;
+            }
+
+            long frameTimeUs = durMs > 1000L ? Math.min(durMs * 400L, 1_500_000L) : 0L;
+            Bitmap frame = mmr.getFrameAtTime(frameTimeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+            if (frame == null) {
+                frame = mmr.getFrameAtTime(-1L);
+            }
+            if (frame != null) {
+                int fw = Math.max(1, frame.getWidth());
+                int fh = Math.max(1, frame.getHeight());
+                float scale = Math.min(160f / fw, 160f / fh);
+                Bitmap scaled = frame;
+                if (scale < 1f) {
+                    int sw = Math.max(2, Math.round(fw * scale));
+                    int sh = Math.max(2, Math.round(fh * scale));
+                    scaled = Bitmap.createScaledBitmap(frame, sw, sh, true);
+                }
+                ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                scaled.compress(Bitmap.CompressFormat.JPEG, 68, baos);
+                byte[] jpeg = baos.toByteArray();
+                if (jpeg.length > 0) {
+                    thumbnailDataUrl = "data:image/jpeg;base64," + Base64.encodeToString(jpeg, Base64.NO_WRAP);
+                }
+                if (scaled != frame) {
+                    scaled.recycle();
+                }
+                frame.recycle();
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            try {
+                mmr.release();
+            } catch (Throwable ignored) {
+            }
+        }
+
+        MediaExtractor extractor = new MediaExtractor();
+        try {
+            extractor.setDataSource(file.getAbsolutePath());
+            int count = extractor.getTrackCount();
+            for (int i = 0; i < count; i++) {
+                MediaFormat format = extractor.getTrackFormat(i);
+                String trackMime = format.getString(MediaFormat.KEY_MIME);
+                if (trackMime != null && trackMime.startsWith("video/")) {
+                    String lower = trackMime.toLowerCase(Locale.US);
+                    if (lower.contains("hevc") || lower.contains("h265")) {
+                        codecLabel = "H.265 (HEVC)";
+                    } else if (lower.contains("avc") || lower.contains("h264")) {
+                        codecLabel = "H.264 (AVC)";
+                    } else if (lower.contains("vp9")) {
+                        codecLabel = "VP9";
+                    } else if (lower.contains("vp8")) {
+                        codecLabel = "VP8";
+                    } else if (lower.contains("av01") || lower.contains("av1")) {
+                        codecLabel = "AV1";
+                    }
+                    break;
+                }
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            try {
+                extractor.release();
+            } catch (Throwable ignored) {
+            }
+        }
+
+        if (displayWidth > 0 && displayHeight > 0) {
+            outObj.put("width", displayWidth);
+            outObj.put("height", displayHeight);
+        }
+        if (durMs > 0L) {
+            outObj.put("durationSec", durMs / 1000.0);
+        }
+        if (codecLabel != null) {
+            outObj.put("codecLabel", codecLabel);
+        }
+        if (thumbnailDataUrl != null) {
+            outObj.put("thumbnailDataUrl", thumbnailDataUrl);
+        }
     }
 
     private String resolveDisplayName(ContentResolver resolver, Uri uri) {

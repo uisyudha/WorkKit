@@ -16,13 +16,13 @@ import {
   extractTimelineFramesWindow,
   formatBytes,
   readVideoMetadata,
-  readVideoMetadataFromSource,
 } from '../utils/media';
 import {
   isNativeBridgeAvailable,
   NativePickedFile,
   pickNativeFilesMetadata,
   pickNativeGalleryMetadata,
+  resolveNativePickedVideoMetadata,
 } from '../utils/nativeBridge';
 
 export interface EditorExportParams {
@@ -471,13 +471,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
     const loaded: VideoMetadata[] = [];
     for (const item of picked) {
       try {
-        const meta = await readVideoMetadataFromSource({
-          objectUrl: item.objectUrl,
-          name: item.name,
-          sizeBytes: item.size,
-          mimeType: item.mimeType,
-          nativePath: item.path,
-        });
+        const meta = await resolveNativePickedVideoMetadata(item);
         loaded.push(meta);
       } catch (err) {
         onAddLog('Editor', `Skipped ${item.name}: ${err instanceof Error ? err.message : 'invalid'}`, 'warning');

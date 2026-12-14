@@ -251,12 +251,12 @@ public class WorkKitForegroundService extends Service {
     public static File getWorkSubdir(Context ctx, String folderName) {
         File base = null;
         try {
-            base = ctx.getNoBackupFilesDir();
+            base = ctx.getFilesDir();
         } catch (Throwable ignored) {
         }
         if (base == null) {
             try {
-                base = ctx.getFilesDir();
+                base = ctx.getNoBackupFilesDir();
             } catch (Throwable ignored) {
             }
         }

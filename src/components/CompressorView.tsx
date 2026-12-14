@@ -13,12 +13,12 @@ import {
 import {
   formatBytes,
   readVideoMetadata,
-  readVideoMetadataFromSource,
 } from '../utils/media';
 import {
   isNativeBridgeAvailable,
   pickNativeFilesMetadata,
   pickNativeGalleryMetadata,
+  resolveNativePickedVideoMetadata,
 } from '../utils/nativeBridge';
 
 interface CompressorViewProps {
@@ -161,13 +161,7 @@ export const CompressorView: React.FC<CompressorViewProps> = ({
       if (picked !== null) {
         const first = picked[0];
         if (first) {
-          const meta = await readVideoMetadataFromSource({
-            objectUrl: first.objectUrl,
-            name: first.name,
-            sizeBytes: first.size,
-            mimeType: first.mimeType,
-            nativePath: first.path,
-          });
+          const meta = await resolveNativePickedVideoMetadata(first);
           applySelectedMetadata(meta);
         }
         return;
@@ -188,13 +182,7 @@ export const CompressorView: React.FC<CompressorViewProps> = ({
       if (picked !== null) {
         const first = picked[0];
         if (first) {
-          const meta = await readVideoMetadataFromSource({
-            objectUrl: first.objectUrl,
-            name: first.name,
-            sizeBytes: first.size,
-            mimeType: first.mimeType,
-            nativePath: first.path,
-          });
+          const meta = await resolveNativePickedVideoMetadata(first);
           applySelectedMetadata(meta);
         }
         return;

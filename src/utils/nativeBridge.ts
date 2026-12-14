@@ -1,4 +1,6 @@
 import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
+import type { VideoMetadata } from '../types';
+import { inferCodecLabelFromMeta, readVideoMetadataFromSource } from './media';
 
 export interface NativeFormatOption {
   id: string;
@@ -56,6 +58,11 @@ export interface NativePickedFile {
   path: string;
   size: number;
   mimeType: string;
+  width?: number;
+  height?: number;
+  durationSec?: number;
+  codecLabel?: string;
+  thumbnailDataUrl?: string;
 }
 
 export interface WorkKitNativePlugin {
@@ -188,6 +195,39 @@ export async function pickNativeGalleryMetadata(
     ...item,
     objectUrl: Capacitor.convertFileSrc(item.path),
   }));
+}
+
+export async function resolveNativePickedVideoMetadata(
+  item: NativePickedFile & { objectUrl: string }
+): Promise<VideoMetadata> {
+  if (
+    typeof item.width === 'number' &&
+    item.width > 0 &&
+    typeof item.height === 'number' &&
+    item.height > 0 &&
+    typeof item.durationSec === 'number' &&
+    item.durationSec > 0
+  ) {
+    return {
+      nativePath: item.path,
+      objectUrl: item.objectUrl,
+      name: item.name,
+      sizeBytes: item.size,
+      width: item.width,
+      height: item.height,
+      durationSec: item.durationSec,
+      codecLabel: item.codecLabel || inferCodecLabelFromMeta(item.mimeType, item.name),
+      thumbnailUrl: item.thumbnailDataUrl || undefined,
+    };
+  }
+
+  return readVideoMetadataFromSource({
+    objectUrl: item.objectUrl,
+    name: item.name,
+    sizeBytes: item.size,
+    mimeType: item.mimeType,
+    nativePath: item.path,
+  });
 }
 
 export async function pickNativeFilesAsWebFiles(multiple = false): Promise<File[] | null> {

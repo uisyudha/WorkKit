@@ -44,12 +44,28 @@ export async function readVideoMetadataFromSource(source: {
 }): Promise<VideoMetadata> {
   return new Promise((resolve, reject) => {
     const video = document.createElement('video');
-    video.preload = 'auto';
+    video.preload = 'metadata';
     video.muted = true;
+    video.playsInline = true;
     video.src = source.objectUrl;
 
     let resolved = false;
+    let metadataReady = false;
+    let capturedWidth = 0;
+    let capturedHeight = 0;
+    let capturedDuration = 0;
+    let frameWaitTimer: number | null = null;
+    let overallTimeout: number | null = null;
+
     const cleanup = () => {
+      if (frameWaitTimer !== null) {
+        window.clearTimeout(frameWaitTimer);
+        frameWaitTimer = null;
+      }
+      if (overallTimeout !== null) {
+        window.clearTimeout(overallTimeout);
+        overallTimeout = null;
+      }
       video.onloadeddata = null;
       video.onloadedmetadata = null;
       video.onerror = null;
@@ -65,15 +81,18 @@ export async function readVideoMetadataFromSource(source: {
     const finish = (thumbnailUrl?: string) => {
       if (resolved) return;
       resolved = true;
+      const w = video.videoWidth || capturedWidth || 1280;
+      const h = video.videoHeight || capturedHeight || 720;
+      const rawDur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : capturedDuration;
       const meta: VideoMetadata = {
         file: source.file,
         nativePath: source.nativePath,
         objectUrl: source.objectUrl,
         name: source.name,
         sizeBytes: source.sizeBytes,
-        width: video.videoWidth || 1280,
-        height: video.videoHeight || 720,
-        durationSec: Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 10,
+        width: w,
+        height: h,
+        durationSec: rawDur > 0 ? rawDur : 10,
         codecLabel: inferCodecLabelFromMeta(source.mimeType, source.name),
         thumbnailUrl,
       };
@@ -81,7 +100,22 @@ export async function readVideoMetadataFromSource(source: {
       resolve(meta);
     };
 
+    overallTimeout = window.setTimeout(() => {
+      if (resolved) return;
+      if (metadataReady || (video.videoWidth > 0 && video.videoHeight > 0)) {
+        finish(undefined);
+      } else {
+        resolved = true;
+        cleanup();
+        if (source.file) {
+          URL.revokeObjectURL(source.objectUrl);
+        }
+        reject(new Error('Could not read video metadata. Ensure the file is a valid playable video.'));
+      }
+    }, 12_000);
+
     video.onloadeddata = () => {
+      if (resolved) return;
       try {
         const canvas = document.createElement('canvas');
         canvas.width = 160;
@@ -99,10 +133,23 @@ export async function readVideoMetadataFromSource(source: {
     };
 
     video.onloadedmetadata = () => {
-      setTimeout(() => finish(undefined), 350);
+      if (resolved) return;
+      metadataReady = true;
+      if (video.videoWidth > 0) capturedWidth = video.videoWidth;
+      if (video.videoHeight > 0) capturedHeight = video.videoHeight;
+      if (Number.isFinite(video.duration) && video.duration > 0) {
+        capturedDuration = video.duration;
+      }
+      frameWaitTimer = window.setTimeout(() => finish(undefined), 500);
     };
 
     video.onerror = () => {
+      if (resolved) return;
+      if (metadataReady && (capturedWidth > 0 || capturedDuration > 0)) {
+        finish(undefined);
+        return;
+      }
+      resolved = true;
       cleanup();
       if (source.file) {
         URL.revokeObjectURL(source.objectUrl);
