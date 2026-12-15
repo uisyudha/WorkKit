@@ -99,6 +99,11 @@ def _safe_filename(title: str) -> str:
     return (safe or "workkit_media")[:60]
 
 
+def _is_youtube_url(url: str) -> bool:
+    low = (url or "").lower()
+    return "youtube.com/" in low or "youtu.be/" in low or "youtube-nocookie.com/" in low
+
+
 def _max_height_from_quality(quality: str) -> int:
     q = (quality or "").lower()
     if "2160" in q or "4k" in q:
@@ -122,11 +127,12 @@ def _format_selector(mode: str, quality: str, preferred_format_id: str = "", str
     if mode == "mp3":
         if preferred_format_id:
             return (
-                f"{preferred_format_id}[acodec?!=none][vcodec=none]/"
-                f"{preferred_format_id}[acodec?!=none]/"
-                "bestaudio[ext=m4a]/bestaudio[ext=mp3]/bestaudio/best[acodec?!=none]"
+                f"{preferred_format_id}[acodec!=?none][vcodec=none]/"
+                f"{preferred_format_id}[acodec!=?none]/"
+                f"{preferred_format_id}/"
+                "bestaudio[ext=m4a]/bestaudio[ext=mp3]/bestaudio/best[acodec!=?none]/best"
             )
-        return "bestaudio[ext=m4a]/bestaudio[ext=mp3]/bestaudio/best[acodec?!=none]"
+        return "bestaudio[ext=m4a]/bestaudio[ext=mp3]/bestaudio/best[acodec!=?none]/best"
 
     max_h = _max_height_from_quality(quality)
     min_h = max(100, int(max_h * 0.85)) if strict_height else 0
@@ -135,22 +141,28 @@ def _format_selector(mode: str, quality: str, preferred_format_id: str = "", str
         parts = []
         if preferred_format_id:
             parts.append(f"{preferred_format_id}[acodec!=none][vcodec!=none]")
-            parts.append(f"{preferred_format_id}[acodec?!=none][vcodec?!=none]")
+            parts.append(f"{preferred_format_id}[acodec!=?none][vcodec!=?none]")
+            parts.append(f"{preferred_format_id}")
         parts.extend([
             f"best[height>={min_h}][height<={max_h}][ext=mp4][acodec!=none][vcodec!=none]",
-            f"best[height>={min_h}][height<={max_h}][ext=mp4][acodec?!=none][vcodec?!=none]",
+            f"best[height>={min_h}][height<={max_h}][ext=mp4][acodec!=?none][vcodec!=?none]",
             f"best[height>={min_h}][height<={max_h}][acodec!=none][vcodec!=none]",
-            f"best[height>={min_h}][height<={max_h}][acodec?!=none][vcodec?!=none]",
+            f"best[height>={min_h}][height<={max_h}][acodec!=?none][vcodec!=?none]",
+            f"best[height>={min_h}][height<={max_h}][ext=mp4]",
+            f"best[height>={min_h}][height<={max_h}]",
         ])
         return "/".join(parts)
 
     return (
         f"best[height<={max_h}][ext=mp4][acodec!=none][vcodec!=none]/"
         f"best[ext=mp4][acodec!=none][vcodec!=none]/"
-        f"best[height<={max_h}][ext=mp4][acodec?!=none][vcodec?!=none]/"
-        f"best[ext=mp4][acodec?!=none][vcodec?!=none]/"
-        f"best[height<={max_h}][acodec?!=none][vcodec?!=none]/"
-        "best[acodec?!=none][vcodec?!=none]"
+        f"best[height<={max_h}][ext=mp4][acodec!=?none][vcodec!=?none]/"
+        f"best[ext=mp4][acodec!=?none][vcodec!=?none]/"
+        f"best[height<={max_h}][acodec!=?none][vcodec!=?none]/"
+        f"best[height<={max_h}][ext=mp4]/"
+        f"best[height<={max_h}]/"
+        f"best[acodec!=?none][vcodec!=?none]/"
+        "best"
     )
 
 
@@ -373,13 +385,14 @@ def _build_format_options(all_formats: list, duration_sec) -> list:
 
 
 def _collect_direct_candidates(url: str, mode: str, quality: str, preferred_format_id: str = "", max_profiles: int = 8) -> list:
-    """Collect distinct direct HTTPS progressive & DASH pairs across multiple YouTube clients."""
+    """Collect distinct direct HTTPS progressive & DASH pairs across YouTube clients or single generic extraction."""
     max_h = _max_height_from_quality(quality)
     min_h = max(100, int(max_h * 0.85))
     candidates = []
     seen_urls = set()
+    profiles = _YT_CLIENT_PROFILES[:max_profiles] if _is_youtube_url(url) else [{}]
 
-    for ex_args in _YT_CLIENT_PROFILES[:max_profiles]:
+    for ex_args in profiles:
         opts = {
             "quiet": True,
             "no_warnings": True,
@@ -451,12 +464,30 @@ def _collect_direct_candidates(url: str, mode: str, quality: str, preferred_form
                         break
                     continue
 
-                prog_fmts = [
-                    f for f in formats
-                    if _is_direct_https_format(f)
-                    and (f.get("vcodec") or "none") != "none"
-                    and (f.get("acodec") or "none") != "none"
-                ]
+                def _is_prog_video(fmt):
+                    if not _is_direct_https_format(fmt):
+                        return False
+                    vc = (fmt.get("vcodec") or "").lower()
+                    ac = (fmt.get("acodec") or "").lower()
+                    if vc == "none":
+                        return False
+                    if is_youtube:
+                        return vc not in ("", "none") and ac not in ("", "none")
+                    if ac == "none":
+                        return False
+                    return vc != "none" or (fmt.get("ext") or "").lower() in ("mp4", "mov", "m4v", "webm")
+
+                prog_fmts = [f for f in formats if _is_prog_video(f)]
+                prog_fmts.sort(
+                    key=lambda x: (
+                        1 if preferred_format_id and str(x.get("format_id") or "") == preferred_format_id else 0,
+                        1 if x.get("ext") == "mp4" else 0,
+                        1 if min_h <= int(x.get("height") or 0) <= max_h else 0,
+                        int(x.get("height") or 0) if int(x.get("height") or 0) <= max_h else -int(x.get("height") or 0),
+                        x.get("tbr") or 0,
+                    ),
+                    reverse=True,
+                )
 
                 exact_prog = [pf for pf in prog_fmts if min_h <= int(pf.get("height") or 0) <= max_h]
                 other_prog = [pf for pf in prog_fmts if pf not in exact_prog]
@@ -528,14 +559,77 @@ def _collect_direct_candidates(url: str, mode: str, quality: str, preferred_form
     return candidates
 
 
+def _collect_hls_candidates(url: str, mode: str, quality: str, preferred_format_id: str = "") -> list:
+    if mode == "mp3":
+        return []
+    max_h = _max_height_from_quality(quality)
+    candidates = []
+    opts = {
+        "quiet": True,
+        "no_warnings": True,
+        "noplaylist": True,
+        "skip_download": True,
+        "cachedir": False,
+        "socket_timeout": 15,
+    }
+    try:
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            info = ydl.extract_info(url, download=False)
+            if not info:
+                return []
+            formats = info.get("formats") or []
+            base_headers = info.get("http_headers") or {}
+            title = info.get("title") or "WorkKit Media"
+            vid_id = info.get("id") or "media"
+            safe_title = _safe_filename(title)
+            duration_sec = float(info.get("duration") or 0)
+
+            hls_fmts = [
+                f for f in formats
+                if (f.get("url") or "").startswith("http")
+                and ("m3u8" in (f.get("protocol") or "").lower() or ".m3u8" in (f.get("url") or "").lower())
+                and (f.get("vcodec") or "none").lower() != "none"
+            ]
+            hls_fmts.sort(
+                key=lambda x: (
+                    1 if preferred_format_id and str(x.get("format_id") or "") == preferred_format_id else 0,
+                    1 if int(x.get("height") or 0) <= max_h else 0,
+                    int(x.get("height") or 0) if int(x.get("height") or 0) <= max_h else -int(x.get("height") or 0),
+                    x.get("tbr") or 0,
+                ),
+                reverse=True,
+            )
+            seen = set()
+            for hf in hls_fmts[:2]:
+                u = hf.get("url")
+                if not u or u in seen:
+                    continue
+                seen.add(u)
+                filename = f"{safe_title}_{vid_id}.mp4"
+                candidates.append({
+                    "type": "hls_ffmpeg",
+                    "formatId": str(hf.get("format_id") or ""),
+                    "streamUrl": u,
+                    "headers": hf.get("http_headers") or base_headers,
+                    "filename": filename,
+                    "title": title,
+                    "mimeType": "video/mp4",
+                    "durationSec": duration_sec,
+                })
+    except Exception:
+        pass
+    return candidates
+
+
 def inspect_url(url: str, js_bridge=None) -> str:
     prev_js = _set_active_js_evaluator(js_bridge)
     last_err = "No media metadata found"
     merged_info = None
     all_formats = []
+    profiles = _YT_CLIENT_PROFILES[:8] if _is_youtube_url(url) else [{}]
 
     try:
-        for ex_args in _YT_CLIENT_PROFILES[:8]:
+        for ex_args in profiles:
             opts = {
                 "quiet": True,
                 "no_warnings": True,
@@ -716,8 +810,10 @@ def download_media(
         strict_fmt = _format_selector(mode, quality, preferred_format_id, strict_height=True)
         max_h = _max_height_from_quality(quality)
         last_error = "Extraction failed"
+        is_yt_url = _is_youtube_url(url)
+        profiles = _YT_CLIENT_PROFILES if is_yt_url else [{}]
 
-        for ex_args in _YT_CLIENT_PROFILES:
+        for ex_args in profiles:
             if _is_cancelled():
                 return json.dumps({"ok": False, "cancelled": True, "error": "Dibatalkan oleh pengguna"})
             stage_offset[0] = 0
@@ -731,6 +827,7 @@ def download_media(
                 "buffersize": 131072,
                 "http_chunk_size": 2097152,
                 "concurrent_fragment_downloads": 4,
+                "hls_prefer_native": True,
                 "format": strict_fmt,
                 "restrictfilenames": True,
                 "retries": 2,
@@ -852,7 +949,8 @@ def download_media(
 
         if mode != "mp3":
             relaxed_fmt = _format_selector(mode, quality, "", strict_height=False)
-            for ex_args in _YT_CLIENT_PROFILES[:4]:
+            relaxed_profiles = _YT_CLIENT_PROFILES[:4] if is_yt_url else [{}]
+            for ex_args in relaxed_profiles:
                 if _is_cancelled():
                     return json.dumps({"ok": False, "cancelled": True, "error": "Dibatalkan oleh pengguna"})
                 stage_offset[0] = 0
@@ -866,6 +964,7 @@ def download_media(
                     "buffersize": 131072,
                     "http_chunk_size": 2097152,
                     "concurrent_fragment_downloads": 4,
+                    "hls_prefer_native": True,
                     "format": relaxed_fmt,
                     "restrictfilenames": True,
                     "retries": 2,
@@ -900,6 +999,8 @@ def download_media(
             return json.dumps({"ok": False, "cancelled": True, "error": "Dibatalkan oleh pengguna"})
 
         candidates = _collect_direct_candidates(url, mode, quality, preferred_format_id)
+        if not candidates and mode != "mp3":
+            candidates = _collect_hls_candidates(url, mode, quality, preferred_format_id)
         payload = {"ok": False, "error": last_error}
         if candidates:
             payload["fallbackCandidates"] = candidates

@@ -24,6 +24,10 @@ All notable changes to **WorkKit / WorkBench** are documented in this file.
   - Switched primary staging root from `getNoBackupFilesDir()` to standard Capacitor `getFilesDir()` with lowercase extension normalization so `_capacitor_file_` requests always serve cleanly to WebView, ensured staged filenames retain valid video extensions (`ensureVideoExtension`), and added resilient `openInputStream` + `openAssetFileDescriptor` fallback + non-empty byte verification (`copyUriToFile`).
   - Implemented 3-tier native video metadata probing directly in Java (`MediaMetadataRetriever` with `FileDescriptor` fallback -> `MediaExtractor` dimensions/rotation/duration -> `FFprobeKit.getMediaInformation` for MKV/HEVC/VP9/AV1) plus explicit `@PluginMethod probeVideoMetadata` and upgraded `probeClipSpec` in `WorkKitForegroundService` (`TextUtils.join` for API 24 compatibility), so Compressor & Editor load videos immediately without blocking on HTML5 `<video>` decode.
   - Hardened `readVideoMetadataFromSource` fallback (binding event listeners before `video.src`/`load()`, `preload="metadata"`, `playsInline`, `12s` safety timeout, `mediaCode` + `probeError` diagnostics) and surfaced clip load errors inside `EditorView`.
+- **VideoGrab Non-YouTube `yt-dlp` Filter Error (`acodec?!=none`), Stall & HLS MP4 Fix (`videograb_extractor.py`, `WorkKitForegroundService`)**:
+  - Replaced invalid `?!=` format filter operators with valid `yt-dlp` `!=?` syntax (`[acodec!=?none][vcodec!=?none]`) plus HLS-safe format fallbacks, resolving `Invalid filter specification 'acodec?!=none'`.
+  - Scoped `_YT_CLIENT_PROFILES` extraction loops strictly to YouTube URLs so non-YouTube pages (e.g., Pornhub, Vimeo, Instagram) execute a single pass instead of 28 redundant client scrapes during `"Menyiapkan stream..."`.
+  - Enabled `hls_prefer_native` with post-download `FFmpegKit` MPEG-TS -> ISO-BMFF MP4 container remuxing (`ensurePlayableMp4Container`) and an `hls_ffmpeg` direct `FFmpegKit` HLS fallback downloader for `.m3u8` streams.
 
 ## [1.1.9] - 2026-12-13
 
