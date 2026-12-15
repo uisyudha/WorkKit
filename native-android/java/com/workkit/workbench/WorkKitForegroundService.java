@@ -25,6 +25,7 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.provider.MediaStore;
+import android.text.TextUtils;
 import androidx.annotation.NonNull;
 import androidx.core.app.NotificationCompat;
 import androidx.media3.common.Effect;
@@ -50,11 +51,15 @@ import androidx.media3.transformer.VideoEncoderSettings;
 import com.arthenica.ffmpegkit.FFmpegKit;
 import com.arthenica.ffmpegkit.FFmpegSession;
 import com.arthenica.ffmpegkit.FFmpegSessionCompleteCallback;
+import com.arthenica.ffmpegkit.FFprobeKit;
 import com.arthenica.ffmpegkit.Log;
 import com.arthenica.ffmpegkit.LogCallback;
+import com.arthenica.ffmpegkit.MediaInformation;
+import com.arthenica.ffmpegkit.MediaInformationSession;
 import com.arthenica.ffmpegkit.ReturnCode;
 import com.arthenica.ffmpegkit.Statistics;
 import com.arthenica.ffmpegkit.StatisticsCallback;
+import com.arthenica.ffmpegkit.StreamInformation;
 import com.google.common.collect.ImmutableList;
 import com.chaquo.python.PyObject;
 import com.chaquo.python.Python;
@@ -1523,23 +1528,43 @@ public class WorkKitForegroundService extends Service {
 
         MediaMetadataRetriever mmr = new MediaMetadataRetriever();
         try {
-            mmr.setDataSource(path);
-            String durStr = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
-            if (durStr != null) {
-                fileDurMs = Long.parseLong(durStr);
+            boolean mmrSet = false;
+            try {
+                mmr.setDataSource(path);
+                mmrSet = true;
+            } catch (Throwable pathErr) {
+                try (FileInputStream fis = new FileInputStream(f)) {
+                    mmr.setDataSource(fis.getFD());
+                    mmrSet = true;
+                } catch (Throwable ignored) {
+                }
             }
-            String wStr = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH);
-            String hStr = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT);
-            String rotStr = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION);
-            int rawW = wStr != null ? Integer.parseInt(wStr) : 0;
-            int rawH = hStr != null ? Integer.parseInt(hStr) : 0;
-            int rot = rotStr != null ? Integer.parseInt(rotStr) : 0;
-            if (rot == 90 || rot == 270) {
-                displayWidth = rawH;
-                displayHeight = rawW;
-            } else {
-                displayWidth = rawW;
-                displayHeight = rawH;
+            if (mmrSet) {
+                String durStr = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
+                if (durStr != null && !durStr.trim().isEmpty()) {
+                    try {
+                        fileDurMs = Long.parseLong(durStr.trim());
+                    } catch (Throwable ignored) {
+                    }
+                }
+                try {
+                    String wStr = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH);
+                    String hStr = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT);
+                    String rotStr = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION);
+                    int rawW = wStr != null ? Integer.parseInt(wStr.trim()) : 0;
+                    int rawH = hStr != null ? Integer.parseInt(hStr.trim()) : 0;
+                    int rot = rotStr != null ? Integer.parseInt(rotStr.trim()) : 0;
+                    if (rawW > 0 && rawH > 0) {
+                        if (rot == 90 || rot == 270) {
+                            displayWidth = rawH;
+                            displayHeight = rawW;
+                        } else {
+                            displayWidth = rawW;
+                            displayHeight = rawH;
+                        }
+                    }
+                } catch (Throwable ignored) {
+                }
             }
         } catch (Throwable ignored) {
         } finally {
@@ -1551,29 +1576,65 @@ public class WorkKitForegroundService extends Service {
 
         MediaExtractor extractor = new MediaExtractor();
         try {
-            extractor.setDataSource(path);
-            int count = extractor.getTrackCount();
-            for (int i = 0; i < count; i++) {
-                MediaFormat format = extractor.getTrackFormat(i);
-                String mime = format.getString(MediaFormat.KEY_MIME);
-                if (mime == null) continue;
-                if (mime.startsWith("video/") && videoMime == null) {
-                    videoMime = mime;
-                    if (format.containsKey(MediaFormat.KEY_FRAME_RATE)) {
-                        try {
-                            int fpsInt = format.getInteger(MediaFormat.KEY_FRAME_RATE);
-                            if (fpsInt > 0) fps = (float) fpsInt;
-                        } catch (Throwable castErr) {
-                            try {
-                                float fpsFloat = format.getFloat(MediaFormat.KEY_FRAME_RATE);
-                                if (fpsFloat > 0f) fps = fpsFloat;
-                            } catch (Throwable ignored2) {
+            boolean extSet = false;
+            try {
+                extractor.setDataSource(path);
+                extSet = true;
+            } catch (Throwable pathErr) {
+                try (FileInputStream fis = new FileInputStream(f)) {
+                    extractor.setDataSource(fis.getFD());
+                    extSet = true;
+                } catch (Throwable ignored) {
+                }
+            }
+            if (extSet) {
+                int count = extractor.getTrackCount();
+                for (int i = 0; i < count; i++) {
+                    MediaFormat format = extractor.getTrackFormat(i);
+                    String mime = format.getString(MediaFormat.KEY_MIME);
+                    if (mime == null) continue;
+                    if (mime.startsWith("video/") && videoMime == null) {
+                        videoMime = mime;
+                        if ((displayWidth <= 0 || displayHeight <= 0)
+                            && format.containsKey(MediaFormat.KEY_WIDTH)
+                            && format.containsKey(MediaFormat.KEY_HEIGHT)) {
+                            int ew = format.getInteger(MediaFormat.KEY_WIDTH);
+                            int eh = format.getInteger(MediaFormat.KEY_HEIGHT);
+                            int rot = format.containsKey(MediaFormat.KEY_ROTATION)
+                                ? format.getInteger(MediaFormat.KEY_ROTATION)
+                                : 0;
+                            if (ew > 0 && eh > 0) {
+                                if (rot == 90 || rot == 270) {
+                                    displayWidth = eh;
+                                    displayHeight = ew;
+                                } else {
+                                    displayWidth = ew;
+                                    displayHeight = eh;
+                                }
                             }
                         }
+                        if (fileDurMs <= 0L && format.containsKey(MediaFormat.KEY_DURATION)) {
+                            long durUs = format.getLong(MediaFormat.KEY_DURATION);
+                            if (durUs > 0L) {
+                                fileDurMs = durUs / 1000L;
+                            }
+                        }
+                        if (format.containsKey(MediaFormat.KEY_FRAME_RATE)) {
+                            try {
+                                int fpsInt = format.getInteger(MediaFormat.KEY_FRAME_RATE);
+                                if (fpsInt > 0) fps = (float) fpsInt;
+                            } catch (Throwable castErr) {
+                                try {
+                                    float fpsFloat = format.getFloat(MediaFormat.KEY_FRAME_RATE);
+                                    if (fpsFloat > 0f) fps = fpsFloat;
+                                } catch (Throwable ignored2) {
+                                }
+                            }
+                        }
+                    } else if (mime.startsWith("audio/") && !hasAudio) {
+                        hasAudio = true;
+                        audioMime = mime;
                     }
-                } else if (mime.startsWith("audio/") && !hasAudio) {
-                    hasAudio = true;
-                    audioMime = mime;
                 }
             }
         } catch (Throwable ignored) {
@@ -1581,6 +1642,51 @@ public class WorkKitForegroundService extends Service {
         } finally {
             try {
                 extractor.release();
+            } catch (Throwable ignored) {
+            }
+        }
+
+        if (displayWidth <= 0 || displayHeight <= 0 || fileDurMs <= 0L || videoMime == null) {
+            try {
+                MediaInformationSession session = FFprobeKit.getMediaInformation(path);
+                MediaInformation info = session != null ? session.getMediaInformation() : null;
+                if (info != null) {
+                    if (fileDurMs <= 0L) {
+                        String durStr = info.getDuration();
+                        if (durStr != null && !durStr.trim().isEmpty()) {
+                            try {
+                                double sec = Double.parseDouble(durStr.trim());
+                                if (sec > 0.0) {
+                                    fileDurMs = Math.round(sec * 1000.0);
+                                }
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                    }
+                    List<StreamInformation> streams = info.getStreams();
+                    if (streams != null) {
+                        for (StreamInformation stream : streams) {
+                            if (stream == null) continue;
+                            String sType = stream.getType();
+                            if ("video".equalsIgnoreCase(sType) && videoMime == null) {
+                                videoMime = stream.getCodec();
+                                if (displayWidth <= 0 || displayHeight <= 0) {
+                                    Number wNum = stream.getWidth();
+                                    Number hNum = stream.getHeight();
+                                    int sw = wNum != null ? wNum.intValue() : 0;
+                                    int sh = hNum != null ? hNum.intValue() : 0;
+                                    if (sw > 0 && sh > 0) {
+                                        displayWidth = sw;
+                                        displayHeight = sh;
+                                    }
+                                }
+                            } else if ("audio".equalsIgnoreCase(sType) && !hasAudio) {
+                                hasAudio = true;
+                                audioMime = stream.getCodec();
+                            }
+                        }
+                    }
+                }
             } catch (Throwable ignored) {
             }
         }
@@ -2231,7 +2337,7 @@ public class WorkKitForegroundService extends Service {
                     }
                     if (!vfParts.isEmpty()) {
                         args.add("-vf");
-                        args.add(String.join(",", vfParts));
+                        args.add(TextUtils.join(",", vfParts));
                     }
                 } else {
                     if (outWidth <= 0 || outHeight <= 0) {
@@ -2288,7 +2394,7 @@ public class WorkKitForegroundService extends Service {
                             .append("[")
                             .append(i)
                             .append(":v]")
-                            .append(String.join(",", clipFilters))
+                            .append(TextUtils.join(",", clipFilters))
                             .append("[v")
                             .append(i)
                             .append("];");

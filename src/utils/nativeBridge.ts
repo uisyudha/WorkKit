@@ -63,6 +63,7 @@ export interface NativePickedFile {
   durationSec?: number;
   codecLabel?: string;
   thumbnailDataUrl?: string;
+  probeError?: string;
 }
 
 export interface WorkKitNativePlugin {
@@ -136,6 +137,7 @@ export interface WorkKitNativePlugin {
     cancelled: boolean;
     files: NativePickedFile[];
   }>;
+  probeVideoMetadata(options: { path: string }): Promise<NativePickedFile>;
   addListener(
     eventName: 'videograbProgress',
     listenerFunc: (event: {
@@ -200,33 +202,56 @@ export async function pickNativeGalleryMetadata(
 export async function resolveNativePickedVideoMetadata(
   item: NativePickedFile & { objectUrl: string }
 ): Promise<VideoMetadata> {
+  let candidate = item;
+
+  const hasValidNativeProbe = (c: NativePickedFile) =>
+    typeof c.width === 'number' &&
+    c.width > 0 &&
+    typeof c.height === 'number' &&
+    c.height > 0 &&
+    typeof c.durationSec === 'number' &&
+    c.durationSec > 0;
+
+  if (!hasValidNativeProbe(candidate) && candidate.path && isNativeBridgeAvailable()) {
+    try {
+      const reprobed = await WorkKitNative.probeVideoMetadata({ path: candidate.path });
+      candidate = {
+        ...candidate,
+        width: reprobed.width ?? candidate.width,
+        height: reprobed.height ?? candidate.height,
+        durationSec: reprobed.durationSec ?? candidate.durationSec,
+        codecLabel: reprobed.codecLabel ?? candidate.codecLabel,
+        thumbnailDataUrl: reprobed.thumbnailDataUrl ?? candidate.thumbnailDataUrl,
+        probeError: reprobed.probeError ?? candidate.probeError,
+      };
+    } catch {
+      // Fall through to WebView <video> fallback
+    }
+  }
+
   if (
-    typeof item.width === 'number' &&
-    item.width > 0 &&
-    typeof item.height === 'number' &&
-    item.height > 0 &&
-    typeof item.durationSec === 'number' &&
-    item.durationSec > 0
+    hasValidNativeProbe(candidate)
   ) {
     return {
-      nativePath: item.path,
-      objectUrl: item.objectUrl,
-      name: item.name,
-      sizeBytes: item.size,
-      width: item.width,
-      height: item.height,
-      durationSec: item.durationSec,
-      codecLabel: item.codecLabel || inferCodecLabelFromMeta(item.mimeType, item.name),
-      thumbnailUrl: item.thumbnailDataUrl || undefined,
+      nativePath: candidate.path,
+      objectUrl: candidate.objectUrl,
+      name: candidate.name,
+      sizeBytes: candidate.size,
+      width: candidate.width!,
+      height: candidate.height!,
+      durationSec: candidate.durationSec!,
+      codecLabel: candidate.codecLabel || inferCodecLabelFromMeta(candidate.mimeType, candidate.name),
+      thumbnailUrl: candidate.thumbnailDataUrl || undefined,
     };
   }
 
   return readVideoMetadataFromSource({
-    objectUrl: item.objectUrl,
-    name: item.name,
-    sizeBytes: item.size,
-    mimeType: item.mimeType,
-    nativePath: item.path,
+    objectUrl: candidate.objectUrl,
+    name: candidate.name,
+    sizeBytes: candidate.size,
+    mimeType: candidate.mimeType,
+    nativePath: candidate.path,
+    probeError: candidate.probeError,
   });
 }
 

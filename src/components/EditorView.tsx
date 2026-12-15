@@ -469,13 +469,21 @@ export const EditorView: React.FC<EditorViewProps> = ({
     if (picked.length === 0) return;
     setSession((prev) => ({ ...prev, outputUrl: null, savedPublicPath: null }));
     const loaded: VideoMetadata[] = [];
+    let firstError: string | null = null;
     for (const item of picked) {
       try {
         const meta = await resolveNativePickedVideoMetadata(item);
         loaded.push(meta);
       } catch (err) {
-        onAddLog('Editor', `Skipped ${item.name}: ${err instanceof Error ? err.message : 'invalid'}`, 'warning');
+        const msg = err instanceof Error ? err.message : 'invalid';
+        if (!firstError) {
+          firstError = msg;
+        }
+        onAddLog('Editor', `Skipped ${item.name}: ${msg}`, 'warning');
       }
+    }
+    if (loaded.length === 0 && firstError) {
+      setSession((prev) => ({ ...prev, errorMsg: firstError }));
     }
     appendLoadedClips(loaded);
   };

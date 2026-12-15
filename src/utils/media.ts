@@ -41,13 +41,13 @@ export async function readVideoMetadataFromSource(source: {
   mimeType: string;
   file?: File;
   nativePath?: string;
+  probeError?: string;
 }): Promise<VideoMetadata> {
   return new Promise((resolve, reject) => {
     const video = document.createElement('video');
     video.preload = 'metadata';
     video.muted = true;
     video.playsInline = true;
-    video.src = source.objectUrl;
 
     let resolved = false;
     let metadataReady = false;
@@ -78,6 +78,15 @@ export async function readVideoMetadataFromSource(source: {
       }
     };
 
+    const buildErrorMessage = (timedOut: boolean) => {
+      const parts: string[] = [];
+      if (timedOut) parts.push('timeout');
+      if (video.error?.code) parts.push(`mediaCode=${video.error.code}`);
+      if (source.probeError) parts.push(`native=${source.probeError}`);
+      const suffix = parts.length > 0 ? ` (${parts.join('; ')})` : '';
+      return `Could not read video metadata. Ensure the file is a valid playable video.${suffix}`;
+    };
+
     const finish = (thumbnailUrl?: string) => {
       if (resolved) return;
       resolved = true;
@@ -105,12 +114,13 @@ export async function readVideoMetadataFromSource(source: {
       if (metadataReady || (video.videoWidth > 0 && video.videoHeight > 0)) {
         finish(undefined);
       } else {
+        const msg = buildErrorMessage(true);
         resolved = true;
         cleanup();
         if (source.file) {
           URL.revokeObjectURL(source.objectUrl);
         }
-        reject(new Error('Could not read video metadata. Ensure the file is a valid playable video.'));
+        reject(new Error(msg));
       }
     }, 12_000);
 
@@ -149,13 +159,17 @@ export async function readVideoMetadataFromSource(source: {
         finish(undefined);
         return;
       }
+      const msg = buildErrorMessage(false);
       resolved = true;
       cleanup();
       if (source.file) {
         URL.revokeObjectURL(source.objectUrl);
       }
-      reject(new Error('Could not read video metadata. Ensure the file is a valid playable video.'));
+      reject(new Error(msg));
     };
+
+    video.src = source.objectUrl;
+    video.load();
   });
 }
 
