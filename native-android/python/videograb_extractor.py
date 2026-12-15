@@ -1,8 +1,12 @@
+import html as html_lib
 import json
 import mimetypes
 import os
+import re
 import threading
+import urllib.parse
 import certifi
+import requests
 import yt_dlp
 
 os.environ["SSL_CERT_FILE"] = certifi.where()
@@ -35,24 +39,35 @@ def _get_active_js_evaluator():
     return _DEFAULT_JS_EVALUATOR
 
 
+def _get_active_http_fetcher():
+    return getattr(_THREAD_JS_EVALUATOR, "http_fn", None)
+
+
 def _set_active_js_evaluator(bridge_obj):
     global _DEFAULT_JS_EVALUATOR
     prev_thread = getattr(_THREAD_JS_EVALUATOR, "fn", None)
+    prev_http = getattr(_THREAD_JS_EVALUATOR, "http_fn", None)
     with _JS_EVAL_LOCK:
         prev_default = _DEFAULT_JS_EVALUATOR
         fn = None
-        if bridge_obj is not None and hasattr(bridge_obj, "evalJs"):
-            fn = bridge_obj.evalJs
+        http_fn = None
+        if bridge_obj is not None:
+            if hasattr(bridge_obj, "evalJs"):
+                fn = bridge_obj.evalJs
+            if hasattr(bridge_obj, "fetchText"):
+                http_fn = bridge_obj.fetchText
         _THREAD_JS_EVALUATOR.fn = fn
+        _THREAD_JS_EVALUATOR.http_fn = http_fn
         if fn is not None:
             _DEFAULT_JS_EVALUATOR = fn
-    return prev_thread, prev_default
+    return prev_thread, prev_default, prev_http
 
 
 def _restore_active_js_evaluator(prev_state):
     global _DEFAULT_JS_EVALUATOR
-    prev_thread, prev_default = prev_state
+    prev_thread, prev_default, prev_http = prev_state
     _THREAD_JS_EVALUATOR.fn = prev_thread
+    _THREAD_JS_EVALUATOR.http_fn = prev_http
     with _JS_EVAL_LOCK:
         _DEFAULT_JS_EVALUATOR = prev_default
 
@@ -102,6 +117,426 @@ def _safe_filename(title: str) -> str:
 def _is_youtube_url(url: str) -> bool:
     low = (url or "").lower()
     return "youtube.com/" in low or "youtu.be/" in low or "youtube-nocookie.com/" in low
+
+
+_MISSAV_HOST_SUFFIXES = (
+    "missav.ws",
+    "missav.com",
+    "missav.ai",
+    "missav.live",
+    "missav.to",
+    "missav123.com",
+    "missav789.com",
+    "123av.com",
+    "123av.ws",
+    "njav.tv",
+    "supjav.com",
+)
+
+_DEFAULT_BROWSER_UA = (
+    "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+)
+
+
+def _is_missav_url(url: str) -> bool:
+    try:
+        host = (urllib.parse.urlparse(url or "").hostname or "").lower()
+        return any(host == dom or host.endswith("." + dom) for dom in _MISSAV_HOST_SUFFIXES)
+    except Exception:
+        return False
+
+
+def _origin_from_url(url: str) -> str:
+    try:
+        p = urllib.parse.urlparse(url)
+        if p.scheme and p.netloc:
+            return f"{p.scheme}://{p.netloc}"
+    except Exception:
+        pass
+    return ""
+
+
+def _read_js_quoted_string(src: str, start_idx: int):
+    if start_idx >= len(src) or src[start_idx] not in ("'", '"'):
+        return None, start_idx
+    quote = src[start_idx]
+    out = []
+    i = start_idx + 1
+    n = len(src)
+    while i < n:
+        ch = src[i]
+        if ch == "\\":
+            if i + 1 < n:
+                nxt = src[i + 1]
+                if nxt == "n":
+                    out.append("\n")
+                elif nxt == "r":
+                    out.append("\r")
+                elif nxt == "t":
+                    out.append("\t")
+                else:
+                    out.append(nxt)
+                i += 2
+                continue
+        if ch == quote:
+            return "".join(out), i + 1
+        out.append(ch)
+        i += 1
+    return None, start_idx
+
+
+def _encode_base_n(num: int, base: int) -> str:
+    alphabet = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    if num == 0:
+        return "0"
+    if base < 2 or base > len(alphabet):
+        return str(num)
+    digits = []
+    val = num
+    while val > 0:
+        digits.append(alphabet[val % base])
+        val //= base
+    return "".join(reversed(digits))
+
+
+def _unpack_dean_edwards(raw_html: str) -> str:
+    if not raw_html or "function(p,a,c,k,e," not in raw_html:
+        return ""
+    unpacked_chunks = []
+    for match in re.finditer(r"eval\s*\(\s*function\s*\(\s*p\s*,\s*a\s*,\s*c\s*,\s*k\s*,\s*e\s*,", raw_html):
+        pos = match.end()
+        body_start = raw_html.find("}(", pos)
+        if body_start < 0 or body_start - pos > 1200:
+            continue
+        cursor = body_start + 2
+        while cursor < len(raw_html) and raw_html[cursor].isspace():
+            cursor += 1
+        p_str, cursor = _read_js_quoted_string(raw_html, cursor)
+        if p_str is None:
+            continue
+        rest = raw_html[cursor : cursor + 160000]
+        m_args = re.match(r"\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*(['\"])", rest)
+        if not m_args:
+            continue
+        base_a = int(m_args.group(1))
+        count_c = int(m_args.group(2))
+        k_quote_idx = cursor + m_args.start(3)
+        k_str, _ = _read_js_quoted_string(raw_html, k_quote_idx)
+        if k_str is None:
+            continue
+        keys = k_str.split("|")
+        symtab = {}
+        for idx in range(min(count_c, max(len(keys), count_c))):
+            token = _encode_base_n(idx, base_a)
+            symtab[token] = keys[idx] if (idx < len(keys) and keys[idx]) else token
+        decoded = re.sub(r"\b[0-9A-Za-z]+\b", lambda m: symtab.get(m.group(0), m.group(0)), p_str)
+        if decoded:
+            unpacked_chunks.append(decoded)
+    return "\n".join(unpacked_chunks)
+
+
+def _is_cloudflare_challenge(html_text: str, status_code: int = 200) -> bool:
+    low = (html_text or "").lower()
+    if "<title>just a moment...</title>" in low or "cf-turnstile" in low or "challenges.cloudflare.com" in low:
+        return True
+    if status_code in (403, 503) and ("cloudflare" in low or "cf-ray" in low or "__cf_chl" in low):
+        return True
+    return False
+
+
+def _parse_iso_duration_sec(raw_dur) -> float:
+    if isinstance(raw_dur, (int, float)) and raw_dur > 0:
+        return float(raw_dur)
+    s = str(raw_dur or "").strip()
+    if not s:
+        return 0.0
+    if s.isdigit():
+        return float(int(s))
+    m = re.match(r"^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?$", s, re.IGNORECASE)
+    if m:
+        h = int(m.group(1) or 0)
+        mn = int(m.group(2) or 0)
+        sec = float(m.group(3) or 0)
+        return float(h * 3600 + mn * 60 + sec)
+    return 0.0
+
+
+def _infer_height_from_url_or_name(text: str) -> int:
+    low = (text or "").lower()
+    m_res = re.search(r"(\d{3,4})x(\d{3,4})", low)
+    if m_res:
+        return int(m_res.group(2))
+    for h in (2160, 1440, 1080, 720, 480, 360, 240, 144):
+        if f"{h}p" in low or f"/{h}/" in low or f"_{h}." in low:
+            return h
+    if "source1280" in low or "1280" in low:
+        return 720
+    if "source842" in low or "842" in low:
+        return 480
+    return 720
+
+
+def _http_get_text(target_url: str, headers: dict, timeout_sec: int = 12):
+    try:
+        resp = requests.get(target_url, headers=headers, timeout=timeout_sec, allow_redirects=True)
+        if resp.status_code < 400 and resp.text:
+            return resp.url or target_url, resp.text
+    except Exception:
+        pass
+
+    http_fetcher = _get_active_http_fetcher()
+    if http_fetcher is not None:
+        try:
+            raw = http_fetcher(target_url, json.dumps(headers or {}))
+            if raw:
+                parsed = json.loads(str(raw))
+                if parsed.get("ok") and parsed.get("body"):
+                    return parsed.get("finalUrl") or target_url, parsed.get("body")
+        except Exception:
+            pass
+    return None, ""
+
+
+def _fetch_m3u8_variants(m3u8_url: str, headers: dict):
+    try:
+        final_url, text = _http_get_text(m3u8_url, headers, timeout_sec=12)
+        if not text or "#EXTM3U" not in text:
+            return None, 0.0
+        lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+
+        variants = []
+        pending_attrs = None
+        for ln in lines:
+            if ln.startswith("#EXT-X-STREAM-INF:"):
+                pending_attrs = ln[len("#EXT-X-STREAM-INF:") :]
+                continue
+            if ln.startswith("#"):
+                continue
+            if pending_attrs is not None:
+                v_url = urllib.parse.urljoin(final_url, ln)
+                bw_m = re.search(r"BANDWIDTH=(\d+)", pending_attrs)
+                res_m = re.search(r"RESOLUTION=(\d+)x(\d+)", pending_attrs)
+                bw = int(bw_m.group(1)) if bw_m else 0
+                h = int(res_m.group(2)) if res_m else _infer_height_from_url_or_name(v_url)
+                variants.append({
+                    "url": v_url,
+                    "height": h,
+                    "bandwidth": bw,
+                    "tbr": round(bw / 1000.0, 1) if bw > 0 else 0,
+                })
+                pending_attrs = None
+
+        duration_sec = 0.0
+        if not variants:
+            # Media playlist directly
+            for m_inf in re.finditer(r"#EXTINF:([\d.]+)", text):
+                duration_sec += float(m_inf.group(1))
+            variants.append({
+                "url": final_url,
+                "height": _infer_height_from_url_or_name(final_url),
+                "bandwidth": 0,
+                "tbr": 0,
+            })
+        else:
+            variants.sort(key=lambda v: (v["height"], v["bandwidth"]), reverse=True)
+            # Probe the first/lowest variant once for exact duration if needed
+            try:
+                probe_target = variants[-1]["url"]
+                _, v_text = _http_get_text(probe_target, headers, timeout_sec=8)
+                if v_text and "#EXTINF:" in v_text:
+                    for m_inf in re.finditer(r"#EXTINF:([\d.]+)", v_text):
+                        duration_sec += float(m_inf.group(1))
+            except Exception:
+                pass
+
+        return variants, duration_sec
+    except Exception:
+        return None, 0.0
+
+
+def _extract_missav_info(url: str, web_ctx: dict = None):
+    ctx = web_ctx or {}
+    page_url = ctx.get("finalUrl") or url
+    origin = _origin_from_url(page_url) or _origin_from_url(url) or "https://missav.ws"
+    ua = ctx.get("userAgent") or _DEFAULT_BROWSER_UA
+    cookies = ctx.get("cookies") or ""
+    intercepted = ctx.get("interceptedUrls") or []
+
+    headers = {
+        "User-Agent": ua,
+        "Referer": origin + "/",
+        "Origin": origin,
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "en-US,en;q=0.9,id;q=0.8",
+    }
+    if cookies:
+        headers["Cookie"] = cookies
+
+    raw_html = ctx.get("html") or ""
+    if not raw_html:
+        try:
+            resp = requests.get(page_url, headers=headers, timeout=12, allow_redirects=True)
+            if _is_cloudflare_challenge(resp.text, resp.status_code) or resp.status_code in (403, 503):
+                return None, "NEED_WEBVIEW", "Cloudflare verification required"
+            if resp.status_code >= 400:
+                return None, "HTTP_ERROR", f"HTTP {resp.status_code}"
+            raw_html = resp.text
+            page_url = resp.url or page_url
+            origin = _origin_from_url(page_url) or origin
+            headers["Referer"] = origin + "/"
+            headers["Origin"] = origin
+        except Exception as exc:
+            return None, "FETCH_ERROR", str(exc)
+
+    if _is_cloudflare_challenge(raw_html, 200):
+        return None, "NEED_WEBVIEW", "Cloudflare challenge active"
+
+    # Extract title
+    title = ""
+    for pat in (
+        r'<meta[^>]+property=["\']og:title["\'][^>]+content=["\']([^"\']+)["\']',
+        r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+property=["\']og:title["\']',
+        r"<title>(.*?)</title>",
+    ):
+        m_t = re.search(pat, raw_html, re.IGNORECASE | re.DOTALL)
+        if m_t:
+            title = html_lib.unescape(m_t.group(1)).strip()
+            break
+    if not title:
+        title = ctx.get("title") or urllib.parse.urlparse(page_url).path.strip("/").split("/")[-1] or "MissAV Video"
+    title = re.sub(r"\s*[-|]\s*(?:MissAV|123AV).*$", "", title, flags=re.IGNORECASE).strip()
+
+    # Extract duration from HTML metadata if available
+    duration_sec = 0.0
+    for d_pat in (
+        r'<meta[^>]+property=["\']video:duration["\'][^>]+content=["\']([^"\']+)["\']',
+        r'"duration"\s*:\s*"([^"]+)"',
+        r'"duration"\s*:\s*(\d+(?:\.\d+)?)',
+    ):
+        m_d = re.search(d_pat, raw_html, re.IGNORECASE)
+        if m_d:
+            parsed_d = _parse_iso_duration_sec(m_d.group(1))
+            if parsed_d > 0:
+                duration_sec = parsed_d
+                break
+
+    unpacked = _unpack_dean_edwards(raw_html)
+    corpus = f"{unpacked}\n{raw_html}".replace("\\/", "/")
+
+    candidate_m3u8s = []
+    seen_m3u8 = set()
+
+    def _add_m3u8(cand_u: str):
+        if not cand_u or not cand_u.startswith("http"):
+            return
+        clean_u = cand_u.strip().rstrip("\\'\",;)")
+        if ".m3u8" not in clean_u.lower() or clean_u in seen_m3u8:
+            return
+        seen_m3u8.add(clean_u)
+        candidate_m3u8s.append(clean_u)
+
+    # 1. Prioritize playlist.m3u8 intercepted from real WebView network traffic
+    for u in intercepted:
+        if "playlist.m3u8" in u.lower():
+            _add_m3u8(u)
+    for u in intercepted:
+        _add_m3u8(u)
+
+    # 2. Extract explicit .m3u8 URLs from unpacked JS and HTML
+    for m_u in re.findall(r'https?://[^\s"\'<>\\]+\.m3u8[^\s"\'<>\\]*', corpus, re.IGNORECASE):
+        if "playlist.m3u8" in m_u.lower() or "surrit.com" in m_u.lower() or "nineyu.com" in m_u.lower():
+            _add_m3u8(m_u)
+    for m_u in re.findall(r'https?://[^\s"\'<>\\]+\.m3u8[^\s"\'<>\\]*', corpus, re.IGNORECASE):
+        _add_m3u8(m_u)
+
+    # 3. Extract UUIDs from unpacked player JS / surrit hints as fallback
+    uuid_source = unpacked if unpacked else corpus
+    uuid_matches = re.findall(r"\b([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b", uuid_source, re.IGNORECASE)
+    for uid in uuid_matches[:4]:
+        _add_m3u8(f"https://surrit.com/{uid}/playlist.m3u8")
+        _add_m3u8(f"https://nineyu.com/{uid}/playlist.m3u8")
+
+    if not candidate_m3u8s:
+        return None, "NO_STREAM", "Stream HLS (.m3u8) tidak ditemukan pada halaman ini"
+
+    media_headers = {
+        "User-Agent": ua,
+        "Referer": origin + "/",
+        "Origin": origin,
+    }
+    if cookies:
+        media_headers["Cookie"] = cookies
+
+    resolved_variants = []
+    chosen_master = candidate_m3u8s[0]
+    for m3u8_cand in candidate_m3u8s:
+        variants, parsed_dur = _fetch_m3u8_variants(m3u8_cand, media_headers)
+        if variants:
+            resolved_variants = variants
+            chosen_master = m3u8_cand
+            if duration_sec <= 0 and parsed_dur > 0:
+                duration_sec = parsed_dur
+            break
+
+    if not resolved_variants:
+        # Still offer the direct m3u8 candidate so native downloader can try with full WebView cookies
+        resolved_variants = [
+            {
+                "url": chosen_master,
+                "height": _infer_height_from_url_or_name(chosen_master),
+                "bandwidth": 0,
+                "tbr": 0,
+            }
+        ]
+
+    formats = []
+    seen_heights = set()
+    for v in resolved_variants:
+        h = int(v.get("height") or 720)
+        if h in seen_heights:
+            continue
+        seen_heights.add(h)
+        v_url = v["url"]
+        formats.append({
+            "format_id": f"hls_url::{v_url}",
+            "url": v_url,
+            "protocol": "m3u8_native",
+            "ext": "mp4",
+            "height": h,
+            "vcodec": "avc1",
+            "acodec": "mp4a",
+            "tbr": v.get("tbr") or None,
+            "http_headers": media_headers,
+        })
+
+    # Also add an Audio Only format pointing at the lightest variant so MP3/M4A extraction is fast
+    lightest = resolved_variants[-1]
+    formats.append({
+        "format_id": f"hls_audio::{lightest['url']}",
+        "url": lightest["url"],
+        "protocol": "m3u8_native",
+        "ext": "m4a",
+        "height": None,
+        "vcodec": "none",
+        "acodec": "mp4a",
+        "abr": 128,
+        "tbr": 128,
+        "http_headers": media_headers,
+    })
+
+    vid_id = urllib.parse.urlparse(page_url).path.strip("/").split("/")[-1] or "missav"
+    return {
+        "id": vid_id,
+        "title": title,
+        "uploader": urllib.parse.urlparse(page_url).hostname or "MissAV",
+        "extractor_key": "MissAV",
+        "ext": "mp4",
+        "duration": duration_sec if duration_sec > 0 else None,
+        "formats": formats,
+        "http_headers": media_headers,
+        "master_m3u8": chosen_master,
+    }, "OK", ""
 
 
 def _max_height_from_quality(quality: str) -> int:
@@ -621,7 +1056,7 @@ def _collect_hls_candidates(url: str, mode: str, quality: str, preferred_format_
     return candidates
 
 
-def inspect_url(url: str, js_bridge=None) -> str:
+def inspect_url_with_context(url: str, js_bridge=None, web_context_json: str = "") -> str:
     prev_js = _set_active_js_evaluator(js_bridge)
     last_err = "No media metadata found"
     merged_info = None
@@ -629,6 +1064,44 @@ def inspect_url(url: str, js_bridge=None) -> str:
     profiles = _YT_CLIENT_PROFILES[:8] if _is_youtube_url(url) else [{}]
 
     try:
+        web_ctx = None
+        if web_context_json:
+            try:
+                web_ctx = json.loads(web_context_json)
+            except Exception:
+                web_ctx = None
+
+        if _is_missav_url(url) or (web_ctx and (web_ctx.get("html") or web_ctx.get("interceptedUrls"))):
+            missav_info, status_code, status_err = _extract_missav_info(url, web_ctx)
+            if missav_info is not None:
+                title = missav_info.get("title") or "WorkKit Media"
+                uploader = missav_info.get("uploader") or "MissAV"
+                duration = missav_info.get("duration")
+                options = _build_format_options(missav_info.get("formats") or [], duration)
+                return json.dumps({
+                    "ok": True,
+                    "title": title,
+                    "author": uploader,
+                    "duration": duration,
+                    "ext": "mp4",
+                    "contentLength": None,
+                    "extractor": "MissAV",
+                    "filename": _safe_filename(title),
+                    "formats": options,
+                })
+            if status_code == "NEED_WEBVIEW":
+                return json.dumps({
+                    "ok": False,
+                    "needsWebView": True,
+                    "error": status_err or "Cloudflare challenge requires WebView",
+                })
+            if _is_missav_url(url):
+                return json.dumps({
+                    "ok": False,
+                    "needsWebView": not bool(web_ctx and web_ctx.get("html")),
+                    "error": status_err or "Gagal mengekstrak video dari halaman",
+                })
+
         for ex_args in profiles:
             opts = {
                 "quiet": True,
@@ -691,9 +1164,15 @@ def inspect_url(url: str, js_bridge=None) -> str:
                 }
             )
 
+        if "403" in last_err or "cloudflare" in last_err.lower():
+            return json.dumps({"ok": False, "needsWebView": True, "error": last_err})
         return json.dumps({"ok": False, "error": last_err})
     finally:
         _restore_active_js_evaluator(prev_js)
+
+
+def inspect_url(url: str, js_bridge=None) -> str:
+    return inspect_url_with_context(url, js_bridge=js_bridge, web_context_json="")
 
 
 def _download_with_ytdlp_opts(url: str, opts: dict):
@@ -733,7 +1212,71 @@ def download_media_ytdlp(
     )
 
 
-def download_media(
+def _build_missav_native_candidates(url: str, mode: str, quality: str, preferred_format_id: str, web_ctx: dict):
+    missav_info, status_code, status_err = _extract_missav_info(url, web_ctx)
+    if status_code == "NEED_WEBVIEW":
+        return None, "NEED_WEBVIEW", status_err
+    if not missav_info:
+        return [], status_code, status_err
+
+    title = missav_info.get("title") or "MissAV Video"
+    vid_id = missav_info.get("id") or "missav"
+    safe_title = _safe_filename(title)
+    duration_sec = float(missav_info.get("duration") or 0)
+    formats = missav_info.get("formats") or []
+    headers = missav_info.get("http_headers") or {}
+    max_h = _max_height_from_quality(quality)
+
+    candidates = []
+    if preferred_format_id and (preferred_format_id.startswith("hls_url::") or preferred_format_id.startswith("hls_audio::")):
+        pref_url = preferred_format_id.split("::", 1)[1]
+        if pref_url.startswith("http"):
+            candidates.append({
+                "type": "hls_native",
+                "formatId": preferred_format_id,
+                "streamUrl": pref_url,
+                "headers": headers,
+                "filename": f"{safe_title}_{vid_id}.mp4",
+                "title": title,
+                "mimeType": "video/mp4",
+                "durationSec": duration_sec,
+            })
+
+    video_fmts = [f for f in formats if (f.get("vcodec") or "none") != "none" and f.get("url")]
+    if mode == "mp3":
+        # Prefer lightest variant for faster Audio Only extraction
+        video_fmts.sort(key=lambda x: int(x.get("height") or 9999))
+    else:
+        video_fmts.sort(
+            key=lambda x: (
+                1 if int(x.get("height") or 0) <= max_h else 0,
+                int(x.get("height") or 0) if int(x.get("height") or 0) <= max_h else -int(x.get("height") or 0),
+                x.get("tbr") or 0,
+            ),
+            reverse=True,
+        )
+
+    seen_urls = {c["streamUrl"] for c in candidates}
+    for vf in video_fmts[:3]:
+        u = vf["url"]
+        if u in seen_urls:
+            continue
+        seen_urls.add(u)
+        candidates.append({
+            "type": "hls_native",
+            "formatId": str(vf.get("format_id") or ""),
+            "streamUrl": u,
+            "headers": vf.get("http_headers") or headers,
+            "filename": f"{safe_title}_{vid_id}.mp4",
+            "title": title,
+            "mimeType": "video/mp4",
+            "durationSec": duration_sec,
+        })
+
+    return candidates, "OK", ""
+
+
+def download_media_with_context(
     url: str,
     output_dir: str,
     mode: str = "mp4",
@@ -742,6 +1285,7 @@ def download_media(
     task_id: str = "",
     preferred_format_id: str = "",
     allow_native_direct: bool = True,
+    web_context_json: str = "",
 ) -> str:
     os.makedirs(output_dir, exist_ok=True)
     prev_js = _set_active_js_evaluator(callback)
@@ -790,6 +1334,37 @@ def download_media(
     try:
         if _is_cancelled():
             return json.dumps({"ok": False, "cancelled": True, "error": "Dibatalkan oleh pengguna"})
+
+        web_ctx = None
+        if web_context_json:
+            try:
+                web_ctx = json.loads(web_context_json)
+            except Exception:
+                web_ctx = None
+
+        if allow_native_direct and (_is_missav_url(url) or (web_ctx and (web_ctx.get("html") or web_ctx.get("interceptedUrls")))):
+            hls_cands, status_code, status_err = _build_missav_native_candidates(
+                url, mode, quality, preferred_format_id, web_ctx
+            )
+            if status_code == "NEED_WEBVIEW":
+                return json.dumps({
+                    "ok": False,
+                    "needsWebView": True,
+                    "error": status_err or "Cloudflare challenge requires WebView",
+                })
+            if hls_cands:
+                return json.dumps({
+                    "ok": True,
+                    "needsNativeDownload": True,
+                    "candidate": hls_cands[0],
+                    "alternateCandidates": hls_cands[1:3],
+                })
+            if _is_missav_url(url):
+                return json.dumps({
+                    "ok": False,
+                    "needsWebView": not bool(web_ctx and web_ctx.get("html")),
+                    "error": status_err or "Stream HLS tidak ditemukan",
+                })
 
         # Fast-path: extract direct HTTPS URL (with Android V8 n/sig challenge solved) so Java
         # can download via multi-connection 2 MB bounded HTTP Range requests instead of single-socket Python.
@@ -1007,3 +1582,26 @@ def download_media(
         return json.dumps(payload)
     finally:
         _restore_active_js_evaluator(prev_js)
+
+
+def download_media(
+    url: str,
+    output_dir: str,
+    mode: str = "mp4",
+    quality: str = "1080p",
+    callback=None,
+    task_id: str = "",
+    preferred_format_id: str = "",
+    allow_native_direct: bool = True,
+) -> str:
+    return download_media_with_context(
+        url,
+        output_dir,
+        mode=mode,
+        quality=quality,
+        callback=callback,
+        task_id=task_id,
+        preferred_format_id=preferred_format_id,
+        allow_native_direct=allow_native_direct,
+        web_context_json="",
+    )

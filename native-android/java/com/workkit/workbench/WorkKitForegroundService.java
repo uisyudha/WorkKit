@@ -26,6 +26,7 @@ import android.os.Looper;
 import android.os.PowerManager;
 import android.provider.MediaStore;
 import android.text.TextUtils;
+import android.webkit.CookieManager;
 import androidx.annotation.NonNull;
 import androidx.core.app.NotificationCompat;
 import androidx.media3.common.Effect;
@@ -64,11 +65,14 @@ import com.google.common.collect.ImmutableList;
 import com.chaquo.python.PyObject;
 import com.chaquo.python.Python;
 import com.chaquo.python.android.AndroidPlatform;
+import java.io.BufferedReader;
 import java.io.BufferedWriter;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.io.OutputStreamWriter;
 import java.io.RandomAccessFile;
@@ -95,6 +99,11 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import javax.crypto.Cipher;
+import javax.crypto.spec.IvParameterSpec;
+import javax.crypto.spec.SecretKeySpec;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -555,15 +564,18 @@ public class WorkKitForegroundService extends Service {
                 stagingDir.mkdirs();
             }
 
+            String cachedWebCtx = WorkKitWebExtractor.getCachedContextJson(url.trim());
             String rawJson = mod.callAttr(
-                "download_media",
+                "download_media_with_context",
                 url.trim(),
                 stagingDir.getAbsolutePath(),
                 mode,
                 quality,
                 bridge,
                 taskId,
-                preferredFormatId
+                preferredFormatId,
+                true,
+                cachedWebCtx
             ).toString();
 
             if (isTaskCancelled(taskId)) {
@@ -571,6 +583,27 @@ public class WorkKitForegroundService extends Service {
             }
 
             JSONObject json = new JSONObject(rawJson);
+            if (!json.optBoolean("ok", false) && json.optBoolean("needsWebView", false)) {
+                String freshWebCtx = WorkKitWebExtractor.extractContextJson(null, appCtx, url.trim(), false, true);
+                if (freshWebCtx != null && !freshWebCtx.isEmpty()) {
+                    rawJson = mod.callAttr(
+                        "download_media_with_context",
+                        url.trim(),
+                        stagingDir.getAbsolutePath(),
+                        mode,
+                        quality,
+                        bridge,
+                        taskId,
+                        preferredFormatId,
+                        true,
+                        freshWebCtx
+                    ).toString();
+                    if (isTaskCancelled(taskId)) {
+                        throw new InterruptedException("Dibatalkan oleh pengguna");
+                    }
+                    json = new JSONObject(rawJson);
+                }
+            }
             if (json.optBoolean("cancelled", false)) {
                 throw new InterruptedException("Dibatalkan oleh pengguna");
             }
@@ -619,6 +652,25 @@ public class WorkKitForegroundService extends Service {
                             muxVideoAndAudio(tmpVid, tmpAud, outFile);
                             tmpVid.delete();
                             tmpAud.delete();
+                        } else if ("hls_native".equals(candType) || "hls_ffmpeg".equals(candType)) {
+                            String streamUrl = cand.getString("streamUrl");
+                            JSONObject headersObj = cand.optJSONObject("headers");
+                            double durationSec = cand.optDouble("durationSec", 0.0);
+                            int maxSpan = "mp3".equals(mode) ? 94 : 96;
+                            downloadHlsWithNativeOrFfmpeg(
+                                appCtx,
+                                stagingDir,
+                                streamUrl,
+                                headersObj,
+                                outFile,
+                                durationSec,
+                                quality,
+                                bridge,
+                                taskId,
+                                mediaTitle,
+                                snapshot,
+                                maxSpan
+                            );
                         } else {
                             String streamUrl = cand.getString("streamUrl");
                             JSONObject headersObj = cand.optJSONObject("headers");
@@ -629,6 +681,18 @@ public class WorkKitForegroundService extends Service {
                         if (isTaskCancelled(taskId)) {
                             if (outFile.exists()) outFile.delete();
                             throw new InterruptedException("Dibatalkan oleh pengguna");
+                        }
+
+                        if (!"mp3".equals(mode)) {
+                            outFile = ensurePlayableMp4Container(
+                                appCtx,
+                                stagingDir,
+                                outFile,
+                                filename,
+                                taskId,
+                                mediaTitle,
+                                snapshot
+                            );
                         }
 
                         if ("mp3".equals(mode) && convertToMp3 && !filename.toLowerCase().endsWith(".mp3")) {
@@ -652,6 +716,22 @@ public class WorkKitForegroundService extends Service {
                                 outFile = converted;
                                 filename = filename.replaceAll("\\.[^.]+$", "") + ".mp3";
                                 mimeType = "audio/mpeg";
+                            }
+                        } else if ("mp3".equals(mode) && !convertToMp3 && filename.toLowerCase(Locale.US).endsWith(".mp4")) {
+                            File extractedM4a = extractAudioToM4a(
+                                appCtx,
+                                stagingDir,
+                                outFile,
+                                filename,
+                                taskId,
+                                mediaTitle,
+                                snapshot
+                            );
+                            if (extractedM4a != outFile && extractedM4a.exists() && extractedM4a.length() > 0) {
+                                outFile.delete();
+                                outFile = extractedM4a;
+                                filename = filename.replaceAll("\\.[^.]+$", "") + ".m4a";
+                                mimeType = "audio/mp4";
                             }
                         }
 
@@ -820,19 +900,24 @@ public class WorkKitForegroundService extends Service {
                             muxVideoAndAudio(tmpVid, tmpAud, outFile);
                             tmpVid.delete();
                             tmpAud.delete();
-                        } else if ("hls_ffmpeg".equals(candType)) {
+                        } else if ("hls_native".equals(candType) || "hls_ffmpeg".equals(candType)) {
                             String streamUrl = cand.getString("streamUrl");
                             JSONObject headersObj = cand.optJSONObject("headers");
                             double durationSec = cand.optDouble("durationSec", 0.0);
-                            downloadHlsWithFfmpeg(
+                            int maxSpan = "mp3".equals(mode) ? 94 : 96;
+                            downloadHlsWithNativeOrFfmpeg(
                                 appCtx,
+                                stagingDir,
                                 streamUrl,
                                 headersObj,
                                 outFile,
                                 durationSec,
+                                quality,
+                                bridge,
                                 taskId,
                                 mediaTitle,
-                                snapshot
+                                snapshot,
+                                maxSpan
                             );
                         } else {
                             String streamUrl = cand.getString("streamUrl");
@@ -873,6 +958,22 @@ public class WorkKitForegroundService extends Service {
                                 outFile = converted;
                                 filename = filename.replaceAll("\\.[^.]+$", "") + ".mp3";
                                 mimeType = "audio/mpeg";
+                            }
+                        } else if ("mp3".equals(mode) && !convertToMp3 && filename.toLowerCase(Locale.US).endsWith(".mp4")) {
+                            File extractedM4a = extractAudioToM4a(
+                                appCtx,
+                                stagingDir,
+                                outFile,
+                                filename,
+                                taskId,
+                                mediaTitle,
+                                snapshot
+                            );
+                            if (extractedM4a != outFile && extractedM4a.exists() && extractedM4a.length() > 0) {
+                                outFile.delete();
+                                outFile = extractedM4a;
+                                filename = filename.replaceAll("\\.[^.]+$", "") + ".m4a";
+                                mimeType = "audio/mp4";
                             }
                         }
 
@@ -1026,6 +1127,76 @@ public class WorkKitForegroundService extends Service {
         if (mp3Out.exists()) {
             mp3Out.delete();
         }
+        return sourceFile;
+    }
+
+    private File extractAudioToM4a(
+        final Context appCtx,
+        final File stagingDir,
+        final File sourceFile,
+        final String sourceFilename,
+        final String taskId,
+        final String mediaTitle,
+        final DownloadTaskSnapshot snapshot
+    ) {
+        String m4aFilename = sourceFilename.replaceAll("\\.[^.]+$", "") + ".m4a";
+        File m4aOut = new File(stagingDir, System.currentTimeMillis() + "_" + m4aFilename);
+        emitSnapshotProgress(taskId, snapshot, 96);
+        updateNotificationDirectly(appCtx, mediaTitle, "Mengekstrak audio M4A...", "convert", 96);
+
+        String[][] codecModes = new String[][] {
+            new String[] { "-c:a", "copy" },
+            new String[] { "-c:a", "aac", "-b:a", "192k" }
+        };
+        for (String[] cArgs : codecModes) {
+            if (isTaskCancelled(taskId)) {
+                return sourceFile;
+            }
+            if (m4aOut.exists()) m4aOut.delete();
+            try {
+                List<String> args = new ArrayList<>();
+                args.add("-y");
+                args.add("-i");
+                args.add(sourceFile.getAbsolutePath());
+                args.add("-vn");
+                for (String ca : cArgs) {
+                    args.add(ca);
+                }
+                args.add("-movflags");
+                args.add("+faststart");
+                args.add(m4aOut.getAbsolutePath());
+
+                final CountDownLatch latch = new CountDownLatch(1);
+                final FFmpegSession[] holder = new FFmpegSession[1];
+                FFmpegSession launched = FFmpegKit.executeWithArgumentsAsync(
+                    args.toArray(new String[0]),
+                    new FFmpegSessionCompleteCallback() {
+                        @Override
+                        public void apply(FFmpegSession session) {
+                            holder[0] = session;
+                            latch.countDown();
+                        }
+                    }
+                );
+                if (launched != null && taskId != null) {
+                    activeFfmpegSessionIds.put(taskId, launched.getSessionId());
+                }
+                latch.await();
+                if (taskId != null) {
+                    activeFfmpegSessionIds.remove(taskId);
+                }
+                FFmpegSession completed = holder[0];
+                ReturnCode rc = completed != null ? completed.getReturnCode() : null;
+                if (!isTaskCancelled(taskId) && ReturnCode.isSuccess(rc) && m4aOut.exists() && m4aOut.length() > 0L) {
+                    return m4aOut;
+                }
+            } catch (Throwable ignored) {
+                if (taskId != null) {
+                    activeFfmpegSessionIds.remove(taskId);
+                }
+            }
+        }
+        if (m4aOut.exists()) m4aOut.delete();
         return sourceFile;
     }
 
@@ -1254,6 +1425,591 @@ public class WorkKitForegroundService extends Service {
             outFile.delete();
         }
         throw new IllegalStateException("HLS fallback error: " + lastErr);
+    }
+
+    private static final class HlsSegmentSpec {
+        final int index;
+        final String url;
+        final long rangeStart;
+        final long rangeEnd;
+        final byte[] aesKey;
+        final byte[] aesIv;
+
+        HlsSegmentSpec(int index, String url, long rangeStart, long rangeEnd, byte[] aesKey, byte[] aesIv) {
+            this.index = index;
+            this.url = url;
+            this.rangeStart = rangeStart;
+            this.rangeEnd = rangeEnd;
+            this.aesKey = aesKey;
+            this.aesIv = aesIv;
+        }
+    }
+
+    private void downloadHlsWithNativeOrFfmpeg(
+        final Context appCtx,
+        final File stagingDir,
+        final String streamUrl,
+        final JSONObject headersObj,
+        final File outFile,
+        final double durationSec,
+        final String preferredQuality,
+        final ProgressBridge bridge,
+        final String taskId,
+        final String mediaTitle,
+        final DownloadTaskSnapshot snapshot,
+        final int maxPctSpan
+    ) throws Exception {
+        try {
+            downloadHlsNative(
+                appCtx,
+                stagingDir,
+                streamUrl,
+                headersObj,
+                outFile,
+                preferredQuality,
+                bridge,
+                taskId,
+                mediaTitle,
+                snapshot,
+                maxPctSpan
+            );
+            return;
+        } catch (Throwable nativeErr) {
+            if (isTaskCancelled(taskId) || "Dibatalkan oleh pengguna".equals(nativeErr.getMessage())) {
+                throw new InterruptedException("Dibatalkan oleh pengguna");
+            }
+            if (outFile.exists()) {
+                outFile.delete();
+            }
+        }
+        downloadHlsWithFfmpeg(appCtx, streamUrl, headersObj, outFile, durationSec, taskId, mediaTitle, snapshot);
+    }
+
+    private void downloadHlsNative(
+        final Context appCtx,
+        final File stagingDir,
+        final String masterOrMediaUrl,
+        final JSONObject headersObj,
+        final File outFile,
+        final String preferredQuality,
+        final ProgressBridge bridge,
+        final String taskId,
+        final String mediaTitle,
+        final DownloadTaskSnapshot snapshot,
+        final int maxPctSpan
+    ) throws Exception {
+        if (masterOrMediaUrl == null || masterOrMediaUrl.isEmpty()) {
+            throw new IllegalArgumentException("Empty HLS URL");
+        }
+        bridge.emitProgress(taskId, 2, 0L, 0L);
+
+        HttpTextResult playlistRes = fetchTextInternal(masterOrMediaUrl, headersObj, taskId);
+        if (playlistRes.body == null || !playlistRes.body.contains("#EXTM3U")) {
+            throw new IllegalStateException("Invalid M3U8 playlist");
+        }
+
+        String mediaPlaylistUrl = playlistRes.finalUrl;
+        String mediaPlaylistBody = playlistRes.body;
+
+        if (mediaPlaylistBody.contains("#EXT-X-STREAM-INF:")) {
+            String pickedVariant = pickHlsVariantFromMaster(mediaPlaylistUrl, mediaPlaylistBody, preferredQuality);
+            if (pickedVariant == null || pickedVariant.isEmpty()) {
+                throw new IllegalStateException("No playable HLS variant found");
+            }
+            HttpTextResult varRes = fetchTextInternal(pickedVariant, headersObj, taskId);
+            if (varRes.body == null || !varRes.body.contains("#EXTM3U")) {
+                throw new IllegalStateException("Invalid HLS variant playlist");
+            }
+            mediaPlaylistUrl = varRes.finalUrl;
+            mediaPlaylistBody = varRes.body;
+        }
+
+        if (mediaPlaylistBody.contains("SAMPLE-AES")) {
+            throw new UnsupportedOperationException("SAMPLE-AES requires FFmpeg demuxer");
+        }
+
+        String initMapUrl = null;
+        long initRangeStart = -1L;
+        long initRangeEnd = -1L;
+        long mediaSequence = 0L;
+        String currentKeyMethod = "NONE";
+        byte[] currentKeyBytes = null;
+        byte[] explicitIv = null;
+        final Map<String, byte[]> keyCache = new ConcurrentHashMap<>();
+        long nextByteOffset = 0L;
+        long pendingRangeStart = -1L;
+        long pendingRangeEnd = -1L;
+        final List<HlsSegmentSpec> segments = new ArrayList<>();
+
+        String[] rawLines = mediaPlaylistBody.split("\\r?\\n");
+        for (String rawLine : rawLines) {
+            String line = rawLine.trim();
+            if (line.isEmpty()) continue;
+
+            if (line.startsWith("#EXT-X-MEDIA-SEQUENCE:")) {
+                try {
+                    mediaSequence = Long.parseLong(line.substring("#EXT-X-MEDIA-SEQUENCE:".length()).trim());
+                } catch (Throwable ignored) {
+                }
+                continue;
+            }
+            if (line.startsWith("#EXT-X-MAP:")) {
+                String uriAttr = extractM3u8Attr(line, "URI");
+                if (uriAttr != null && !uriAttr.isEmpty()) {
+                    initMapUrl = new URL(new URL(mediaPlaylistUrl), uriAttr).toString();
+                    String br = extractM3u8Attr(line, "BYTERANGE");
+                    if (br != null && !br.isEmpty()) {
+                        long[] parsed = parseHlsByteRange(br, 0L);
+                        initRangeStart = parsed[0];
+                        initRangeEnd = parsed[1];
+                    }
+                }
+                continue;
+            }
+            if (line.startsWith("#EXT-X-KEY:")) {
+                String method = extractM3u8Attr(line, "METHOD");
+                currentKeyMethod = method != null ? method.toUpperCase(Locale.US) : "NONE";
+                if ("NONE".equals(currentKeyMethod)) {
+                    currentKeyBytes = null;
+                    explicitIv = null;
+                } else if ("AES-128".equals(currentKeyMethod)) {
+                    String keyUriRel = extractM3u8Attr(line, "URI");
+                    if (keyUriRel == null || keyUriRel.isEmpty()) {
+                        throw new IllegalStateException("Missing AES-128 key URI");
+                    }
+                    String keyUrl = new URL(new URL(mediaPlaylistUrl), keyUriRel).toString();
+                    currentKeyBytes = keyCache.get(keyUrl);
+                    if (currentKeyBytes == null) {
+                        currentKeyBytes = fetchBytesInternal(keyUrl, headersObj, -1L, -1L, taskId);
+                        if (currentKeyBytes.length != 16) {
+                            throw new IllegalStateException("Unexpected AES-128 key length: " + currentKeyBytes.length);
+                        }
+                        keyCache.put(keyUrl, currentKeyBytes);
+                    }
+                    String ivAttr = extractM3u8Attr(line, "IV");
+                    explicitIv = (ivAttr != null && !ivAttr.isEmpty()) ? parseHexIv(ivAttr) : null;
+                } else {
+                    throw new UnsupportedOperationException("Unsupported HLS key method: " + currentKeyMethod);
+                }
+                continue;
+            }
+            if (line.startsWith("#EXT-X-BYTERANGE:")) {
+                long[] br = parseHlsByteRange(line.substring("#EXT-X-BYTERANGE:".length()).trim(), nextByteOffset);
+                pendingRangeStart = br[0];
+                pendingRangeEnd = br[1];
+                if (pendingRangeEnd >= pendingRangeStart) {
+                    nextByteOffset = pendingRangeEnd + 1L;
+                }
+                continue;
+            }
+            if (line.startsWith("#")) {
+                continue;
+            }
+
+            String segUrl = new URL(new URL(mediaPlaylistUrl), line).toString();
+            byte[] segIv = null;
+            if (currentKeyBytes != null) {
+                segIv = explicitIv != null ? explicitIv : sequenceToIv(mediaSequence + segments.size());
+            }
+            segments.add(new HlsSegmentSpec(
+                segments.size(),
+                segUrl,
+                pendingRangeStart,
+                pendingRangeEnd,
+                currentKeyBytes,
+                segIv
+            ));
+            pendingRangeStart = -1L;
+            pendingRangeEnd = -1L;
+        }
+
+        if (segments.isEmpty()) {
+            throw new IllegalStateException("Empty HLS segment list");
+        }
+
+        final File segDir = new File(stagingDir, "hls_segs_" + System.currentTimeMillis());
+        if (!segDir.exists()) {
+            segDir.mkdirs();
+        }
+        final File joinedFile = new File(
+            stagingDir,
+            "hls_joined_" + System.currentTimeMillis() + (initMapUrl != null ? ".mp4" : ".ts")
+        );
+
+        final ExecutorService segPool = Executors.newFixedThreadPool(4);
+        final boolean isFmp4 = initMapUrl != null;
+        final int totalSegs = segments.size();
+        final AtomicInteger completedSegs = new AtomicInteger(0);
+        final AtomicLong totalBytes = new AtomicLong(0L);
+
+        try {
+            byte[] initBytes = null;
+            if (initMapUrl != null) {
+                initBytes = fetchBytesInternal(initMapUrl, headersObj, initRangeStart, initRangeEnd, taskId);
+                totalBytes.addAndGet(initBytes.length);
+            }
+
+            final File[] partFiles = new File[totalSegs];
+            List<Future<?>> futures = new ArrayList<>(totalSegs);
+            for (final HlsSegmentSpec seg : segments) {
+                final File partFile = new File(segDir, String.format(Locale.US, "seg_%06d.bin", seg.index));
+                partFiles[seg.index] = partFile;
+                futures.add(segPool.submit(new Callable<Void>() {
+                    @Override
+                    public Void call() throws Exception {
+                        if (isTaskCancelled(taskId)) {
+                            throw new InterruptedException("Dibatalkan oleh pengguna");
+                        }
+                        byte[] rawData = fetchBytesInternal(seg.url, headersObj, seg.rangeStart, seg.rangeEnd, taskId);
+                        if (seg.aesKey != null && seg.aesIv != null) {
+                            Cipher cipher = Cipher.getInstance("AES/CBC/PKCS5Padding");
+                            cipher.init(
+                                Cipher.DECRYPT_MODE,
+                                new SecretKeySpec(seg.aesKey, "AES"),
+                                new IvParameterSpec(seg.aesIv)
+                            );
+                            rawData = cipher.doFinal(rawData);
+                        }
+                        int offset = (!isFmp4) ? findMpegTsSyncOffset(rawData, rawData.length) : 0;
+                        try (FileOutputStream fos = new FileOutputStream(partFile)) {
+                            fos.write(rawData, offset, rawData.length - offset);
+                        }
+                        long dlBytes = totalBytes.addAndGet(rawData.length - offset);
+                        int done = completedSegs.incrementAndGet();
+                        int pct = 2 + (int) Math.min(maxPctSpan - 3, Math.round((done * (double) (maxPctSpan - 4)) / totalSegs));
+                        long estTotal = done > 0 ? Math.round((dlBytes / (double) done) * totalSegs) : 0L;
+                        bridge.emitProgress(taskId, pct, dlBytes, estTotal);
+                        return null;
+                    }
+                }));
+            }
+
+            for (Future<?> f : futures) {
+                f.get();
+            }
+            if (isTaskCancelled(taskId)) {
+                throw new InterruptedException("Dibatalkan oleh pengguna");
+            }
+
+            try (FileOutputStream outFos = new FileOutputStream(joinedFile)) {
+                if (initBytes != null) {
+                    outFos.write(initBytes);
+                }
+                byte[] copyBuf = new byte[512 * 1024];
+                for (File pf : partFiles) {
+                    try (FileInputStream fis = new FileInputStream(pf)) {
+                        int n;
+                        while ((n = fis.read(copyBuf)) != -1) {
+                            outFos.write(copyBuf, 0, n);
+                        }
+                    }
+                }
+            }
+            deleteDirRecursive(segDir);
+
+            emitSnapshotProgress(taskId, snapshot, Math.min(97, maxPctSpan));
+            updateNotificationDirectly(appCtx, mediaTitle, "Menyusun kontainer MP4...", "download", Math.min(97, maxPctSpan));
+
+            String[][] bsfModes = isFmp4
+                ? new String[][] { new String[0] }
+                : new String[][] { new String[] { "-bsf:a", "aac_adtstoasc" }, new String[0] };
+
+            boolean remuxOk = false;
+            for (String[] bsfArgs : bsfModes) {
+                if (isTaskCancelled(taskId)) {
+                    throw new InterruptedException("Dibatalkan oleh pengguna");
+                }
+                if (outFile.exists()) outFile.delete();
+                List<String> args = new ArrayList<>();
+                args.add("-y");
+                args.add("-i");
+                args.add(joinedFile.getAbsolutePath());
+                args.add("-c");
+                args.add("copy");
+                for (String bsf : bsfArgs) {
+                    args.add(bsf);
+                }
+                args.add("-movflags");
+                args.add("+faststart");
+                args.add(outFile.getAbsolutePath());
+
+                final CountDownLatch latch = new CountDownLatch(1);
+                final FFmpegSession[] holder = new FFmpegSession[1];
+                FFmpegSession launched = FFmpegKit.executeWithArgumentsAsync(
+                    args.toArray(new String[0]),
+                    new FFmpegSessionCompleteCallback() {
+                        @Override
+                        public void apply(FFmpegSession session) {
+                            holder[0] = session;
+                            latch.countDown();
+                        }
+                    }
+                );
+                if (launched != null && taskId != null) {
+                    activeFfmpegSessionIds.put(taskId, launched.getSessionId());
+                }
+                latch.await();
+                if (taskId != null) {
+                    activeFfmpegSessionIds.remove(taskId);
+                }
+                FFmpegSession completed = holder[0];
+                ReturnCode rc = completed != null ? completed.getReturnCode() : null;
+                if (ReturnCode.isSuccess(rc) && outFile.exists() && outFile.length() > 0L) {
+                    remuxOk = true;
+                    break;
+                }
+            }
+            if (!remuxOk) {
+                throw new IllegalStateException("Local HLS MP4 remux failed");
+            }
+        } finally {
+            segPool.shutdownNow();
+            deleteDirRecursive(segDir);
+            if (joinedFile.exists()) {
+                joinedFile.delete();
+            }
+        }
+    }
+
+    private static void deleteDirRecursive(File dir) {
+        if (dir == null || !dir.exists()) return;
+        File[] children = dir.listFiles();
+        if (children != null) {
+            for (File c : children) {
+                if (c.isDirectory()) {
+                    deleteDirRecursive(c);
+                } else {
+                    c.delete();
+                }
+            }
+        }
+        dir.delete();
+    }
+
+    private static int findMpegTsSyncOffset(byte[] data, int len) {
+        if (data == null || len <= 0 || data[0] == 0x47) {
+            return 0;
+        }
+        int limit = Math.min(1024, len - 377);
+        for (int i = 1; i <= limit; i++) {
+            if (data[i] == 0x47 && data[i + 188] == 0x47 && data[i + 376] == 0x47) {
+                return i;
+            }
+        }
+        return 0;
+    }
+
+    private static String extractM3u8Attr(String line, String attrName) {
+        Pattern p = Pattern.compile(attrName + "=\"([^\"]*)\"|" + attrName + "=([^,\\s]+)");
+        Matcher m = p.matcher(line);
+        if (!m.find()) return null;
+        return m.group(1) != null ? m.group(1) : m.group(2);
+    }
+
+    private static long[] parseHlsByteRange(String expr, long defaultOffset) {
+        String[] parts = expr.split("@");
+        long len = Long.parseLong(parts[0].trim());
+        long start = parts.length > 1 ? Long.parseLong(parts[1].trim()) : defaultOffset;
+        return new long[] { start, start + len - 1L };
+    }
+
+    private static byte[] parseHexIv(String hexRaw) {
+        String clean = hexRaw.trim();
+        if (clean.startsWith("0x") || clean.startsWith("0X")) {
+            clean = clean.substring(2);
+        }
+        while (clean.length() < 32) {
+            clean = "0" + clean;
+        }
+        byte[] out = new byte[16];
+        for (int i = 0; i < 16; i++) {
+            out[i] = (byte) Integer.parseInt(clean.substring(i * 2, i * 2 + 2), 16);
+        }
+        return out;
+    }
+
+    private static byte[] sequenceToIv(long seq) {
+        byte[] iv = new byte[16];
+        for (int i = 15; i >= 8; i--) {
+            iv[i] = (byte) (seq & 0xFFL);
+            seq >>>= 8;
+        }
+        return iv;
+    }
+
+    private static String pickHlsVariantFromMaster(String masterUrl, String masterBody, String preferredQuality) throws Exception {
+        int targetH = 1080;
+        if (preferredQuality != null) {
+            String q = preferredQuality.toLowerCase(Locale.US);
+            if (q.contains("2160") || q.contains("4k")) targetH = 2160;
+            else if (q.contains("1440")) targetH = 1440;
+            else if (q.contains("720")) targetH = 720;
+            else if (q.contains("480")) targetH = 480;
+            else if (q.contains("360")) targetH = 360;
+            else if (q.contains("240")) targetH = 240;
+        }
+
+        String bestUrl = null;
+        int bestScore = Integer.MIN_VALUE;
+        String pendingAttrs = null;
+        for (String raw : masterBody.split("\\r?\\n")) {
+            String ln = raw.trim();
+            if (ln.isEmpty()) continue;
+            if (ln.startsWith("#EXT-X-STREAM-INF:")) {
+                pendingAttrs = ln;
+                continue;
+            }
+            if (ln.startsWith("#")) continue;
+            if (pendingAttrs != null) {
+                String varUrl = new URL(new URL(masterUrl), ln).toString();
+                int h = 0;
+                Matcher resM = Pattern.compile("RESOLUTION=\\d+x(\\d+)").matcher(pendingAttrs);
+                if (resM.find()) {
+                    h = Integer.parseInt(resM.group(1));
+                }
+                int bw = 0;
+                Matcher bwM = Pattern.compile("BANDWIDTH=(\\d+)").matcher(pendingAttrs);
+                if (bwM.find()) {
+                    bw = Integer.parseInt(bwM.group(1));
+                }
+                int score = (h > 0 && h <= targetH) ? (1_000_000 + h * 1000 + (bw / 1000)) : (h > 0 ? (500_000 - h * 1000 + (bw / 1000)) : (bw / 1000));
+                if (score > bestScore) {
+                    bestScore = score;
+                    bestUrl = varUrl;
+                }
+                pendingAttrs = null;
+            }
+        }
+        return bestUrl;
+    }
+
+    private static final class HttpTextResult {
+        final String finalUrl;
+        final String body;
+
+        HttpTextResult(String finalUrl, String body) {
+            this.finalUrl = finalUrl;
+            this.body = body;
+        }
+    }
+
+    private HttpTextResult fetchTextInternal(String rawUrl, JSONObject headersObj, String taskId) throws Exception {
+        byte[] bytes = fetchBytesInternal(rawUrl, headersObj, -1L, -1L, taskId);
+        return new HttpTextResult(rawUrl, new String(bytes, StandardCharsets.UTF_8));
+    }
+
+    private byte[] fetchBytesInternal(
+        String rawUrl,
+        JSONObject headersObj,
+        long rangeStart,
+        long rangeEnd,
+        String taskId
+    ) throws Exception {
+        Exception lastErr = null;
+        for (int attempt = 0; attempt < 3; attempt++) {
+            if (isTaskCancelled(taskId)) {
+                throw new InterruptedException("Dibatalkan oleh pengguna");
+            }
+            HttpURLConnection conn = null;
+            try {
+                conn = openGetConnection(rawUrl, headersObj, rangeStart, rangeEnd);
+                registerHttpConnection(taskId, conn);
+                try (InputStream is = conn.getInputStream(); ByteArrayOutputStream baos = new ByteArrayOutputStream()) {
+                    byte[] buf = new byte[64 * 1024];
+                    int n;
+                    while ((n = is.read(buf)) != -1) {
+                        if (isTaskCancelled(taskId)) {
+                            throw new InterruptedException("Dibatalkan oleh pengguna");
+                        }
+                        baos.write(buf, 0, n);
+                    }
+                    return baos.toByteArray();
+                }
+            } catch (InterruptedException ie) {
+                throw ie;
+            } catch (Exception err) {
+                lastErr = err;
+            } finally {
+                if (conn != null) {
+                    unregisterHttpConnection(taskId, conn);
+                    conn.disconnect();
+                }
+            }
+        }
+        throw lastErr != null ? lastErr : new IllegalStateException("HTTP fetch failed");
+    }
+
+    private static String fetchTextViaAndroidHttp(String rawUrl, String headersJson) {
+        HttpURLConnection conn = null;
+        try {
+            JSONObject headersObj = (headersJson != null && !headersJson.isEmpty()) ? new JSONObject(headersJson) : null;
+            String currentUrl = rawUrl;
+            for (int redirect = 0; redirect < 5; redirect++) {
+                URL u = new URL(currentUrl);
+                conn = (HttpURLConnection) u.openConnection();
+                conn.setInstanceFollowRedirects(false);
+                conn.setConnectTimeout(12000);
+                conn.setReadTimeout(15000);
+                conn.setRequestMethod("GET");
+                boolean hasUa = false;
+                boolean hasCookie = false;
+                if (headersObj != null) {
+                    Iterator<String> keys = headersObj.keys();
+                    while (keys.hasNext()) {
+                        String k = keys.next();
+                        if ("Accept-Encoding".equalsIgnoreCase(k)) continue;
+                        String v = headersObj.optString(k, "");
+                        if (!v.isEmpty()) {
+                            conn.setRequestProperty(k, v);
+                            if ("User-Agent".equalsIgnoreCase(k)) hasUa = true;
+                            if ("Cookie".equalsIgnoreCase(k)) hasCookie = true;
+                        }
+                    }
+                }
+                if (!hasUa) {
+                    conn.setRequestProperty(
+                        "User-Agent",
+                        "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+                    );
+                }
+                if (!hasCookie) {
+                    String cmCookies = WorkKitWebExtractor.getCookiesForUrl(currentUrl);
+                    if (!cmCookies.isEmpty()) {
+                        conn.setRequestProperty("Cookie", cmCookies);
+                    }
+                }
+                int code = conn.getResponseCode();
+                if (code == HttpURLConnection.HTTP_MOVED_PERM || code == HttpURLConnection.HTTP_MOVED_TEMP || code == 307 || code == 308) {
+                    String loc = conn.getHeaderField("Location");
+                    conn.disconnect();
+                    conn = null;
+                    if (loc == null || loc.isEmpty()) break;
+                    currentUrl = new URL(u, loc).toString();
+                    continue;
+                }
+                if (code >= 200 && code < 300) {
+                    try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
+                        StringBuilder sb = new StringBuilder();
+                        String ln;
+                        while ((ln = br.readLine()) != null) {
+                            sb.append(ln).append('\n');
+                        }
+                        JSONObject res = new JSONObject();
+                        res.put("ok", true);
+                        res.put("finalUrl", currentUrl);
+                        res.put("body", sb.toString());
+                        return res.toString();
+                    }
+                }
+                break;
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            if (conn != null) {
+                conn.disconnect();
+            }
+        }
+        return "";
     }
 
     private static boolean isSoftwareCodec(MediaCodecInfo info) {
@@ -3922,6 +4678,11 @@ public class WorkKitForegroundService extends Service {
         public String evalJs(String script) throws Exception {
             return WorkKitJsBridge.evalJs(appCtx, script);
         }
+
+        @SuppressWarnings("unused")
+        public String fetchText(String rawUrl, String headersJson) {
+            return fetchTextViaAndroidHttp(rawUrl, headersJson);
+        }
     }
 
     public static class ProgressBridge {
@@ -3943,6 +4704,11 @@ public class WorkKitForegroundService extends Service {
         @SuppressWarnings("unused")
         public String evalJs(String script) throws Exception {
             return WorkKitJsBridge.evalJs(appCtx, script);
+        }
+
+        @SuppressWarnings("unused")
+        public String fetchText(String rawUrl, String headersJson) {
+            return fetchTextViaAndroidHttp(rawUrl, headersJson);
         }
 
         @SuppressWarnings("unused")
@@ -4092,6 +4858,7 @@ public class WorkKitForegroundService extends Service {
             }
 
             boolean hasUa = false;
+            boolean hasCookie = false;
             if (headersObj != null) {
                 Iterator<String> keys = headersObj.keys();
                 while (keys.hasNext()) {
@@ -4105,14 +4872,23 @@ public class WorkKitForegroundService extends Service {
                         if ("User-Agent".equalsIgnoreCase(k)) {
                             hasUa = true;
                         }
+                        if ("Cookie".equalsIgnoreCase(k)) {
+                            hasCookie = true;
+                        }
                     }
                 }
             }
             if (!hasUa) {
                 conn.setRequestProperty(
                     "User-Agent",
-                    "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+                    "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
                 );
+            }
+            if (!hasCookie) {
+                String cmCookies = WorkKitWebExtractor.getCookiesForUrl(currentUrl);
+                if (!cmCookies.isEmpty()) {
+                    conn.setRequestProperty("Cookie", cmCookies);
+                }
             }
 
             int code = conn.getResponseCode();
@@ -4124,7 +4900,7 @@ public class WorkKitForegroundService extends Service {
                 if (loc == null || loc.isEmpty()) {
                     throw new Exception("Redirect without Location header");
                 }
-                currentUrl = loc;
+                currentUrl = new URL(url, loc).toString();
                 continue;
             }
             if (code < 200 || code >= 300) {

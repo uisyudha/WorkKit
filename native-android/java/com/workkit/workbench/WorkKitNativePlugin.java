@@ -154,14 +154,42 @@ public class WorkKitNativePlugin extends Plugin {
             call.reject("URL is required");
             return;
         }
+        final String cleanUrl = url.trim();
         executor.execute(() -> {
             try {
                 final Context appCtx = getContext().getApplicationContext();
                 Python py = WorkKitForegroundService.ensurePython(appCtx);
                 PyObject mod = py.getModule("videograb_extractor");
                 Object jsBridge = new WorkKitForegroundService.JsEvalBridge(appCtx);
-                String rawJson = mod.callAttr("inspect_url", url.trim(), jsBridge).toString();
+
+                String cachedWebCtx = WorkKitWebExtractor.getCachedContextJson(cleanUrl);
+                String rawJson = mod.callAttr(
+                    "inspect_url_with_context",
+                    cleanUrl,
+                    jsBridge,
+                    cachedWebCtx
+                ).toString();
                 JSObject parsed = new JSObject(rawJson);
+
+                if (!parsed.optBoolean("ok", false) && parsed.optBoolean("needsWebView", false)) {
+                    String freshWebCtx = WorkKitWebExtractor.extractContextJson(
+                        getActivity(),
+                        appCtx,
+                        cleanUrl,
+                        true,
+                        true
+                    );
+                    if (freshWebCtx != null && !freshWebCtx.isEmpty()) {
+                        rawJson = mod.callAttr(
+                            "inspect_url_with_context",
+                            cleanUrl,
+                            jsBridge,
+                            freshWebCtx
+                        ).toString();
+                        parsed = new JSObject(rawJson);
+                    }
+                }
+
                 if (!parsed.optBoolean("ok", false)) {
                     call.reject(parsed.optString("error", "Failed to inspect URL"));
                     return;

@@ -28,6 +28,10 @@ All notable changes to **WorkKit / WorkBench** are documented in this file.
   - Replaced invalid `?!=` format filter operators with valid `yt-dlp` `!=?` syntax (`[acodec!=?none][vcodec!=?none]`) plus HLS-safe format fallbacks, resolving `Invalid filter specification 'acodec?!=none'`.
   - Scoped `_YT_CLIENT_PROFILES` extraction loops strictly to YouTube URLs so non-YouTube pages (e.g., Pornhub, Vimeo, Instagram) execute a single pass instead of 28 redundant client scrapes during `"Menyiapkan stream..."`.
   - Enabled `hls_prefer_native` with post-download `FFmpegKit` MPEG-TS -> ISO-BMFF MP4 container remuxing (`ensurePlayableMp4Container`) and an `hls_ffmpeg` direct `FFmpegKit` HLS fallback downloader for `.m3u8` streams.
+- **MissAV / Packed-JS HLS Extractor & Cloudflare WebView Solver (`WorkKitWebExtractor`, `videograb_extractor.py`, `WorkKitNativePlugin`, `WorkKitForegroundService`)**:
+  - Added `WorkKitWebExtractor` using Android Chromium `WebView` + `CookieManager` (headlessly first with automatic interactive verification dialog fallback if Cloudflare Turnstile appears) to capture rendered HTML, `cf_clearance` cookies, `User-Agent`, `Referer`, and intercepted `.m3u8` URLs.
+  - Added pure-Python Dean Edwards JS unpacker (`_unpack_dean_edwards`), `surrit.com` / `nineyu.com` `.m3u8` + UUID stream discovery, and master `.m3u8` resolution/duration parsing (with Android `HttpURLConnection` fallback via `JsEvalBridge.fetchText`) for `missav.ws` / `missav.com` / `missav.ai` / `123av.*` links.
+  - Added a 4-thread native Java HLS segment downloader (`downloadHlsNative`) supporting `AES-128` decryption, `#EXT-X-MAP`, `#EXT-X-BYTERANGE`, disguised MPEG-TS segment header stripping (`0x47` sync alignment for `.jpeg`/image-extension segments), local `FFmpegKit` MP4 fast-start remuxing, and `.m4a`/`.mp3` audio extraction.
 
 ## [1.1.9] - 2026-12-13
 
