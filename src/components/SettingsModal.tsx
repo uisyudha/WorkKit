@@ -110,22 +110,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     Boolean(cfg.consId.trim() && cfg.secretKey.trim() && cfg.userKey.trim());
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs">
-      <div className="max-h-[90vh] w-full max-w-[400px] overflow-y-auto rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-low p-gutter-lg text-light-on-surface dark:text-dark-on-surface">
-        <div className="mb-4 flex items-center justify-between border-b border-light-outline-variant dark:border-dark-outline-variant pb-3">
-          <div>
-            <h2 className="font-headline text-headline-md">Settings</h2>
-            <p className="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-              v{appVersion} ({appBuild}) · Healthcare API keys
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 pt-safe pb-safe backdrop-blur-xs">
+      <div className="max-h-[90vh] w-full max-w-[440px] overflow-y-auto rounded-[20px] border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-low p-5 text-light-on-surface dark:text-dark-on-surface">
+        <div className="mb-4 flex items-center justify-between gap-3 border-b border-light-outline-variant dark:border-dark-outline-variant pb-3.5">
+          <div className="min-w-0">
+            <h2 className="font-headline text-headline-md">Pengaturan</h2>
+            <p className="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">
+              v{appVersion} ({appBuild}) · Kunci API Kesehatan
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close settings"
-            className="inline-flex items-center justify-center w-11 h-11 rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface"
+            aria-label="Tutup pengaturan"
+            className="inline-flex items-center justify-center w-12 h-12 rounded-xl bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface shrink-0"
           >
-            <span className="material-symbols-outlined text-[20px]">close</span>
+            <span className="material-symbols-outlined text-[22px]">close</span>
           </button>
         </div>
 
@@ -138,13 +138,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <div className="flex items-center gap-2">
                 <div
                   role="group"
-                  aria-label="BPJS environment"
-                  className="inline-flex items-center p-0.5 rounded bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant"
+                  aria-label="Environment BPJS"
+                  className="inline-flex items-center p-0.5 rounded-lg bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant"
                 >
                   <button
                     type="button"
                     onClick={() => setBpjsEnv('production')}
-                    className={`px-2 py-0.5 rounded-sm font-label text-label-sm transition-colors ${
+                    className={`min-h-[34px] px-2.5 py-1 rounded-md font-label text-label-sm transition-colors ${
                       bpjsEnv === 'production'
                         ? 'bg-light-primary-container dark:bg-dark-primary-container text-light-on-primary-container dark:text-dark-on-primary-container'
                         : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
@@ -155,7 +155,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <button
                     type="button"
                     onClick={() => setBpjsEnv('dev')}
-                    className={`px-2 py-0.5 rounded-sm font-label text-label-sm transition-colors ${
+                    className={`min-h-[34px] px-2.5 py-1 rounded-md font-label text-label-sm transition-colors ${
                       bpjsEnv === 'dev'
                         ? 'bg-light-warning-container dark:bg-dark-warning-container text-light-on-warning-container dark:text-dark-on-warning-container'
                         : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
@@ -167,9 +167,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setShowSecrets((s) => !s)}
-                  className="font-mono text-[11px] text-light-primary dark:text-dark-primary whitespace-nowrap"
+                  className="min-h-[36px] px-2 rounded-lg font-mono text-[11px] text-light-primary dark:text-dark-primary whitespace-nowrap"
                 >
-                  {showSecrets ? 'Hide' : 'Show'}
+                  {showSecrets ? 'Sembunyikan' : 'Tampilkan'}
                 </button>
               </div>
             </div>
@@ -376,19 +376,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </label>
           </div>
 
-          <div className="flex justify-end gap-gutter-sm pt-2">
+          <div className="flex justify-end gap-2.5 pt-2">
             <button
               type="button"
               onClick={onClose}
-              className="min-h-[44px] px-gutter-lg rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-lg"
+              className="min-h-[48px] px-4 rounded-xl bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-lg"
             >
-              Cancel
+              Batal
             </button>
             <button
               type="submit"
-              className="min-h-[44px] px-gutter-lg rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-lg"
+              className="min-h-[48px] px-5 rounded-xl bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-lg"
             >
-              Save
+              Simpan
             </button>
           </div>
         </form>

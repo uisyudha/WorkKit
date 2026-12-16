@@ -1593,12 +1593,12 @@ export const SatuSehatExplorer: React.FC<SatuSehatExplorerProps> = ({
       </div>
 
       {/* Mobile Thumb-Friendly Sticky Bottom Action */}
-      <div className="lg:hidden sticky bottom-0 z-20 -mx-page-margin px-page-margin py-gutter-md bg-light-surface-container-low/95 dark:bg-dark-surface-container-low/95 backdrop-blur border-t border-light-outline-variant dark:border-dark-outline-variant">
+      <div className="lg:hidden sticky bottom-0 z-20 -mx-page-margin px-page-margin pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] bg-light-surface-container-low/95 dark:bg-dark-surface-container-low/95 backdrop-blur-md border-t border-light-outline-variant dark:border-dark-outline-variant">
         <button
           type="button"
           disabled={sending || fetchingToken}
           onClick={handleSend}
-          className="w-full inline-flex items-center justify-center gap-gutter-sm min-h-[48px] px-gutter-lg rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-lg hover:opacity-90 active:scale-[0.99] disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-light-primary dark:focus-visible:outline-dark-primary transition-all duration-100"
+          className="w-full inline-flex items-center justify-center gap-gutter-sm min-h-[48px] px-gutter-lg rounded-xl bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-lg hover:opacity-90 active:scale-[0.99] disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-light-primary dark:focus-visible:outline-dark-primary transition-all duration-100"
         >
           <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
             {currentOp.isExampleOnly ? 'visibility' : 'send'}

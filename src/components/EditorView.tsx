@@ -1983,7 +1983,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
       </main>
 
       {/* Mobile Thumb-Friendly Sticky Bottom Action Bar */}
-      <div className="lg:hidden sticky bottom-0 z-20 px-page-margin py-gutter-md bg-light-surface-container-low/95 dark:bg-dark-surface-container-low/95 backdrop-blur border-t border-light-outline-variant dark:border-dark-outline-variant flex items-center gap-gutter-xs">
+      <div className="lg:hidden sticky bottom-0 z-20 px-4 sm:px-5 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] bg-light-surface-container-low/95 dark:bg-dark-surface-container-low/95 backdrop-blur-md border-t border-light-outline-variant dark:border-dark-outline-variant flex items-center gap-2">
         <button
           type="button"
           disabled={processing}

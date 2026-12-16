@@ -1198,7 +1198,7 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
       {!isInOsPip && (
         <nav
           aria-label="Kontrol peramban"
-          className="sticky bottom-0 z-20 bg-light-surface-container-low/95 dark:bg-dark-surface-container-low/95 backdrop-blur border-t border-light-outline-variant dark:border-dark-outline-variant px-page-margin py-gutter-xs"
+          className="sticky bottom-0 z-20 pb-safe bg-light-surface-container-low/95 dark:bg-dark-surface-container-low/95 backdrop-blur-md border-t border-light-outline-variant dark:border-dark-outline-variant px-4 sm:px-5 pt-1.5 pb-1.5"
         >
           <div className="grid grid-cols-5 gap-gutter-xs items-center">
             <button

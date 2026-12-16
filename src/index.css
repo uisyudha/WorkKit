@@ -2,72 +2,72 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
-  --color-light-primary: #0369A1;
+  --color-light-primary: #1976B9;
   --color-light-on-primary: #FFFFFF;
-  --color-light-primary-container: #E0F2FE;
-  --color-light-on-primary-container: #082F49;
-  --color-light-secondary: #386570;
+  --color-light-primary-container: #E3F2FD;
+  --color-light-on-primary-container: #0F4C7A;
+  --color-light-secondary: #526579;
   --color-light-on-secondary: #FFFFFF;
-  --color-light-secondary-container: #E0F2FE;
-  --color-light-on-secondary-container: #0C4A6E;
-  --color-light-surface: #F8FAFC;
-  --color-light-on-surface: #0F172A;
+  --color-light-secondary-container: #E3F2FD;
+  --color-light-on-secondary-container: #155E94;
+  --color-light-surface: #F6F8FC;
+  --color-light-on-surface: #172033;
   --color-light-surface-container-lowest: #FFFFFF;
   --color-light-surface-container-low: #FFFFFF;
-  --color-light-surface-container: #F1F5F9;
-  --color-light-surface-container-high: #E2E8F0;
-  --color-light-surface-container-highest: #CBD5E1;
-  --color-light-on-surface-variant: #475569;
-  --color-light-outline: #64748B;
-  --color-light-outline-variant: #E2E8F0;
-  --color-light-success: #16A34A;
-  --color-light-on-success: #272727;
-  --color-light-success-container: #DCFCE7;
-  --color-light-on-success-container: #14532D;
-  --color-light-warning: #D97706;
-  --color-light-on-warning: #2A2A2A;
-  --color-light-warning-container: #FEF3C7;
-  --color-light-on-warning-container: #78350F;
-  --color-light-error: #DC2626;
+  --color-light-surface-container: #EEF2F7;
+  --color-light-surface-container-high: #E4EAF3;
+  --color-light-surface-container-highest: #CFD9E6;
+  --color-light-on-surface-variant: #657184;
+  --color-light-outline: #798699;
+  --color-light-outline-variant: #DCE3EE;
+  --color-light-success: #239B62;
+  --color-light-on-success: #FFFFFF;
+  --color-light-success-container: #E6F6EE;
+  --color-light-on-success-container: #145E3B;
+  --color-light-warning: #E5A33B;
+  --color-light-on-warning: #382504;
+  --color-light-warning-container: #FDF4E3;
+  --color-light-on-warning-container: #7A4F0B;
+  --color-light-error: #D9534F;
   --color-light-on-error: #FFFFFF;
-  --color-light-error-container: #FEE2E2;
-  --color-light-on-error-container: #7F1D1D;
+  --color-light-error-container: #FCEBEA;
+  --color-light-on-error-container: #8A2623;
 
-  --color-dark-primary: #06B6D4;
-  --color-dark-on-primary: #082F49;
-  --color-dark-primary-container: #06B6D4;
-  --color-dark-on-primary-container: #082F49;
-  --color-dark-secondary: #94A3B8;
-  --color-dark-on-secondary: #0B0F17;
-  --color-dark-secondary-container: #1E293B;
-  --color-dark-on-secondary-container: #38BDF8;
-  --color-dark-surface: #0B0F17;
-  --color-dark-on-surface: #F8FAFC;
-  --color-dark-surface-container-lowest: #070A10;
-  --color-dark-surface-container-low: #141B29;
-  --color-dark-surface-container: #1E293B;
-  --color-dark-surface-container-high: #243044;
-  --color-dark-surface-container-highest: #2A3649;
-  --color-dark-on-surface-variant: #94A3B8;
-  --color-dark-outline: #64748B;
-  --color-dark-outline-variant: #2A3649;
-  --color-dark-success: #22C55E;
-  --color-dark-on-success: #052E16;
-  --color-dark-success-container: #064E3B;
-  --color-dark-on-success-container: #86EFAC;
-  --color-dark-warning: #F59E0B;
-  --color-dark-on-warning: #451A03;
-  --color-dark-warning-container: #451A03;
-  --color-dark-on-warning-container: #FCD34D;
-  --color-dark-error: #EF4444;
-  --color-dark-on-error: #3C0909;
-  --color-dark-error-container: #450A0A;
-  --color-dark-on-error-container: #FCA5A5;
+  --color-dark-primary: #83C5F4;
+  --color-dark-on-primary: #0B2236;
+  --color-dark-primary-container: #1B3B5A;
+  --color-dark-on-primary-container: #D3ECFD;
+  --color-dark-secondary: #A8B5C5;
+  --color-dark-on-secondary: #101722;
+  --color-dark-secondary-container: #203146;
+  --color-dark-on-secondary-container: #83C5F4;
+  --color-dark-surface: #101722;
+  --color-dark-on-surface: #EDF3FA;
+  --color-dark-surface-container-lowest: #0B1018;
+  --color-dark-surface-container-low: #192433;
+  --color-dark-surface-container: #202D40;
+  --color-dark-surface-container-high: #27364D;
+  --color-dark-surface-container-highest: #30425D;
+  --color-dark-on-surface-variant: #A8B5C5;
+  --color-dark-outline: #6E8098;
+  --color-dark-outline-variant: #2A394F;
+  --color-dark-success: #34B67A;
+  --color-dark-on-success: #072919;
+  --color-dark-success-container: #123828;
+  --color-dark-on-success-container: #8AE1B7;
+  --color-dark-warning: #F0B44C;
+  --color-dark-on-warning: #332004;
+  --color-dark-warning-container: #3D2B10;
+  --color-dark-on-warning-container: #FAD58A;
+  --color-dark-error: #EA6E6A;
+  --color-dark-on-error: #3B0B0A;
+  --color-dark-error-container: #3F1B1D;
+  --color-dark-on-error-container: #F7B3B1;
 
-  --font-headline: "Inter", sans-serif;
-  --font-title: "Inter", sans-serif;
-  --font-body: "Inter", sans-serif;
-  --font-label: "Inter", sans-serif;
+  --font-headline: "Roboto", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-title: "Roboto", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-body: "Roboto", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-label: "Roboto", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono: "JetBrains Mono", monospace;
 
   --spacing-gutter-xs: 4px;
@@ -78,7 +78,7 @@
   --spacing-section: 32px;
   --spacing-page-margin: 16px;
 
-  --radius-sm: 4px;
+  --radius-sm: 6px;
   --radius-md: 12px;
   --radius-lg: 16px;
 }
@@ -106,7 +106,7 @@
   }
 
   ::-webkit-scrollbar-thumb {
-    background: #64748b44;
+    background: #65718444;
     border-radius: 3px;
   }
 }
@@ -115,14 +115,14 @@
   font-size: 24px;
   line-height: 32px;
   letter-spacing: -0.02em;
-  font-weight: 600;
+  font-weight: 700;
 }
 
 @utility text-headline-lg-mobile {
   font-size: 20px;
   line-height: 28px;
   letter-spacing: -0.015em;
-  font-weight: 600;
+  font-weight: 700;
 }
 
 @utility text-headline-md {
@@ -159,8 +159,8 @@
 @utility text-label-sm {
   font-size: 12px;
   line-height: 16px;
-  letter-spacing: 0.06em;
-  font-weight: 700;
+  letter-spacing: 0.03em;
+  font-weight: 600;
 }
 
 @utility text-mono-md {
@@ -181,4 +181,12 @@
   &::-webkit-scrollbar {
     display: none;
   }
+}
+
+@utility pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+@utility pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
 }
