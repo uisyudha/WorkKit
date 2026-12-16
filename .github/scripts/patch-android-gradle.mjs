@@ -226,6 +226,7 @@ if (fs.existsSync(manifestPath)) {
     'android.permission.POST_NOTIFICATIONS',
     'android.permission.FOREGROUND_SERVICE',
     'android.permission.FOREGROUND_SERVICE_DATA_SYNC',
+    'android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK',
     'android.permission.WAKE_LOCK',
   ];
   for (const perm of requiredPermissions) {
@@ -237,15 +238,49 @@ if (fs.existsSync(manifestPath)) {
     }
   }
 
+  // Ensure MainActivity supports Android System PiP without recreating WebView on resize
+  if (manifest.includes('.MainActivity') || manifest.includes('MainActivity')) {
+    const pipConfig =
+      'orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode';
+    manifest = manifest.replace(
+      /(<activity[^>]*android:name=["'][^"']*MainActivity["'][^>]*)(>)/,
+      (_, attrs, close) => {
+        let nextAttrs = attrs;
+        if (!/android:supportsPictureInPicture\s*=/.test(nextAttrs)) {
+          nextAttrs += '\n            android:supportsPictureInPicture="true"';
+        } else {
+          nextAttrs = nextAttrs.replace(
+            /android:supportsPictureInPicture\s*=\s*["'][^"']*["']/,
+            'android:supportsPictureInPicture="true"'
+          );
+        }
+        if (/android:configChanges\s*=/.test(nextAttrs)) {
+          nextAttrs = nextAttrs.replace(
+            /android:configChanges\s*=\s*["'][^"']*["']/,
+            `android:configChanges="${pipConfig}"`
+          );
+        } else {
+          nextAttrs += `\n            android:configChanges="${pipConfig}"`;
+        }
+        return `${nextAttrs}${close}`;
+      }
+    );
+  }
+
   if (!manifest.includes('WorkKitForegroundService')) {
     manifest = manifest.replace(
       /<\/application>/,
-      `        <service\n            android:name=".WorkKitForegroundService"\n            android:exported="false"\n            android:foregroundServiceType="dataSync" />\n    </application>`
+      `        <service\n            android:name=".WorkKitForegroundService"\n            android:exported="false"\n            android:foregroundServiceType="dataSync|mediaPlayback" />\n    </application>`
+    );
+  } else {
+    manifest = manifest.replace(
+      /android:foregroundServiceType="dataSync"/,
+      'android:foregroundServiceType="dataSync|mediaPlayback"'
     );
   }
 
   fs.writeFileSync(manifestPath, manifest, 'utf8');
-  console.log(`Updated ${manifestPath} -> predictive back disabled, FGS & notification permissions configured`);
+  console.log(`Updated ${manifestPath} -> predictive back disabled, PiP, FGS mediaPlayback & notification permissions configured`);
 }
 
 // 5. Copy native Android Java plugin + Python extractor into android/app/src/main

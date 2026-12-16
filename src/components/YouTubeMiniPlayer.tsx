@@ -7,7 +7,6 @@ interface YouTubeMiniPlayerProps {
   onTogglePlay: () => void;
   onNext: () => void;
   onExpand: () => void;
-  onMinimizeToIsland: () => void;
   onClose: () => void;
 }
 
@@ -17,7 +16,6 @@ export const YouTubeMiniPlayer: React.FC<YouTubeMiniPlayerProps> = ({
   onTogglePlay,
   onNext,
   onExpand,
-  onMinimizeToIsland,
   onClose,
 }) => {
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
@@ -135,15 +133,6 @@ export const YouTubeMiniPlayer: React.FC<YouTubeMiniPlayerProps> = ({
           </span>
         </div>
         <div className="flex items-center gap-0.5 shrink-0">
-          <button
-            type="button"
-            onClick={onMinimizeToIsland}
-            title="Sembunyikan ke Dynamic Island"
-            aria-label="Minimize to Dynamic Island"
-            className="w-6 h-6 rounded inline-flex items-center justify-center hover:bg-white/10 text-zinc-300"
-          >
-            <span className="material-symbols-outlined text-[15px]">picture_in_picture_alt</span>
-          </button>
           <button
             type="button"
             onClick={onExpand}

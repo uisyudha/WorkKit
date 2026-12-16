@@ -411,7 +411,7 @@ function buildBrowserShieldScript(pageUrl: string, adShieldEnabled: boolean): st
     }
     if (el.tagName === 'A') {
       try {
-        var resolved = new URL(href, CFG.pageUrl).toString();
+        var resolved = new URL(href, document.baseURI || CFG.pageUrl).toString();
         if (isAdUrl(resolved)) {
           ev.preventDefault();
           ev.stopImmediatePropagation();
@@ -429,6 +429,27 @@ function buildBrowserShieldScript(pageUrl: string, adShieldEnabled: boolean): st
         }
       } catch (e) {}
     }
+  }, true);
+
+  // Intercept GET forms (e.g., Google Search, DuckDuckGo) so submitting navigates the Smart Browser cleanly
+  document.addEventListener('submit', function(ev) {
+    var form = ev.target;
+    if (!form || form.tagName !== 'FORM') return;
+    var method = String(form.getAttribute('method') || 'GET').toUpperCase();
+    if (method !== 'GET') return;
+    try {
+      var action = form.getAttribute('action') || CFG.pageUrl;
+      var target = new URL(action, document.baseURI || CFG.pageUrl);
+      var fd = new FormData(form);
+      fd.forEach(function(val, key) {
+        target.searchParams.append(key, String(val));
+      });
+      if (/^https?:/i.test(target.toString())) {
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+        post('WB_NAVIGATE', { url: target.toString() });
+      }
+    } catch (e) {}
   }, true);
 
   // Network Fetch & XHR interceptor

@@ -46,7 +46,6 @@ import { EditorExportParams, EditorView } from './components/EditorView';
 import { HealthApiView } from './components/HealthApiView';
 import { SmartBrowserDownloadPayload, SmartBrowserView } from './components/SmartBrowserView';
 import { DownloadManagerView } from './components/DownloadManagerView';
-import { DynamicIslandPlayer } from './components/DynamicIslandPlayer';
 import { YouTubeMiniPlayer } from './components/YouTubeMiniPlayer';
 import { SettingsModal } from './components/SettingsModal';
 
@@ -139,28 +138,17 @@ export function App() {
   const [browserTabs, setBrowserTabs] = useState<BrowserTabItem[]>(() => [
     {
       id: 'tab_home',
-      title: 'YouTube Ad-Free',
-      url: 'https://www.youtube.com/watch?v=jfKfPfyJRdk',
-      history: ['https://www.youtube.com/watch?v=jfKfPfyJRdk'],
+      title: 'Google',
+      url: 'https://www.google.com',
+      history: ['https://www.google.com'],
       historyIndex: 0,
       loading: false,
-      isYoutube: true,
-      youtubeVideoId: 'jfKfPfyJRdk',
+      isYoutube: false,
+      youtubeVideoId: null,
       blockedAds: 0,
       blockedPopups: 0,
       blockedRedirects: 0,
-      detectedMedia: [
-        {
-          id: 'yt_jfKfPfyJRdk',
-          url: 'https://www.youtube.com/watch?v=jfKfPfyJRdk',
-          pageUrl: 'https://www.youtube.com/watch?v=jfKfPfyJRdk',
-          title: 'lofi hip hop radio - beats to relax/study to',
-          mimeType: 'video/mp4',
-          kind: 'youtube',
-          qualityLabel: 'YouTube Stream',
-          detectedAt: new Date().toLocaleTimeString('en-US', { hour12: false }),
-        },
-      ],
+      detectedMedia: [],
     },
   ]);
   const [activeBrowserTabId, setActiveBrowserTabId] = useState<string>('tab_home');
@@ -2100,14 +2088,6 @@ export function App() {
     }
   }, [activeTool]);
 
-  const handleShowYouTubePip = useCallback(() => {
-    setYoutubeSession((prev) => ({ ...prev, mode: 'pip' }));
-  }, []);
-
-  const handleMinimizeToIsland = useCallback(() => {
-    setYoutubeSession((prev) => ({ ...prev, mode: 'island' }));
-  }, []);
-
   const handleCloseYouTube = useCallback(() => {
     setYoutubeSession((prev) => ({ ...prev, active: false, isPlaying: false, mode: 'inline' }));
   }, []);
@@ -2249,6 +2229,7 @@ export function App() {
           setAdShieldEnabled={setAdShieldEnabled}
           youtubeSession={youtubeSession}
           setYoutubeSession={setYoutubeSession}
+          externalModalOpen={settingsOpen || exitToastVisible}
           onSendToDownloadManager={handleEnqueueBrowserDownload}
           onAddLog={addLog}
         />
@@ -2271,28 +2252,20 @@ export function App() {
         />
       )}
 
-      <DynamicIslandPlayer
-        session={youtubeSession}
-        onTogglePlay={handleToggleYouTubePlay}
-        onNext={handleNextYouTubeTrack}
-        onExpand={handleExpandYouTube}
-        onShowPip={handleShowYouTubePip}
-        onClose={handleCloseYouTube}
-      />
-
-      <YouTubeMiniPlayer
-        session={youtubeSession}
-        hiddenByInlineStage={
-          activeTool === 'smart-browser' &&
-          Boolean(activeBrowserTab?.isYoutube) &&
-          youtubeSession.mode === 'inline'
-        }
-        onTogglePlay={handleToggleYouTubePlay}
-        onNext={handleNextYouTubeTrack}
-        onExpand={handleExpandYouTube}
-        onMinimizeToIsland={handleMinimizeToIsland}
-        onClose={handleCloseYouTube}
-      />
+      {!isNativeBridgeAvailable() && (
+        <YouTubeMiniPlayer
+          session={youtubeSession}
+          hiddenByInlineStage={
+            activeTool === 'smart-browser' &&
+            Boolean(activeBrowserTab?.isYoutube) &&
+            youtubeSession.mode === 'inline'
+          }
+          onTogglePlay={handleToggleYouTubePlay}
+          onNext={handleNextYouTubeTrack}
+          onExpand={handleExpandYouTube}
+          onClose={handleCloseYouTube}
+        />
+      )}
 
       {settingsOpen && (
         <SettingsModal

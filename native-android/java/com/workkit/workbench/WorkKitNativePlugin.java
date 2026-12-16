@@ -54,6 +54,7 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 @CapacitorPlugin(name = "WorkKitNative")
 public class WorkKitNativePlugin extends Plugin {
@@ -1124,5 +1125,195 @@ public class WorkKitNativePlugin extends Plugin {
                 }
             }
         );
+    }
+
+    private void ensureOsMediaAndPipListeners() {
+        MainActivity.setPipStateListener(inPipMode -> {
+            JSObject ev = new JSObject();
+            ev.put("inPip", inPipMode);
+            notifyListeners("pictureInPictureChanged", ev);
+        });
+        WorkKitForegroundService.setMediaSessionActionListener(action -> {
+            WorkKitSmartBrowser.controlEmbeddedMedia(action);
+            JSObject ev = new JSObject();
+            ev.put("action", action);
+            notifyListeners("mediaPlaybackAction", ev);
+        });
+    }
+
+    @PluginMethod
+    public void openEmbeddedBrowser(PluginCall call) {
+        String url = call.getString("url", "https://www.google.com");
+        boolean adShield = Boolean.TRUE.equals(call.getBoolean("adShield", true));
+        boolean visible = !Boolean.FALSE.equals(call.getBoolean("visible", true));
+        float x = call.getFloat("x", 0f);
+        float y = call.getFloat("y", 160f);
+        float width = call.getFloat("width", 360f);
+        float height = call.getFloat("height", 480f);
+
+        ensureOsMediaAndPipListeners();
+        final AtomicBoolean settled = new AtomicBoolean(false);
+
+        WorkKitSmartBrowser.attachOrUpdateEmbedded(
+            getActivity(),
+            url != null ? url.trim() : "https://www.google.com",
+            adShield,
+            x,
+            y,
+            width,
+            height,
+            visible,
+            new WorkKitSmartBrowser.EventSink() {
+                @Override
+                public void onEvent(String type, JSObject payload) {
+                    JSObject ev = payload != null ? payload : new JSObject();
+                    ev.put("type", type);
+                    notifyListeners("smartBrowserEvent", ev);
+                }
+
+                @Override
+                public void onClosed(String finalUrl, String title, JSArray detectedMedia) {
+                    // Embedded mode lifecycle is managed explicitly via closeEmbeddedBrowser
+                }
+
+                @Override
+                public void onError(String message) {
+                    if (settled.compareAndSet(false, true)) {
+                        call.reject(message != null ? message : "Embedded Smart Browser failed");
+                    }
+                }
+            }
+        );
+
+        if (settled.compareAndSet(false, true)) {
+            JSObject ret = new JSObject();
+            ret.put("ok", true);
+            call.resolve(ret);
+        }
+    }
+
+    @PluginMethod
+    public void navigateEmbeddedBrowser(PluginCall call) {
+        String url = call.getString("url", "");
+        if (url == null || url.trim().isEmpty()) {
+            call.reject("URL is required");
+            return;
+        }
+        WorkKitSmartBrowser.navigateEmbedded(url.trim());
+        JSObject ret = new JSObject();
+        ret.put("ok", true);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void embeddedBrowserBack(PluginCall call) {
+        WorkKitSmartBrowser.goBackEmbedded();
+        JSObject ret = new JSObject();
+        ret.put("ok", true);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void embeddedBrowserForward(PluginCall call) {
+        WorkKitSmartBrowser.goForwardEmbedded();
+        JSObject ret = new JSObject();
+        ret.put("ok", true);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void embeddedBrowserReload(PluginCall call) {
+        WorkKitSmartBrowser.reloadEmbedded();
+        JSObject ret = new JSObject();
+        ret.put("ok", true);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void setEmbeddedBrowserVisible(PluginCall call) {
+        boolean visible = !Boolean.FALSE.equals(call.getBoolean("visible", true));
+        float x = call.getFloat("x", 0f);
+        float y = call.getFloat("y", 0f);
+        float width = call.getFloat("width", 0f);
+        float height = call.getFloat("height", 0f);
+        WorkKitSmartBrowser.setEmbeddedVisible(visible, x, y, width, height);
+        JSObject ret = new JSObject();
+        ret.put("ok", true);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void setEmbeddedBrowserAdShield(PluginCall call) {
+        boolean adShield = Boolean.TRUE.equals(call.getBoolean("adShield", true));
+        WorkKitSmartBrowser.setEmbeddedAdShield(adShield);
+        JSObject ret = new JSObject();
+        ret.put("ok", true);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void closeEmbeddedBrowser(PluginCall call) {
+        WorkKitSmartBrowser.closeEmbedded();
+        JSObject ret = new JSObject();
+        ret.put("ok", true);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void enterPictureInPicture(PluginCall call) {
+        final Activity act = getActivity();
+        if (!(act instanceof MainActivity)) {
+            JSObject ret = new JSObject();
+            ret.put("supported", false);
+            call.resolve(ret);
+            return;
+        }
+        ensureOsMediaAndPipListeners();
+        act.runOnUiThread(() -> {
+            MainActivity ma = (MainActivity) act;
+            ma.updatePipAutoEnter(true);
+            MainActivity.keepWebViewActiveInBackground = true;
+            boolean ok = ma.enterSystemPipMode();
+            JSObject ret = new JSObject();
+            ret.put("supported", ok);
+            call.resolve(ret);
+        });
+    }
+
+    @PluginMethod
+    public void setMediaPlaybackState(PluginCall call) {
+        String title = call.getString("title", "YouTube Ad-Free");
+        String artist = call.getString("artist", "WorkBench Smart Browser");
+        boolean isPlaying = Boolean.TRUE.equals(call.getBoolean("isPlaying", true));
+        boolean autoPip = Boolean.TRUE.equals(call.getBoolean("autoPip", isPlaying));
+
+        ensureOsMediaAndPipListeners();
+        MainActivity.keepWebViewActiveInBackground = isPlaying;
+        Activity act = getActivity();
+        if (act instanceof MainActivity) {
+            ((MainActivity) act).updatePipAutoEnter(autoPip);
+        }
+        WorkKitForegroundService.startOrUpdateMediaPlayback(
+            getContext(),
+            title,
+            artist,
+            isPlaying
+        );
+        JSObject ret = new JSObject();
+        ret.put("ok", true);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void stopMediaPlaybackService(PluginCall call) {
+        MainActivity.keepWebViewActiveInBackground = false;
+        Activity act = getActivity();
+        if (act instanceof MainActivity) {
+            ((MainActivity) act).updatePipAutoEnter(false);
+        }
+        WorkKitForegroundService.stopMediaPlayback(getContext());
+        JSObject ret = new JSObject();
+        ret.put("ok", true);
+        call.resolve(ret);
     }
 }

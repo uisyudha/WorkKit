@@ -134,12 +134,12 @@ export function isYouTubeUrl(rawUrl: string): boolean {
 
 export function normalizeBrowserInput(input: string): string {
   const trimmed = input.trim();
-  if (!trimmed) return 'https://www.youtube.com/watch?v=dQw4w9WgXcQ';
+  if (!trimmed) return 'https://www.google.com';
   if (/^https?:\/\//i.test(trimmed)) return trimmed;
   if (/^[a-z0-9-]+(\.[a-z0-9-]+)+([/:?#].*)?$/i.test(trimmed) && !trimmed.includes(' ')) {
     return `https://${trimmed}`;
   }
-  return `https://html.duckduckgo.com/html/?q=${encodeURIComponent(trimmed)}`;
+  return `https://www.google.com/search?q=${encodeURIComponent(trimmed)}`;
 }
 
 export function detectMediaKind(

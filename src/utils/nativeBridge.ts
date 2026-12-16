@@ -150,12 +150,31 @@ export interface WorkKitNativePlugin {
   addListener(
     eventName: 'smartBrowserEvent',
     listenerFunc: (event: {
-      type: 'blocked_intent' | 'blocked_ad' | 'blocked_popup' | 'media_detected' | 'page_loaded';
+      type:
+        | 'blocked_intent'
+        | 'blocked_ad'
+        | 'blocked_popup'
+        | 'media_detected'
+        | 'page_started'
+        | 'page_loaded'
+        | 'media_state';
       detail?: string;
       url?: string;
       mimeType?: string;
       title?: string;
+      artist?: string;
+      playing?: boolean;
+      canGoBack?: boolean;
+      canGoForward?: boolean;
     }) => void
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'pictureInPictureChanged',
+    listenerFunc: (event: { inPip: boolean }) => void
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'mediaPlaybackAction',
+    listenerFunc: (event: { action: 'play' | 'pause' | 'next' | 'stop' }) => void
   ): Promise<PluginListenerHandle>;
   openSmartBrowser(options: {
     url: string;
@@ -165,6 +184,36 @@ export interface WorkKitNativePlugin {
     title?: string;
     detectedMedia?: Array<{ url: string; mimeType?: string }>;
   }>;
+  openEmbeddedBrowser(options: {
+    url: string;
+    adShield?: boolean;
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    visible?: boolean;
+  }): Promise<{ ok: boolean }>;
+  navigateEmbeddedBrowser(options: { url: string }): Promise<{ ok: boolean }>;
+  embeddedBrowserBack(): Promise<{ ok: boolean }>;
+  embeddedBrowserForward(): Promise<{ ok: boolean }>;
+  embeddedBrowserReload(): Promise<{ ok: boolean }>;
+  setEmbeddedBrowserVisible(options: {
+    visible: boolean;
+    x?: number;
+    y?: number;
+    width?: number;
+    height?: number;
+  }): Promise<{ ok: boolean }>;
+  setEmbeddedBrowserAdShield(options: { adShield: boolean }): Promise<{ ok: boolean }>;
+  closeEmbeddedBrowser(): Promise<{ ok: boolean }>;
+  enterPictureInPicture(): Promise<{ supported: boolean }>;
+  setMediaPlaybackState(options: {
+    title: string;
+    artist?: string;
+    isPlaying: boolean;
+    autoPip?: boolean;
+  }): Promise<{ ok: boolean }>;
+  stopMediaPlaybackService(): Promise<{ ok: boolean }>;
   httpRequest(options: {
     url: string;
     method: string;

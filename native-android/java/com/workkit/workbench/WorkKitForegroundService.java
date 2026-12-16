@@ -10,12 +10,16 @@ import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
+import android.graphics.drawable.Icon;
 import android.media.MediaCodec;
 import android.media.MediaCodecInfo;
 import android.media.MediaExtractor;
 import android.media.MediaFormat;
+import android.media.MediaMetadata;
 import android.media.MediaMetadataRetriever;
 import android.media.MediaMuxer;
+import android.media.session.MediaSession;
+import android.media.session.PlaybackState;
 import android.net.Uri;
 import android.net.wifi.WifiManager;
 import android.os.Build;
@@ -115,6 +119,9 @@ public class WorkKitForegroundService extends Service {
     public static final String ACTION_RUN_TRANSFORM = "com.workkit.workbench.action.RUN_TRANSFORM";
     public static final String ACTION_CANCEL_TASK = "com.workkit.workbench.action.CANCEL_TASK";
     public static final String ACTION_FINISH = "com.workkit.workbench.action.FINISH";
+    public static final String ACTION_MEDIA_START_OR_UPDATE = "com.workkit.workbench.action.MEDIA_START_OR_UPDATE";
+    public static final String ACTION_MEDIA_CONTROL = "com.workkit.workbench.action.MEDIA_CONTROL";
+    public static final String ACTION_MEDIA_STOP = "com.workkit.workbench.action.MEDIA_STOP";
 
     public static final String EXTRA_TITLE = "title";
     public static final String EXTRA_DETAIL = "detail";
@@ -140,10 +147,17 @@ public class WorkKitForegroundService extends Service {
     public static final String EXTRA_FORCE_TRANSCODE = "forceTranscode";
     public static final String EXTRA_OUT_FILENAME = "outFilename";
 
+    public static final String EXTRA_MEDIA_TITLE = "mediaTitle";
+    public static final String EXTRA_MEDIA_ARTIST = "mediaArtist";
+    public static final String EXTRA_MEDIA_PLAYING = "mediaPlaying";
+    public static final String EXTRA_MEDIA_COMMAND = "mediaCommand";
+
     private static final String CHANNEL_ONGOING_ID = "workkit_background_tasks";
     private static final String CHANNEL_DONE_ID = "workkit_task_results";
+    private static final String CHANNEL_MEDIA_ID = "workkit_media_playback";
     private static final int NOTIFICATION_ONGOING_ID = 4101;
     private static final int NOTIFICATION_DONE_ID = 4102;
+    private static final int NOTIFICATION_MEDIA_ID = 4103;
 
     public static class DownloadTaskSnapshot {
         public volatile String taskId;
@@ -166,6 +180,10 @@ public class WorkKitForegroundService extends Service {
         void onError(DownloadTaskSnapshot snapshot);
     }
 
+    public interface MediaSessionActionListener {
+        void onAction(String action);
+    }
+
     private static volatile WorkKitForegroundService activeInstance = null;
     private static final Map<String, DownloadTaskSnapshot> taskSnapshots = new ConcurrentHashMap<>();
     private static final Map<String, DownloadCallback> taskCallbacks = new ConcurrentHashMap<>();
@@ -175,11 +193,57 @@ public class WorkKitForegroundService extends Service {
     private static final Map<String, Set<HttpURLConnection>> activeHttpConnections = new ConcurrentHashMap<>();
     private static final AtomicInteger activeJobs = new AtomicInteger(0);
     private static volatile long lastNotifyMs = 0L;
+    private static volatile MediaSessionActionListener mediaActionListener = null;
+    private static volatile boolean mediaPlaybackActive = false;
+    private static volatile String currentMediaTitle = "YouTube Ad-Free";
+    private static volatile String currentMediaArtist = "WorkBench Smart Browser";
+    private static volatile boolean currentMediaPlaying = false;
 
     private final ExecutorService downloadExecutor = Executors.newCachedThreadPool();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private PowerManager.WakeLock wakeLock;
     private WifiManager.WifiLock wifiLock;
+    private MediaSession mediaSession;
+
+    public static void setMediaSessionActionListener(MediaSessionActionListener listener) {
+        mediaActionListener = listener;
+    }
+
+    public static void startOrUpdateMediaPlayback(
+        Context ctx,
+        String title,
+        String artist,
+        boolean isPlaying
+    ) {
+        if (ctx == null) return;
+        try {
+            Context appCtx = ctx.getApplicationContext();
+            Intent intent = new Intent(appCtx, WorkKitForegroundService.class);
+            intent.setAction(ACTION_MEDIA_START_OR_UPDATE);
+            intent.putExtra(EXTRA_MEDIA_TITLE, title != null && !title.isEmpty() ? title : "YouTube Ad-Free");
+            intent.putExtra(EXTRA_MEDIA_ARTIST, artist != null && !artist.isEmpty() ? artist : "WorkBench");
+            intent.putExtra(EXTRA_MEDIA_PLAYING, isPlaying);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                appCtx.startForegroundService(intent);
+            } else {
+                appCtx.startService(intent);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    public static void stopMediaPlayback(Context ctx) {
+        if (ctx == null) return;
+        mediaPlaybackActive = false;
+        currentMediaPlaying = false;
+        try {
+            Context appCtx = ctx.getApplicationContext();
+            Intent intent = new Intent(appCtx, WorkKitForegroundService.class);
+            intent.setAction(ACTION_MEDIA_STOP);
+            appCtx.startService(intent);
+        } catch (Throwable ignored) {
+        }
+    }
 
     public static void setDownloadCallback(String taskId, DownloadCallback callback) {
         if (taskId == null) return;
@@ -367,8 +431,7 @@ public class WorkKitForegroundService extends Service {
 
     public static void finishActive(Context context, String title, String detail, boolean success) {
         int remaining = activeJobs.get();
-        if (remaining > 0) {
-            // Another background download is still active; don't kill the foreground service yet.
+        if (remaining > 0 || mediaPlaybackActive) {
             if (title != null && !title.isEmpty()) {
                 postCompletionNotificationStatic(context, title, detail != null ? detail : "", success);
             }
@@ -400,10 +463,12 @@ public class WorkKitForegroundService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent == null) {
-            releaseLocks();
-            MainActivity.keepWebViewActiveInBackground = false;
-            stopForegroundCompat();
-            stopSelf();
+            if (activeJobs.get() <= 0 && !mediaPlaybackActive) {
+                releaseLocks();
+                MainActivity.keepWebViewActiveInBackground = false;
+                stopForegroundCompat();
+                stopSelf();
+            }
             return START_NOT_STICKY;
         }
 
@@ -413,6 +478,25 @@ public class WorkKitForegroundService extends Service {
             String detail = intent.getStringExtra(EXTRA_DETAIL);
             boolean success = intent.getBooleanExtra(EXTRA_SUCCESS, true);
             finishActive(this, title, detail, success);
+            return START_NOT_STICKY;
+        }
+
+        if (ACTION_MEDIA_START_OR_UPDATE.equals(action)) {
+            String mTitle = intent.getStringExtra(EXTRA_MEDIA_TITLE);
+            String mArtist = intent.getStringExtra(EXTRA_MEDIA_ARTIST);
+            boolean playing = intent.getBooleanExtra(EXTRA_MEDIA_PLAYING, true);
+            handleMediaStartOrUpdate(mTitle, mArtist, playing);
+            return START_STICKY;
+        }
+
+        if (ACTION_MEDIA_CONTROL.equals(action)) {
+            String cmd = intent.getStringExtra(EXTRA_MEDIA_COMMAND);
+            handleMediaControlCommand(cmd);
+            return START_STICKY;
+        }
+
+        if (ACTION_MEDIA_STOP.equals(action)) {
+            handleMediaStop();
             return START_NOT_STICKY;
         }
 
@@ -434,16 +518,15 @@ public class WorkKitForegroundService extends Service {
         Notification notification = buildOngoingNotificationStatic(this, title, detail, kind, progress);
         try {
             if (Build.VERSION.SDK_INT >= 34) {
-                startForeground(
-                    NOTIFICATION_ONGOING_ID,
-                    notification,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-                );
+                int fgsType = mediaPlaybackActive
+                    ? (ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC | ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+                    : ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC;
+                startForeground(NOTIFICATION_ONGOING_ID, notification, fgsType);
             } else {
                 startForeground(NOTIFICATION_ONGOING_ID, notification);
             }
         } catch (Throwable err) {
-            if (activeJobs.get() <= 0) {
+            if (activeJobs.get() <= 0 && !mediaPlaybackActive) {
                 MainActivity.keepWebViewActiveInBackground = false;
                 releaseLocks();
                 stopSelf();
@@ -5358,9 +5441,200 @@ public class WorkKitForegroundService extends Service {
         if (activeInstance == this) {
             activeInstance = null;
         }
+        releaseMediaSession();
+        mediaPlaybackActive = false;
         MainActivity.keepWebViewActiveInBackground = false;
         releaseLocks();
         super.onDestroy();
+    }
+
+    private void ensureMediaSession() {
+        if (mediaSession != null) return;
+        mediaSession = new MediaSession(this, "WorkBenchMedia");
+        mediaSession.setFlags(
+            MediaSession.FLAG_HANDLES_MEDIA_BUTTONS | MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS
+        );
+        mediaSession.setCallback(new MediaSession.Callback() {
+            @Override
+            public void onPlay() {
+                dispatchMediaAction("play");
+                handleMediaStartOrUpdate(currentMediaTitle, currentMediaArtist, true);
+            }
+
+            @Override
+            public void onPause() {
+                dispatchMediaAction("pause");
+                handleMediaStartOrUpdate(currentMediaTitle, currentMediaArtist, false);
+            }
+
+            @Override
+            public void onSkipToNext() {
+                dispatchMediaAction("next");
+            }
+
+            @Override
+            public void onStop() {
+                dispatchMediaAction("stop");
+                handleMediaStop();
+            }
+        }, mainHandler);
+        mediaSession.setActive(true);
+    }
+
+    private void releaseMediaSession() {
+        if (mediaSession != null) {
+            try {
+                mediaSession.setActive(false);
+                mediaSession.release();
+            } catch (Throwable ignored) {
+            }
+            mediaSession = null;
+        }
+    }
+
+    private void dispatchMediaAction(String action) {
+        WorkKitSmartBrowser.controlEmbeddedMedia(action);
+        MediaSessionActionListener listener = mediaActionListener;
+        if (listener != null) {
+            listener.onAction(action);
+        }
+    }
+
+    private void handleMediaStartOrUpdate(String title, String artist, boolean playing) {
+        if (title != null && !title.isEmpty()) currentMediaTitle = title;
+        if (artist != null && !artist.isEmpty()) currentMediaArtist = artist;
+        currentMediaPlaying = playing;
+        mediaPlaybackActive = true;
+        MainActivity.keepWebViewActiveInBackground = playing;
+        if (playing) {
+            acquireLocks();
+        }
+
+        ensureMediaSession();
+        MediaMetadata.Builder meta = new MediaMetadata.Builder()
+            .putString(MediaMetadata.METADATA_KEY_TITLE, currentMediaTitle)
+            .putString(MediaMetadata.METADATA_KEY_ARTIST, currentMediaArtist);
+        mediaSession.setMetadata(meta.build());
+
+        int stateCode = playing ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED;
+        long actions =
+            PlaybackState.ACTION_PLAY |
+            PlaybackState.ACTION_PAUSE |
+            PlaybackState.ACTION_PLAY_PAUSE |
+            PlaybackState.ACTION_SKIP_TO_NEXT |
+            PlaybackState.ACTION_STOP;
+        PlaybackState pbState = new PlaybackState.Builder()
+            .setActions(actions)
+            .setState(stateCode, PlaybackState.PLAYBACK_POSITION_UNKNOWN, playing ? 1.0f : 0.0f)
+            .build();
+        mediaSession.setPlaybackState(pbState);
+        mediaSession.setActive(true);
+
+        Notification mediaNotif = buildMediaStyleNotification();
+        if (activeJobs.get() > 0) {
+            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null) {
+                nm.notify(NOTIFICATION_MEDIA_ID, mediaNotif);
+            }
+        } else {
+            try {
+                if (Build.VERSION.SDK_INT >= 29) {
+                    startForeground(
+                        NOTIFICATION_MEDIA_ID,
+                        mediaNotif,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                    );
+                } else {
+                    startForeground(NOTIFICATION_MEDIA_ID, mediaNotif);
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private void handleMediaControlCommand(String cmd) {
+        if ("play_pause".equals(cmd)) {
+            boolean nextPlaying = !currentMediaPlaying;
+            dispatchMediaAction(nextPlaying ? "play" : "pause");
+            handleMediaStartOrUpdate(currentMediaTitle, currentMediaArtist, nextPlaying);
+        } else if ("next".equals(cmd)) {
+            dispatchMediaAction("next");
+        } else if ("stop".equals(cmd)) {
+            dispatchMediaAction("stop");
+            handleMediaStop();
+        }
+    }
+
+    private void handleMediaStop() {
+        mediaPlaybackActive = false;
+        currentMediaPlaying = false;
+        releaseMediaSession();
+        NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm != null) {
+            nm.cancel(NOTIFICATION_MEDIA_ID);
+        }
+        if (activeJobs.get() <= 0) {
+            MainActivity.keepWebViewActiveInBackground = false;
+            releaseLocks();
+            stopForegroundCompat();
+            stopSelf();
+        }
+    }
+
+    private PendingIntent createMediaActionIntent(String cmd, int reqCode) {
+        Intent i = new Intent(this, WorkKitForegroundService.class);
+        i.setAction(ACTION_MEDIA_CONTROL);
+        i.putExtra(EXTRA_MEDIA_COMMAND, cmd);
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            flags |= PendingIntent.FLAG_IMMUTABLE;
+        }
+        return PendingIntent.getService(this, reqCode, i, flags);
+    }
+
+    private Notification buildMediaStyleNotification() {
+        int toggleIcon = currentMediaPlaying
+            ? android.R.drawable.ic_media_pause
+            : android.R.drawable.ic_media_play;
+        String toggleLabel = currentMediaPlaying ? "Pause" : "Play";
+
+        Notification.Action playPauseAction = new Notification.Action.Builder(
+            Icon.createWithResource(this, toggleIcon),
+            toggleLabel,
+            createMediaActionIntent("play_pause", 701)
+        ).build();
+        Notification.Action nextAction = new Notification.Action.Builder(
+            Icon.createWithResource(this, android.R.drawable.ic_media_next),
+            "Next",
+            createMediaActionIntent("next", 702)
+        ).build();
+        Notification.Action stopAction = new Notification.Action.Builder(
+            Icon.createWithResource(this, android.R.drawable.ic_menu_close_clear_cancel),
+            "Tutup",
+            createMediaActionIntent("stop", 703)
+        ).build();
+
+        Notification.MediaStyle style = new Notification.MediaStyle()
+            .setMediaSession(mediaSession.getSessionToken())
+            .setShowActionsInCompactView(0, 1, 2);
+
+        Notification.Builder builder = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+            ? new Notification.Builder(this, CHANNEL_MEDIA_ID)
+            : new Notification.Builder(this);
+
+        return builder
+            .setSmallIcon(android.R.drawable.ic_media_play)
+            .setContentTitle(currentMediaTitle)
+            .setContentText(currentMediaArtist + (currentMediaPlaying ? " · Memutar di latar belakang" : " · Dijeda"))
+            .setContentIntent(createOpenAppPendingIntent(this))
+            .setOngoing(currentMediaPlaying)
+            .setOnlyAlertOnce(true)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .addAction(playPauseAction)
+            .addAction(nextAction)
+            .addAction(stopAction)
+            .setStyle(style)
+            .build();
     }
 
     @Override
@@ -5448,6 +5722,15 @@ public class WorkKitForegroundService extends Service {
             );
             done.setDescription("Notifikasi ketika proses download atau konversi selesai");
             nm.createNotificationChannel(done);
+
+            NotificationChannel mediaCh = new NotificationChannel(
+                CHANNEL_MEDIA_ID,
+                "Pemutar Media Latar Belakang",
+                NotificationManager.IMPORTANCE_LOW
+            );
+            mediaCh.setDescription("Kontrol pemutaran YouTube & media bawaan Android (Dynamic Island / Media Player)");
+            mediaCh.setShowBadge(false);
+            nm.createNotificationChannel(mediaCh);
         }
     }
 
