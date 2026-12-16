@@ -11,6 +11,9 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.graphics.drawable.Icon;
+import android.media.AudioAttributes;
+import android.media.AudioFocusRequest;
+import android.media.AudioManager;
 import android.media.MediaCodec;
 import android.media.MediaCodecInfo;
 import android.media.MediaExtractor;
@@ -150,6 +153,8 @@ public class WorkKitForegroundService extends Service {
     public static final String EXTRA_MEDIA_TITLE = "mediaTitle";
     public static final String EXTRA_MEDIA_ARTIST = "mediaArtist";
     public static final String EXTRA_MEDIA_PLAYING = "mediaPlaying";
+    public static final String EXTRA_MEDIA_POSITION_MS = "mediaPositionMs";
+    public static final String EXTRA_MEDIA_DURATION_MS = "mediaDurationMs";
     public static final String EXTRA_MEDIA_COMMAND = "mediaCommand";
 
     private static final String CHANNEL_ONGOING_ID = "workkit_background_tasks";
@@ -198,12 +203,25 @@ public class WorkKitForegroundService extends Service {
     private static volatile String currentMediaTitle = "YouTube Ad-Free";
     private static volatile String currentMediaArtist = "WorkBench Smart Browser";
     private static volatile boolean currentMediaPlaying = false;
+    private static volatile long currentMediaPositionMs = 0L;
+    private static volatile long currentMediaDurationMs = 0L;
 
     private final ExecutorService downloadExecutor = Executors.newCachedThreadPool();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private PowerManager.WakeLock wakeLock;
     private WifiManager.WifiLock wifiLock;
     private MediaSession mediaSession;
+    private AudioManager audioManager;
+    private AudioFocusRequest audioFocusRequest;
+    private final AudioManager.OnAudioFocusChangeListener audioFocusListener = focusChange -> {
+        if (focusChange == AudioManager.AUDIOFOCUS_LOSS) {
+            dispatchMediaAction("pause");
+            handleMediaStartOrUpdate(currentMediaTitle, currentMediaArtist, false, currentMediaPositionMs, currentMediaDurationMs);
+        } else if (focusChange == AudioManager.AUDIOFOCUS_GAIN && mediaPlaybackActive && !currentMediaPlaying) {
+            dispatchMediaAction("play");
+            handleMediaStartOrUpdate(currentMediaTitle, currentMediaArtist, true, currentMediaPositionMs, currentMediaDurationMs);
+        }
+    };
 
     public static void setMediaSessionActionListener(MediaSessionActionListener listener) {
         mediaActionListener = listener;
@@ -215,6 +233,17 @@ public class WorkKitForegroundService extends Service {
         String artist,
         boolean isPlaying
     ) {
+        startOrUpdateMediaPlayback(ctx, title, artist, isPlaying, 0L, 0L);
+    }
+
+    public static void startOrUpdateMediaPlayback(
+        Context ctx,
+        String title,
+        String artist,
+        boolean isPlaying,
+        long positionMs,
+        long durationMs
+    ) {
         if (ctx == null) return;
         try {
             Context appCtx = ctx.getApplicationContext();
@@ -223,6 +252,8 @@ public class WorkKitForegroundService extends Service {
             intent.putExtra(EXTRA_MEDIA_TITLE, title != null && !title.isEmpty() ? title : "YouTube Ad-Free");
             intent.putExtra(EXTRA_MEDIA_ARTIST, artist != null && !artist.isEmpty() ? artist : "WorkBench");
             intent.putExtra(EXTRA_MEDIA_PLAYING, isPlaying);
+            intent.putExtra(EXTRA_MEDIA_POSITION_MS, Math.max(0L, positionMs));
+            intent.putExtra(EXTRA_MEDIA_DURATION_MS, Math.max(0L, durationMs));
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 appCtx.startForegroundService(intent);
             } else {
@@ -485,7 +516,9 @@ public class WorkKitForegroundService extends Service {
             String mTitle = intent.getStringExtra(EXTRA_MEDIA_TITLE);
             String mArtist = intent.getStringExtra(EXTRA_MEDIA_ARTIST);
             boolean playing = intent.getBooleanExtra(EXTRA_MEDIA_PLAYING, true);
-            handleMediaStartOrUpdate(mTitle, mArtist, playing);
+            long posMs = intent.getLongExtra(EXTRA_MEDIA_POSITION_MS, 0L);
+            long durMs = intent.getLongExtra(EXTRA_MEDIA_DURATION_MS, 0L);
+            handleMediaStartOrUpdate(mTitle, mArtist, playing, posMs, durMs);
             return START_STICKY;
         }
 
@@ -5441,11 +5474,53 @@ public class WorkKitForegroundService extends Service {
         if (activeInstance == this) {
             activeInstance = null;
         }
+        abandonMediaAudioFocus();
         releaseMediaSession();
         mediaPlaybackActive = false;
         MainActivity.keepWebViewActiveInBackground = false;
         releaseLocks();
         super.onDestroy();
+    }
+
+    private void requestMediaAudioFocus() {
+        try {
+            if (audioManager == null) {
+                audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+            }
+            if (audioManager == null) return;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                if (audioFocusRequest == null) {
+                    AudioAttributes attrs = new AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
+                        .build();
+                    audioFocusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                        .setAudioAttributes(attrs)
+                        .setOnAudioFocusChangeListener(audioFocusListener, mainHandler)
+                        .build();
+                }
+                audioManager.requestAudioFocus(audioFocusRequest);
+            } else {
+                audioManager.requestAudioFocus(
+                    audioFocusListener,
+                    AudioManager.STREAM_MUSIC,
+                    AudioManager.AUDIOFOCUS_GAIN
+                );
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void abandonMediaAudioFocus() {
+        try {
+            if (audioManager == null) return;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && audioFocusRequest != null) {
+                audioManager.abandonAudioFocusRequest(audioFocusRequest);
+            } else {
+                audioManager.abandonAudioFocus(audioFocusListener);
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     private void ensureMediaSession() {
@@ -5458,13 +5533,13 @@ public class WorkKitForegroundService extends Service {
             @Override
             public void onPlay() {
                 dispatchMediaAction("play");
-                handleMediaStartOrUpdate(currentMediaTitle, currentMediaArtist, true);
+                handleMediaStartOrUpdate(currentMediaTitle, currentMediaArtist, true, currentMediaPositionMs, currentMediaDurationMs);
             }
 
             @Override
             public void onPause() {
                 dispatchMediaAction("pause");
-                handleMediaStartOrUpdate(currentMediaTitle, currentMediaArtist, false);
+                handleMediaStartOrUpdate(currentMediaTitle, currentMediaArtist, false, currentMediaPositionMs, currentMediaDurationMs);
             }
 
             @Override
@@ -5500,20 +5575,34 @@ public class WorkKitForegroundService extends Service {
         }
     }
 
-    private void handleMediaStartOrUpdate(String title, String artist, boolean playing) {
+    private void handleMediaStartOrUpdate(
+        String title,
+        String artist,
+        boolean playing,
+        long positionMs,
+        long durationMs
+    ) {
         if (title != null && !title.isEmpty()) currentMediaTitle = title;
         if (artist != null && !artist.isEmpty()) currentMediaArtist = artist;
         currentMediaPlaying = playing;
+        currentMediaPositionMs = Math.max(0L, positionMs);
+        if (durationMs > 0L) {
+            currentMediaDurationMs = durationMs;
+        }
         mediaPlaybackActive = true;
         MainActivity.keepWebViewActiveInBackground = playing;
         if (playing) {
             acquireLocks();
+            requestMediaAudioFocus();
         }
 
         ensureMediaSession();
         MediaMetadata.Builder meta = new MediaMetadata.Builder()
             .putString(MediaMetadata.METADATA_KEY_TITLE, currentMediaTitle)
             .putString(MediaMetadata.METADATA_KEY_ARTIST, currentMediaArtist);
+        if (currentMediaDurationMs > 0L) {
+            meta.putLong(MediaMetadata.METADATA_KEY_DURATION, currentMediaDurationMs);
+        }
         mediaSession.setMetadata(meta.build());
 
         int stateCode = playing ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED;
@@ -5525,7 +5614,7 @@ public class WorkKitForegroundService extends Service {
             PlaybackState.ACTION_STOP;
         PlaybackState pbState = new PlaybackState.Builder()
             .setActions(actions)
-            .setState(stateCode, PlaybackState.PLAYBACK_POSITION_UNKNOWN, playing ? 1.0f : 0.0f)
+            .setState(stateCode, currentMediaPositionMs, playing ? 1.0f : 0.0f)
             .build();
         mediaSession.setPlaybackState(pbState);
         mediaSession.setActive(true);
@@ -5556,7 +5645,7 @@ public class WorkKitForegroundService extends Service {
         if ("play_pause".equals(cmd)) {
             boolean nextPlaying = !currentMediaPlaying;
             dispatchMediaAction(nextPlaying ? "play" : "pause");
-            handleMediaStartOrUpdate(currentMediaTitle, currentMediaArtist, nextPlaying);
+            handleMediaStartOrUpdate(currentMediaTitle, currentMediaArtist, nextPlaying, currentMediaPositionMs, currentMediaDurationMs);
         } else if ("next".equals(cmd)) {
             dispatchMediaAction("next");
         } else if ("stop".equals(cmd)) {
@@ -5568,6 +5657,9 @@ public class WorkKitForegroundService extends Service {
     private void handleMediaStop() {
         mediaPlaybackActive = false;
         currentMediaPlaying = false;
+        currentMediaPositionMs = 0L;
+        currentMediaDurationMs = 0L;
+        abandonMediaAudioFocus();
         releaseMediaSession();
         NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm != null) {
@@ -5626,6 +5718,7 @@ public class WorkKitForegroundService extends Service {
             .setSmallIcon(android.R.drawable.ic_media_play)
             .setContentTitle(currentMediaTitle)
             .setContentText(currentMediaArtist + (currentMediaPlaying ? " · Memutar di latar belakang" : " · Dijeda"))
+            .setCategory(Notification.CATEGORY_TRANSPORT)
             .setContentIntent(createOpenAppPendingIntent(this))
             .setOngoing(currentMediaPlaying)
             .setOnlyAlertOnce(true)

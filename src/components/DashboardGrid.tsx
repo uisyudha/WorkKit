@@ -42,24 +42,39 @@ interface DashboardGridProps {
 
 interface ToolCardDef {
   id: ToolId;
+  category: 'media' | 'api';
   title: string;
   description: string;
   icon: string;
   badgeText: string;
-  badgeVariant: 'accent' | 'neutral' | 'outline-accent';
+  badgeVariant: 'success' | 'accent' | 'neutral' | 'warning';
+  iconTinted?: boolean;
 }
 
 const TOOLS: ToolCardDef[] = [
   {
+    id: 'smart-browser',
+    category: 'media',
+    title: 'Smart Browser',
+    description: 'AdBlock, YT PiP & Video Sniffer',
+    icon: 'language',
+    badgeText: 'Shield',
+    badgeVariant: 'success',
+    iconTinted: true,
+  },
+  {
     id: 'videograb',
+    category: 'media',
     title: 'VideoGrab',
     description: 'URL download & YT to MP3',
     icon: 'download',
     badgeText: 'Ready',
     badgeVariant: 'accent',
+    iconTinted: true,
   },
   {
     id: 'compressor',
+    category: 'media',
     title: 'Video Compressor',
     description: 'Optimum size, quality kept',
     icon: 'compress',
@@ -68,6 +83,7 @@ const TOOLS: ToolCardDef[] = [
   },
   {
     id: 'editor',
+    category: 'media',
     title: 'Video Editor',
     description: 'Trim & merge clips',
     icon: 'content_cut',
@@ -76,27 +92,23 @@ const TOOLS: ToolCardDef[] = [
   },
   {
     id: 'health-api',
+    category: 'api',
     title: 'SATUSEHAT & BPJS',
     description: 'FHIR R4 Postman & VClaim API',
-    icon: 'api',
-    badgeText: 'Modular',
-    badgeVariant: 'outline-accent',
-  },
-  {
-    id: 'smart-browser',
-    title: 'Smart Browser',
-    description: 'AdBlock, YT PiP & Video Sniffer',
-    icon: 'public',
-    badgeText: 'Shield',
-    badgeVariant: 'accent',
+    icon: 'medical_services',
+    badgeText: 'FHIR / JKN',
+    badgeVariant: 'success',
+    iconTinted: true,
   },
   {
     id: 'download-manager',
+    category: 'api',
     title: 'Download Manager',
     description: 'Multi-thread, Pause/Resume & Torrent',
     icon: 'downloading',
     badgeText: 'Active',
-    badgeVariant: 'outline-accent',
+    badgeVariant: 'accent',
+    iconTinted: true,
   },
 ];
 
@@ -141,13 +153,83 @@ export const DashboardGrid: React.FC<DashboardGridProps> = ({
     ).length;
   const totalQueueCount =
     unlinkedVideoGrabQueue.length + mediaQueue.length + downloadQueue.length;
+
+  const mediaTools = TOOLS.filter((t) => t.category === 'media');
+  const apiTools = TOOLS.filter((t) => t.category === 'api');
+
+  const renderToolCard = (tool: ToolCardDef) => {
+    const isRunning = activeTasks[tool.id];
+    const badgeClasses = isRunning
+      ? 'bg-light-warning-container dark:bg-dark-warning-container text-light-on-warning-container dark:text-dark-on-warning-container'
+      : tool.badgeVariant === 'success'
+        ? 'bg-light-success-container dark:bg-dark-success-container text-light-on-success-container dark:text-dark-on-success-container'
+        : tool.badgeVariant === 'accent'
+          ? 'bg-light-secondary-container dark:bg-dark-secondary-container text-light-on-secondary-container dark:text-dark-on-secondary-container'
+          : tool.badgeVariant === 'warning'
+            ? 'bg-light-warning-container dark:bg-dark-warning-container text-light-on-warning-container dark:text-dark-on-warning-container'
+            : 'bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant';
+
+    return (
+      <button
+        key={tool.id}
+        type="button"
+        onClick={() => onSelectTool(tool.id)}
+        className="h-full text-left bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-md p-gutter-lg flex flex-col justify-between gap-gutter-lg hover:border-light-primary dark:hover:border-dark-primary active:scale-[0.98] focus-visible:outline focus-visible:outline-2 focus-visible:outline-light-primary dark:focus-visible:outline-dark-primary transition-all duration-100"
+      >
+        <header className="flex items-start justify-between gap-gutter-xs w-full">
+          <div
+            className={`w-11 h-11 rounded-md border border-light-outline-variant dark:border-dark-outline-variant flex items-center justify-center text-light-primary dark:text-dark-primary shrink-0 ${
+              tool.iconTinted
+                ? 'bg-light-primary-container dark:bg-dark-secondary-container'
+                : 'bg-light-surface-container dark:bg-dark-surface-container'
+            }`}
+          >
+            <span className="material-symbols-outlined text-[22px]" aria-hidden="true">
+              {tool.icon}
+            </span>
+          </div>
+          <span
+            role="status"
+            className={`inline-flex items-center gap-1 px-gutter-sm py-1 rounded-full font-label text-label-sm whitespace-nowrap shrink-0 ${badgeClasses}`}
+          >
+            {isRunning && (
+              <span className="w-1.5 h-1.5 rounded-full bg-light-warning dark:bg-dark-warning animate-pulse" />
+            )}
+            <span className="tabular-nums">
+              {isRunning
+                ? tool.id === 'compressor' && typeof compressorProgress === 'number'
+                  ? `${compressorProgress}%`
+                  : tool.id === 'editor' && typeof editorProgress === 'number'
+                    ? `${editorProgress}%`
+                    : tool.id === 'videograb' && typeof videoGrabProgress === 'number'
+                      ? `${videoGrabProgress}%`
+                      : tool.id === 'download-manager' &&
+                          typeof downloadManagerProgress === 'number'
+                        ? `${downloadManagerProgress}%`
+                        : 'Active'
+                : tool.badgeText}
+            </span>
+          </span>
+        </header>
+        <div className="flex flex-col gap-gutter-xs min-w-0">
+          <h3 className="font-title text-title-md text-light-on-surface dark:text-dark-on-surface truncate">
+            {tool.title}
+          </h3>
+          <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant line-clamp-2 text-pretty">
+            {tool.description}
+          </p>
+        </div>
+      </button>
+    );
+  };
+
   return (
-    <div className="min-h-screen max-w-[420px] mx-auto flex flex-col bg-light-surface dark:bg-dark-surface sm:border-x sm:border-light-outline-variant/60 dark:sm:border-dark-outline-variant/60 transition-colors duration-200">
-      {/* Top Header */}
-      <header className="px-page-margin pt-gutter-lg pb-gutter-md flex items-center justify-between gap-gutter-sm border-b border-light-outline-variant dark:border-dark-outline-variant">
+    <div className="min-h-screen w-full max-w-[430px] mx-auto flex flex-col bg-light-surface dark:bg-dark-surface sm:border-x sm:border-light-outline-variant/60 dark:sm:border-dark-outline-variant/60 transition-colors duration-200">
+      {/* Top App Bar (56px) */}
+      <header className="sticky top-0 z-20 h-14 px-page-margin flex items-center justify-between gap-gutter-sm bg-light-surface-container-low/95 dark:bg-dark-surface-container-low/95 backdrop-blur border-b border-light-outline-variant dark:border-dark-outline-variant shrink-0">
         <div className="flex items-center gap-gutter-sm min-w-0">
-          <div className="w-8 h-8 rounded bg-light-secondary-container dark:bg-dark-secondary-container border border-light-outline-variant dark:border-dark-outline-variant flex items-center justify-center text-light-primary dark:text-dark-primary shrink-0">
-            <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+          <div className="w-9 h-9 rounded-md bg-light-primary-container dark:bg-dark-secondary-container border border-light-outline-variant dark:border-dark-outline-variant flex items-center justify-center text-light-primary dark:text-dark-primary shrink-0">
+            <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
               terminal
             </span>
           </div>
@@ -156,25 +238,25 @@ export const DashboardGrid: React.FC<DashboardGridProps> = ({
           </h1>
           <span
             role="status"
-            className="inline-flex items-center gap-gutter-xs px-gutter-sm py-0.5 rounded-full bg-light-success-container dark:bg-dark-success-container text-light-on-success-container dark:text-dark-on-success-container font-label text-label-sm shrink-0"
+            className="inline-flex items-center gap-gutter-xs px-gutter-sm py-1 rounded-full bg-light-success-container dark:bg-dark-success-container text-light-on-success-container dark:text-dark-on-success-container font-label text-label-sm shrink-0"
           >
             <span
               className="w-1.5 h-1.5 rounded-full bg-light-success dark:bg-dark-success"
               aria-hidden="true"
             />
-            <span>Local Ready</span>
+            <span className="whitespace-nowrap">Local Ready</span>
           </span>
         </div>
 
-        {/* Instant Theme Toggle & Settings/Logs Shortcut */}
+        {/* Theme Toggle & Settings (44x44px touch targets) */}
         <div className="flex items-center gap-gutter-xs shrink-0">
           <button
             type="button"
             onClick={onToggleTheme}
             aria-label="Toggle dark mode"
-            className="inline-flex items-center justify-center w-9 h-9 rounded bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition-colors duration-100"
+            className="inline-flex items-center justify-center w-11 h-11 rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface hover:border-light-primary dark:hover:border-dark-primary active:scale-95 transition-all duration-100 shrink-0"
           >
-            <span className="material-symbols-outlined text-[18px]">
+            <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
               {isDark ? 'light_mode' : 'dark_mode'}
             </span>
           </button>
@@ -182,102 +264,67 @@ export const DashboardGrid: React.FC<DashboardGridProps> = ({
             type="button"
             onClick={onOpenSettings}
             aria-label="Open settings"
-            className="inline-flex items-center justify-center w-9 h-9 rounded bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface transition-colors duration-100"
+            className="inline-flex items-center justify-center w-11 h-11 rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface hover:border-light-primary dark:hover:border-dark-primary active:scale-95 transition-all duration-100 shrink-0"
           >
-            <span className="material-symbols-outlined text-[18px]">settings</span>
+            <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
+              settings
+            </span>
           </button>
         </div>
       </header>
 
       {/* Main Content */}
-      <main className="flex-1 px-page-margin py-gutter-lg flex flex-col justify-between gap-gutter-xl">
+      <main className="flex-1 px-page-margin py-gutter-lg flex flex-col gap-gutter-xl pb-6">
         {activeTab === 'tools' && (
           <>
-            {/* Tool Grid Section */}
-            <section aria-labelledby="tools-heading" className="flex flex-col gap-gutter-md">
-              <div className="flex items-center justify-between">
+            {/* Category 1: Media & Utilities */}
+            <section aria-labelledby="media-heading" className="flex flex-col gap-gutter-md">
+              <div className="flex items-center justify-between gap-gutter-sm">
                 <h2
-                  id="tools-heading"
+                  id="media-heading"
                   className="font-label text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant"
                 >
-                  Utilities
+                  Media &amp; Utilitas
                 </h2>
-                <span className="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">
-                  6 modules
+                <span className="px-gutter-sm py-0.5 rounded-full bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">
+                  {mediaTools.length} modul
                 </span>
               </div>
 
               <div className="grid grid-cols-2 gap-gutter-md items-stretch">
-                {TOOLS.map((tool) => {
-                  const isRunning = activeTasks[tool.id];
-                  const badgeClasses = isRunning
-                    ? 'bg-light-warning-container dark:bg-dark-warning-container text-light-on-warning-container dark:text-dark-on-warning-container'
-                    : tool.badgeVariant === 'accent'
-                      ? 'bg-light-secondary-container dark:bg-dark-secondary-container text-light-on-secondary-container dark:text-dark-on-secondary-container'
-                      : tool.badgeVariant === 'outline-accent'
-                        ? 'bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-primary dark:text-dark-primary'
-                        : 'bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant';
-
-                  return (
-                    <button
-                      key={tool.id}
-                      type="button"
-                      onClick={() => onSelectTool(tool.id)}
-                      className="h-full text-left bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-md p-gutter-lg flex flex-col justify-between gap-gutter-lg hover:border-light-primary dark:hover:border-dark-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-light-primary dark:focus-visible:outline-dark-primary transition-colors duration-100"
-                    >
-                      <header className="flex items-start justify-between gap-gutter-xs w-full">
-                        <div className="w-9 h-9 rounded bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant flex items-center justify-center text-light-primary dark:text-dark-primary">
-                          <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
-                            {tool.icon}
-                          </span>
-                        </div>
-                        <span
-                          role="status"
-                          className={`inline-flex items-center gap-1 px-gutter-sm py-0.5 rounded-full font-label text-label-sm whitespace-nowrap shrink-0 ${badgeClasses}`}
-                        >
-                          {isRunning && (
-                            <span className="w-1.5 h-1.5 rounded-full bg-light-warning dark:bg-dark-warning animate-pulse" />
-                          )}
-                          <span>
-                            {isRunning
-                              ? tool.id === 'compressor' && typeof compressorProgress === 'number'
-                                ? `${compressorProgress}%`
-                                : tool.id === 'editor' && typeof editorProgress === 'number'
-                                  ? `${editorProgress}%`
-                                  : tool.id === 'videograb' && typeof videoGrabProgress === 'number'
-                                    ? `${videoGrabProgress}%`
-                                    : tool.id === 'download-manager' &&
-                                        typeof downloadManagerProgress === 'number'
-                                      ? `${downloadManagerProgress}%`
-                                      : 'Active'
-                              : tool.badgeText}
-                          </span>
-                        </span>
-                      </header>
-                      <div className="flex flex-col gap-gutter-xs">
-                        <h3 className="font-title text-title-md text-light-on-surface dark:text-dark-on-surface">
-                          {tool.title}
-                        </h3>
-                        <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant text-pretty">
-                          {tool.description}
-                        </p>
-                      </div>
-                    </button>
-                  );
-                })}
+                {mediaTools.map(renderToolCard)}
               </div>
             </section>
 
-            {/* Compact Recent Job Status Area */}
+            {/* Category 2: API & Transfer */}
+            <section aria-labelledby="api-heading" className="flex flex-col gap-gutter-md">
+              <div className="flex items-center justify-between gap-gutter-sm">
+                <h2
+                  id="api-heading"
+                  className="font-label text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant"
+                >
+                  API &amp; Transfer
+                </h2>
+                <span className="px-gutter-sm py-0.5 rounded-full bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">
+                  {apiTools.length} modul
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 gap-gutter-md items-stretch">
+                {apiTools.map(renderToolCard)}
+              </div>
+            </section>
+
+            {/* Recent Job Status Card */}
             <section aria-label="Recent job status">
               <button
                 type="button"
                 onClick={() => onChangeTab('queue')}
-                className="w-full text-left bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-md px-gutter-lg py-gutter-md flex items-center justify-between gap-gutter-sm hover:border-light-primary dark:hover:border-dark-primary transition-colors duration-100"
+                className="w-full text-left bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-md px-gutter-lg py-gutter-md flex items-center justify-between gap-gutter-sm hover:border-light-primary dark:hover:border-dark-primary active:scale-[0.99] transition-all duration-100"
               >
                 <div className="flex items-center gap-gutter-sm min-w-0">
                   <span
-                    className={`material-symbols-outlined text-[18px] shrink-0 ${
+                    className={`material-symbols-outlined text-[20px] shrink-0 ${
                       recentTask.status === 'error'
                         ? 'text-light-error dark:text-dark-error'
                         : recentTask.status === 'running'
@@ -292,17 +339,39 @@ export const DashboardGrid: React.FC<DashboardGridProps> = ({
                         ? 'sync'
                         : 'check_circle'}
                   </span>
-                  <p className="font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface tabular-nums truncate">
-                    Last task: {recentTask.label}
-                    {recentTask.sizeLabel ? ` • ${recentTask.sizeLabel}` : ''}
-                  </p>
+                  <div className="flex flex-col min-w-0">
+                    <span className="font-body text-body-md text-light-on-surface dark:text-dark-on-surface truncate">
+                      {recentTask.label}
+                    </span>
+                    <span className="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums truncate">
+                      {recentTask.sizeLabel ? `${recentTask.sizeLabel} • ` : ''}
+                      Aktivitas terakhir
+                    </span>
+                  </div>
                 </div>
-                <span
-                  className="material-symbols-outlined text-[18px] text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0"
-                  aria-hidden="true"
-                >
-                  chevron_right
-                </span>
+                <div className="flex items-center gap-gutter-xs shrink-0">
+                  <span
+                    className={`px-gutter-sm py-1 rounded-full font-label text-label-sm ${
+                      recentTask.status === 'error'
+                        ? 'bg-light-error-container dark:bg-dark-error-container text-light-on-error-container dark:text-dark-on-error-container'
+                        : recentTask.status === 'running'
+                          ? 'bg-light-warning-container dark:bg-dark-warning-container text-light-on-warning-container dark:text-dark-on-warning-container'
+                          : 'bg-light-success-container dark:bg-dark-success-container text-light-on-success-container dark:text-dark-on-success-container'
+                    }`}
+                  >
+                    {recentTask.status === 'error'
+                      ? 'Gagal'
+                      : recentTask.status === 'running'
+                        ? 'Berjalan'
+                        : 'Selesai'}
+                  </span>
+                  <span
+                    className="material-symbols-outlined text-[18px] text-light-on-surface-variant dark:text-dark-on-surface-variant"
+                    aria-hidden="true"
+                  >
+                    chevron_right
+                  </span>
+                </div>
               </button>
             </section>
           </>
@@ -310,7 +379,7 @@ export const DashboardGrid: React.FC<DashboardGridProps> = ({
 
         {activeTab === 'queue' && (
           <section className="flex flex-col gap-gutter-md flex-1">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-gutter-sm">
               <h2 className="font-label text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">
                 Download &amp; Task Queue
               </h2>
@@ -318,7 +387,7 @@ export const DashboardGrid: React.FC<DashboardGridProps> = ({
                 <button
                   type="button"
                   onClick={onClearQueue}
-                  className="font-mono text-mono-sm text-light-primary dark:text-dark-primary hover:underline"
+                  className="min-h-[36px] px-gutter-sm rounded-md font-label text-label-sm text-light-primary dark:text-dark-primary hover:bg-light-primary-container/50 dark:hover:bg-dark-secondary-container transition-colors"
                 >
                   Clear
                 </button>
@@ -326,14 +395,16 @@ export const DashboardGrid: React.FC<DashboardGridProps> = ({
             </div>
 
             {totalQueueCount === 0 ? (
-              <div className="flex-1 flex flex-col items-center justify-center text-center bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-md p-gutter-xl gap-gutter-sm">
-                <span className="material-symbols-outlined text-[28px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                  playlist_play
-                </span>
-                <p className="font-body text-body-md text-light-on-surface dark:text-dark-on-surface">
+              <div className="flex-1 flex flex-col items-center justify-center text-center bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-md p-gutter-xl gap-gutter-sm min-h-[300px]">
+                <div className="w-12 h-12 rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant flex items-center justify-center text-light-primary dark:text-dark-primary">
+                  <span className="material-symbols-outlined text-[24px]" aria-hidden="true">
+                    playlist_play
+                  </span>
+                </div>
+                <p className="font-title text-title-md text-light-on-surface dark:text-dark-on-surface">
                   Queue is empty
                 </p>
-                <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant max-w-xs">
                   VideoGrab downloads, Video Compressor, and Video Editor tasks appear here with live progress.
                 </p>
               </div>
@@ -346,7 +417,7 @@ export const DashboardGrid: React.FC<DashboardGridProps> = ({
                   >
                     <div className="flex items-center justify-between gap-gutter-sm">
                       <div className="flex items-center gap-gutter-xs min-w-0">
-                        <span className="px-1.5 py-0.5 rounded bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-mono text-[10px] uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0">
+                        <span className="px-gutter-sm py-0.5 rounded-full bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-label text-[10px] uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0">
                           {item.tool === 'compressor' ? 'Compress' : 'Editor'}
                         </span>
                         <span className="font-mono text-mono-md text-light-on-surface dark:text-dark-on-surface truncate">
@@ -357,7 +428,7 @@ export const DashboardGrid: React.FC<DashboardGridProps> = ({
                         {item.progress}%
                       </span>
                     </div>
-                    <div className="w-full h-1.5 rounded-full bg-light-surface-container-high dark:bg-dark-surface-container-high overflow-hidden">
+                    <div className="w-full h-2 rounded-full bg-light-surface-container-high dark:bg-dark-surface-container-high overflow-hidden">
                       <div
                         className={`h-full rounded-full transition-all duration-150 ${
                           item.status === 'failed'
@@ -370,7 +441,7 @@ export const DashboardGrid: React.FC<DashboardGridProps> = ({
                       />
                     </div>
                     <div className="flex items-center justify-between gap-gutter-sm">
-                      <span className="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">
+                      <span className="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant truncate tabular-nums">
                         {item.detailLabel} • {item.sizeLabel}
                       </span>
                       <div className="flex items-center gap-gutter-sm shrink-0">
@@ -379,14 +450,14 @@ export const DashboardGrid: React.FC<DashboardGridProps> = ({
                             <button
                               type="button"
                               onClick={() => onSelectTool(item.tool)}
-                              className="font-label text-label-sm text-light-primary dark:text-dark-primary hover:underline"
+                              className="min-h-[36px] px-2 rounded font-label text-label-sm text-light-primary dark:text-dark-primary hover:underline"
                             >
                               Open
                             </button>
                             <button
                               type="button"
                               onClick={() => onCancelMediaTask(item.id)}
-                              className="font-label text-label-sm text-light-error dark:text-dark-error hover:underline"
+                              className="min-h-[36px] px-2 rounded font-label text-label-sm text-light-error dark:text-dark-error hover:underline"
                             >
                               Batalkan
                             </button>
@@ -397,7 +468,7 @@ export const DashboardGrid: React.FC<DashboardGridProps> = ({
                               <a
                                 href={item.downloadUrl}
                                 download={item.filename}
-                                className="font-label text-label-sm text-light-primary dark:text-dark-primary hover:underline"
+                                className="min-h-[36px] inline-flex items-center px-2 rounded font-label text-label-sm text-light-primary dark:text-dark-primary hover:underline"
                               >
                                 Save File
                               </a>
@@ -405,7 +476,7 @@ export const DashboardGrid: React.FC<DashboardGridProps> = ({
                               <button
                                 type="button"
                                 onClick={() => onSelectTool(item.tool)}
-                                className="font-label text-label-sm text-light-primary dark:text-dark-primary hover:underline"
+                                className="min-h-[36px] px-2 rounded font-label text-label-sm text-light-primary dark:text-dark-primary hover:underline"
                               >
                                 View
                               </button>
@@ -414,9 +485,9 @@ export const DashboardGrid: React.FC<DashboardGridProps> = ({
                               type="button"
                               onClick={() => onRemoveMediaTask(item.id)}
                               aria-label="Remove task from queue"
-                              className="inline-flex items-center justify-center w-6 h-6 rounded text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface"
+                              className="inline-flex items-center justify-center w-9 h-9 rounded-md text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container hover:text-light-on-surface dark:hover:text-dark-on-surface"
                             >
-                              <span className="material-symbols-outlined text-[15px]">close</span>
+                              <span className="material-symbols-outlined text-[16px]">close</span>
                             </button>
                           </>
                         )}
@@ -470,7 +541,7 @@ export const DashboardGrid: React.FC<DashboardGridProps> = ({
                     >
                       <div className="flex items-center justify-between gap-gutter-sm">
                         <div className="flex items-center gap-gutter-xs min-w-0">
-                          <span className="px-1.5 py-0.5 rounded bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-mono text-[10px] uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0">
+                          <span className="px-gutter-sm py-0.5 rounded-full bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-label text-[10px] uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0">
                             {srcLabel}
                           </span>
                           <span className="font-mono text-mono-md text-light-on-surface dark:text-dark-on-surface truncate">
@@ -481,7 +552,7 @@ export const DashboardGrid: React.FC<DashboardGridProps> = ({
                           {dl.progress}%
                         </span>
                       </div>
-                      <div className="w-full h-1.5 rounded-full bg-light-surface-container-high dark:bg-dark-surface-container-high overflow-hidden">
+                      <div className="w-full h-2 rounded-full bg-light-surface-container-high dark:bg-dark-surface-container-high overflow-hidden">
                         <div
                           className={`h-full rounded-full transition-all duration-150 ${
                             dl.status === 'failed' || dl.status === 'cancelled'
@@ -500,12 +571,12 @@ export const DashboardGrid: React.FC<DashboardGridProps> = ({
                           {speedText} · {formatBytes(dl.downloadedBytes)}
                           {dl.totalBytes > 0 ? ` / ${formatBytes(dl.totalBytes)}` : ''}
                         </span>
-                        <div className="flex items-center gap-gutter-sm shrink-0">
+                        <div className="flex items-center gap-gutter-xs shrink-0">
                           {isActive && (
                             <button
                               type="button"
                               onClick={() => onPauseDownloadTask(dl.id)}
-                              className="font-label text-label-sm text-light-warning dark:text-dark-warning hover:underline"
+                              className="min-h-[36px] px-2 rounded font-label text-label-sm text-light-warning dark:text-dark-warning hover:underline"
                             >
                               Pause
                             </button>
@@ -514,16 +585,18 @@ export const DashboardGrid: React.FC<DashboardGridProps> = ({
                             <button
                               type="button"
                               onClick={() => onResumeDownloadTask(dl.id)}
-                              className="font-label text-label-sm text-light-primary dark:text-dark-primary hover:underline"
+                              className="min-h-[36px] px-2 rounded font-label text-label-sm text-light-primary dark:text-dark-primary hover:underline"
                             >
-                              {dl.status === 'failed' || dl.status === 'cancelled' ? 'Retry' : 'Continue'}
+                              {dl.status === 'failed' || dl.status === 'cancelled'
+                                ? 'Retry'
+                                : 'Continue'}
                             </button>
                           )}
                           {(isActive || isPaused) && (
                             <button
                               type="button"
                               onClick={() => onCancelDownloadTask(dl.id)}
-                              className="font-label text-label-sm text-light-error dark:text-dark-error hover:underline"
+                              className="min-h-[36px] px-2 rounded font-label text-label-sm text-light-error dark:text-dark-error hover:underline"
                             >
                               Batalkan
                             </button>
@@ -532,7 +605,7 @@ export const DashboardGrid: React.FC<DashboardGridProps> = ({
                             <a
                               href={dl.downloadUrl}
                               download={dl.filename}
-                              className="font-label text-label-sm text-light-primary dark:text-dark-primary hover:underline"
+                              className="min-h-[36px] inline-flex items-center px-2 rounded font-label text-label-sm text-light-primary dark:text-dark-primary hover:underline"
                             >
                               Save File
                             </a>
@@ -540,7 +613,7 @@ export const DashboardGrid: React.FC<DashboardGridProps> = ({
                           <button
                             type="button"
                             onClick={() => onSelectTool('download-manager')}
-                            className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant hover:underline"
+                            className="min-h-[36px] px-2 rounded font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant hover:underline"
                           >
                             Detail
                           </button>
@@ -549,9 +622,9 @@ export const DashboardGrid: React.FC<DashboardGridProps> = ({
                               type="button"
                               onClick={() => onRemoveDownloadTask(dl.id)}
                               aria-label="Remove download"
-                              className="inline-flex items-center justify-center w-6 h-6 rounded text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface"
+                              className="inline-flex items-center justify-center w-9 h-9 rounded-md text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container hover:text-light-on-surface dark:hover:text-dark-on-surface"
                             >
-                              <span className="material-symbols-outlined text-[15px]">close</span>
+                              <span className="material-symbols-outlined text-[16px]">close</span>
                             </button>
                           )}
                         </div>
@@ -575,7 +648,7 @@ export const DashboardGrid: React.FC<DashboardGridProps> = ({
                     >
                       <div className="flex items-center justify-between gap-gutter-sm">
                         <div className="flex items-center gap-gutter-xs min-w-0">
-                          <span className="px-1.5 py-0.5 rounded bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-mono text-[10px] uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0">
+                          <span className="px-gutter-sm py-0.5 rounded-full bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-label text-[10px] uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0">
                             {extBadge}
                           </span>
                           <span className="font-mono text-mono-md text-light-on-surface dark:text-dark-on-surface truncate">
@@ -586,7 +659,7 @@ export const DashboardGrid: React.FC<DashboardGridProps> = ({
                           {item.progress}%
                         </span>
                       </div>
-                      <div className="w-full h-1.5 rounded-full bg-light-surface-container-high dark:bg-dark-surface-container-high overflow-hidden">
+                      <div className="w-full h-2 rounded-full bg-light-surface-container-high dark:bg-dark-surface-container-high overflow-hidden">
                         <div
                           className={`h-full rounded-full transition-all duration-150 ${
                             item.status === 'failed'
@@ -602,20 +675,20 @@ export const DashboardGrid: React.FC<DashboardGridProps> = ({
                         <span className="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">
                           {item.quality} • {item.sizeLabel}
                         </span>
-                        <div className="flex items-center gap-gutter-sm shrink-0">
+                        <div className="flex items-center gap-gutter-xs shrink-0">
                           {isActive ? (
                             <>
                               <button
                                 type="button"
                                 onClick={() => onSelectTool('videograb')}
-                                className="font-label text-label-sm text-light-primary dark:text-dark-primary hover:underline"
+                                className="min-h-[36px] px-2 rounded font-label text-label-sm text-light-primary dark:text-dark-primary hover:underline"
                               >
                                 Open
                               </button>
                               <button
                                 type="button"
                                 onClick={() => onCancelQueueTask(item.id)}
-                                className="font-label text-label-sm text-light-error dark:text-dark-error hover:underline"
+                                className="min-h-[36px] px-2 rounded font-label text-label-sm text-light-error dark:text-dark-error hover:underline"
                               >
                                 Batalkan
                               </button>
@@ -626,7 +699,7 @@ export const DashboardGrid: React.FC<DashboardGridProps> = ({
                                 <a
                                   href={item.downloadUrl}
                                   download={item.filename}
-                                  className="font-label text-label-sm text-light-primary dark:text-dark-primary hover:underline"
+                                  className="min-h-[36px] inline-flex items-center px-2 rounded font-label text-label-sm text-light-primary dark:text-dark-primary hover:underline"
                                 >
                                   Save File
                                 </a>
@@ -635,9 +708,9 @@ export const DashboardGrid: React.FC<DashboardGridProps> = ({
                                 type="button"
                                 onClick={() => onRemoveQueueTask(item.id)}
                                 aria-label="Remove download from queue"
-                                className="inline-flex items-center justify-center w-6 h-6 rounded text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface"
+                                className="inline-flex items-center justify-center w-9 h-9 rounded-md text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container hover:text-light-on-surface dark:hover:text-dark-on-surface"
                               >
-                                <span className="material-symbols-outlined text-[15px]">close</span>
+                                <span className="material-symbols-outlined text-[16px]">close</span>
                               </button>
                             </>
                           )}
@@ -658,15 +731,15 @@ export const DashboardGrid: React.FC<DashboardGridProps> = ({
 
         {activeTab === 'logs' && (
           <section className="flex flex-col gap-gutter-md flex-1">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-gutter-sm">
               <h2 className="font-label text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">
                 Execution Logs
               </h2>
-              <div className="flex items-center gap-gutter-md">
+              <div className="flex items-center gap-gutter-sm">
                 <button
                   type="button"
                   onClick={onOpenSettings}
-                  className="font-mono text-mono-sm text-light-primary dark:text-dark-primary hover:underline"
+                  className="min-h-[36px] px-gutter-sm rounded-md font-label text-label-sm text-light-primary dark:text-dark-primary hover:bg-light-primary-container/50 dark:hover:bg-dark-secondary-container transition-colors"
                 >
                   Settings
                 </button>
@@ -674,7 +747,7 @@ export const DashboardGrid: React.FC<DashboardGridProps> = ({
                   <button
                     type="button"
                     onClick={onClearLogs}
-                    className="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant hover:underline"
+                    className="min-h-[36px] px-gutter-sm rounded-md font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition-colors"
                   >
                     Clear
                   </button>
@@ -691,11 +764,11 @@ export const DashboardGrid: React.FC<DashboardGridProps> = ({
                 logs.map((entry) => (
                   <div
                     key={entry.id}
-                    className="border-b border-light-outline-variant/40 dark:border-dark-outline-variant/40 pb-1.5 last:border-none"
+                    className="border-b border-light-outline-variant/40 dark:border-dark-outline-variant/40 pb-2 last:border-none"
                   >
                     <div className="flex items-center justify-between text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
                       <span>[{entry.module}]</span>
-                      <span>{entry.timestamp}</span>
+                      <span className="tabular-nums">{entry.timestamp}</span>
                     </div>
                     <p
                       className={
@@ -718,10 +791,10 @@ export const DashboardGrid: React.FC<DashboardGridProps> = ({
         )}
       </main>
 
-      {/* Bottom Navigation Bar */}
+      {/* Thumb-Friendly Bottom Navigation Bar */}
       <nav
         aria-label="Primary navigation"
-        className="bg-light-surface-container-low dark:bg-dark-surface-container-low border-t border-light-outline-variant dark:border-dark-outline-variant px-page-margin py-gutter-sm"
+        className="sticky bottom-0 z-20 bg-light-surface-container-low/95 dark:bg-dark-surface-container-low/95 backdrop-blur border-t border-light-outline-variant dark:border-dark-outline-variant px-page-margin py-gutter-xs shrink-0"
       >
         <div className="grid grid-cols-3 gap-gutter-sm">
           {(
@@ -738,9 +811,9 @@ export const DashboardGrid: React.FC<DashboardGridProps> = ({
                 type="button"
                 onClick={() => onChangeTab(nav.id)}
                 aria-current={active ? 'page' : undefined}
-                className={`flex flex-col items-center justify-center gap-gutter-xs py-gutter-xs rounded transition-colors duration-100 ${
+                className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 py-1 rounded-md transition-colors duration-100 ${
                   active
-                    ? 'text-light-primary dark:text-dark-primary'
+                    ? 'text-light-primary dark:text-dark-primary bg-light-primary-container/50 dark:bg-dark-secondary-container/60'
                     : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface'
                 }`}
               >
@@ -756,8 +829,10 @@ export const DashboardGrid: React.FC<DashboardGridProps> = ({
                     <span className="absolute -top-0.5 -right-1 w-2 h-2 rounded-full bg-light-warning dark:bg-dark-warning" />
                   )}
                 </span>
-                <span className="font-label text-label-sm">
-                  {nav.id === 'queue' && totalQueueCount > 0 ? `${nav.label} (${totalQueueCount})` : nav.label}
+                <span className="font-label text-label-sm tabular-nums">
+                  {nav.id === 'queue' && totalQueueCount > 0
+                    ? `${nav.label} (${totalQueueCount})`
+                    : nav.label}
                 </span>
               </button>
             );

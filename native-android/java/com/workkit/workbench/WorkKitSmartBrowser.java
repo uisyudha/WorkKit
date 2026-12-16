@@ -6,11 +6,11 @@ import android.app.Dialog;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Color;
-import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.Message;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -33,9 +33,12 @@ import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import java.io.ByteArrayInputStream;
 import java.lang.ref.WeakReference;
+import java.util.Arrays;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 public final class WorkKitSmartBrowser {
 
@@ -45,53 +48,192 @@ public final class WorkKitSmartBrowser {
         void onError(String message);
     }
 
+    private static final String DESKTOP_CHROME_UA =
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
+
+    private static final String MOBILE_CHROME_UA =
+        "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36";
+
     private static final String[] AD_DOMAINS = new String[] {
         "doubleclick.net", "googlesyndication.com", "googleadservices.com",
         "googletagmanager.com", "googletagservices.com", "adservice.google.com",
-        "pagead2.googlesyndication.com", "adnxs.com", "adsrvr.org",
-        "advertising.com", "adform.net", "adcolony.com", "admob.com",
-        "applovin.com", "taboola.com", "outbrain.com", "mgid.com",
-        "revcontent.com", "zergnet.com", "popads.net", "popcash.net",
-        "propellerads.com", "propellerclick.com", "onclkds.com", "onclickalgo.com",
-        "exoclick.com", "exosrv.com", "juicyads.com", "trafficjunky.net",
-        "trafficjunky.com", "tsyndicate.com", "ero-advertising.com", "adsterra.com",
-        "acint.net", "adserver.", "pubmatic.com", "rubiconproject.com",
-        "openx.net", "criteo.com", "criteo.net", "casalemedia.com",
-        "scorecardresearch.com", "quantserve.com", "histats.com", "amung.us",
-        "clickadu.com", "hilltopads.net", "a-ads.com", "coinzilla.com",
-        "smartadserver.com", "yieldmo.com", "sharethrough.com", "3lift.com"
+        "pagead2.googlesyndication.com", "adtrafficquality.google",
+        "fundingchoicesmessages.google.com", "imasdk.googleapis.com",
+        "2mdn.net", "adnxs.com", "adsrvr.org", "advertising.com",
+        "adform.net", "adcolony.com", "admob.com", "applovin.com",
+        "taboola.com", "outbrain.com", "mgid.com", "revcontent.com",
+        "zergnet.com", "popads.net", "popcash.net", "propellerads.com",
+        "propellerclick.com", "onclkds.com", "onclickalgo.com",
+        "onclickperformance.com", "usrpubtrk.com", "propush.me",
+        "monetag.com", "alwingulla.com", "thaudray.com", "gloaphoo.com",
+        "dolohen.com", "galaksion.com", "evadav.com", "richads.com",
+        "exoclick.com", "exosrv.com", "magsrv.com", "realsrv.com",
+        "adtng.com", "adskeeper.com", "juicyads.com", "trafficjunky.net",
+        "trafficjunky.com", "trafficstars.com", "tsyndicate.com",
+        "ero-advertising.com", "adsterra.com", "highperformanceformat.com",
+        "effectivegatecpm.com", "acint.net", "acscdn.com", "adserver.",
+        "pubmatic.com", "rubiconproject.com", "openx.net", "criteo.com",
+        "criteo.net", "casalemedia.com", "scorecardresearch.com",
+        "quantserve.com", "histats.com", "amung.us", "clickadu.com",
+        "hilltopads.net", "a-ads.com", "coinzilla.com", "smartadserver.com",
+        "yieldmo.com", "sharethrough.com", "3lift.com", "bidgear.com",
+        "betteradsystem.com", "ad-maven.com", "admaven.com", "adbull.me",
+        "clksite.com", "adcash.com", "adspyglass.com", "twinrdengine.com",
+        "dtscout.com", "rtmark.net", "creativecdn.com", "bidswitch.net"
     };
 
     private static final String[] AD_PATH_KEYWORDS = new String[] {
         "/pagead/", "/adsid/", "/adview", "/vast/", "/vpaid/",
         "/popunder", "/popup.js", "popunder.js", "/adserver/",
-        "/bannerad", "/prebid", "ads.js", "adframe"
+        "/bannerad", "/prebid", "ads.js", "adframe", "/api/stats/ads",
+        "/api/stats/atr", "/ptracking", "/youtubei/v1/player/ad_break",
+        "/get_midroll_info", "/ads/banner", "/ads/vast", "/preroll", "/outstream"
     };
 
     private static final String[] BLOCKED_APP_SCHEMES = new String[] {
         "intent", "market", "itms-apps", "itms-appss",
         "shopee", "shopeeid", "tokopedia", "lazada", "blibli",
         "bukalapak", "zalora", "gojek", "grab", "dana", "ovo",
-        "linkaja", "gopay", "whatsapp", "tg", "line", "fb", "instagram"
+        "linkaja", "gopay", "whatsapp", "tg", "line", "fb", "instagram",
+        "tiktok", "snssdk1128", "snssdk1233"
     };
 
+    private static final Set<String> SECOND_LEVEL_SUFFIXES = new HashSet<>(Arrays.asList(
+        "co.id", "ac.id", "go.id", "or.id", "sch.id", "web.id", "net.id", "my.id",
+        "co.uk", "org.uk", "ac.uk", "com.au", "net.au", "org.au",
+        "co.jp", "ne.jp", "or.jp", "com.sg", "com.my", "com.br", "com.tr"
+    ));
+
     private static final Handler mainHandler = new Handler(Looper.getMainLooper());
-    private static WebView embeddedWebView = null;
+    private static BackgroundAudioWebView embeddedWebView = null;
     private static WeakReference<Activity> embeddedActivityRef = new WeakReference<>(null);
     private static EventSink embeddedSink = null;
     private static volatile boolean embeddedAdShield = true;
+    private static volatile boolean embeddedDesktopMode = false;
+    private static volatile boolean embeddedDesktopManualOverride = false;
     private static volatile boolean embeddedVisible = false;
     private static volatile boolean embeddedInPip = false;
     private static volatile boolean embeddedVideoPlaying = false;
+    private static volatile boolean embeddedHasHadMediaPlay = false;
+    private static volatile boolean embeddedWantedPlaying = false;
     private static volatile String embeddedLastUrl = "https://www.google.com";
     private static volatile String embeddedLastTitle = "Google";
+    private static volatile String lastTapLegitAnchorUrl = "";
+    private static volatile long lastTapLegitAnchorAtMs = 0L;
     private static int savedPhysX = 0;
     private static int savedPhysY = 180;
     private static int savedPhysW = 1000;
     private static int savedPhysH = 1400;
     private static final Map<String, String> embeddedDetectedMedia = new LinkedHashMap<>();
 
+    /**
+     * Custom WebView subclass that keeps HTML5 video/audio & Chromium compositor active
+     * even when the Android Activity enters background (Home pressed / screen off).
+     */
+    private static final class BackgroundAudioWebView extends WebView {
+        BackgroundAudioWebView(Context context) {
+            super(context);
+        }
+
+        @Override
+        protected void onWindowVisibilityChanged(int visibility) {
+            if (visibility != View.VISIBLE && shouldKeepBackgroundPlayback()) {
+                super.onWindowVisibilityChanged(View.VISIBLE);
+                return;
+            }
+            super.onWindowVisibilityChanged(visibility);
+        }
+
+        @Override
+        public void dispatchWindowVisibilityChanged(int visibility) {
+            if (visibility != View.VISIBLE && shouldKeepBackgroundPlayback()) {
+                super.dispatchWindowVisibilityChanged(View.VISIBLE);
+                return;
+            }
+            super.dispatchWindowVisibilityChanged(visibility);
+        }
+    }
+
     private WorkKitSmartBrowser() {
+    }
+
+    public static boolean shouldKeepBackgroundPlayback() {
+        return embeddedWebView != null && (
+            embeddedVideoPlaying ||
+            embeddedWantedPlaying ||
+            embeddedHasHadMediaPlay ||
+            isYouTubeHost(embeddedLastUrl)
+        );
+    }
+
+    public static boolean isYouTubeHost(String rawUrl) {
+        if (rawUrl == null || rawUrl.isEmpty()) return false;
+        try {
+            String host = Uri.parse(rawUrl).getHost();
+            if (host == null) return false;
+            String h = host.toLowerCase(Locale.US);
+            return h.equals("youtube.com") || h.endsWith(".youtube.com") || h.equals("youtu.be");
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    public static String normalizeDesktopYouTubeUrl(String rawUrl, boolean desktopMode) {
+        if (!desktopMode || rawUrl == null || rawUrl.isEmpty()) return rawUrl;
+        try {
+            Uri uri = Uri.parse(rawUrl);
+            String host = uri.getHost();
+            if (host != null && host.equalsIgnoreCase("m.youtube.com")) {
+                return uri.buildUpon().authority("www.youtube.com").build().toString();
+            }
+        } catch (Throwable ignored) {
+        }
+        return rawUrl;
+    }
+
+    public static String getRegistrableDomain(String rawUrl) {
+        if (rawUrl == null || rawUrl.isEmpty()) return "";
+        try {
+            String host = Uri.parse(rawUrl).getHost();
+            if (host == null || host.isEmpty()) return "";
+            String lower = host.toLowerCase(Locale.US);
+            if (lower.startsWith("www.")) {
+                lower = lower.substring(4);
+            }
+            String[] parts = lower.split("\\.");
+            if (parts.length <= 2) return lower;
+            String lastTwo = parts[parts.length - 2] + "." + parts[parts.length - 1];
+            if (SECOND_LEVEL_SUFFIXES.contains(lastTwo) && parts.length >= 3) {
+                return parts[parts.length - 3] + "." + lastTwo;
+            }
+            return lastTwo;
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
+    public static boolean isSameSiteOrTrusted(String baseUrl, String targetUrl) {
+        String baseReg = getRegistrableDomain(baseUrl);
+        String targetReg = getRegistrableDomain(targetUrl);
+        if (!baseReg.isEmpty() && baseReg.equals(targetReg)) {
+            return true;
+        }
+        try {
+            String targetHost = Uri.parse(targetUrl).getHost();
+            if (targetHost != null) {
+                String h = targetHost.toLowerCase(Locale.US);
+                if (
+                    h.equals("accounts.google.com") ||
+                    h.equals("www.google.com") ||
+                    h.equals("youtube.com") ||
+                    h.endsWith(".youtube.com")
+                ) {
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
     }
 
     public static boolean isAdUrl(String rawUrl) {
@@ -101,6 +243,16 @@ public final class WorkKitSmartBrowser {
             Uri uri = Uri.parse(lower);
             String host = uri.getHost();
             if (host != null) {
+                // Block YouTube ad video stream segments served on googlevideo.com
+                if (host.endsWith("googlevideo.com")) {
+                    if (
+                        lower.contains("?ctier=l") || lower.contains("&ctier=l") ||
+                        lower.contains("?oad=") || lower.contains("&oad=") ||
+                        lower.contains("?adformat=") || lower.contains("&adformat=")
+                    ) {
+                        return true;
+                    }
+                }
                 for (String adDom : AD_DOMAINS) {
                     if (host.equals(adDom) || host.endsWith("." + adDom) || host.contains(adDom)) {
                         return true;
@@ -170,13 +322,11 @@ public final class WorkKitSmartBrowser {
         }
     }
 
-    private static void configureDesktopLikeMobileUA(WebSettings ws) {
+    private static void applyUserAgentForMode(WebSettings ws, boolean desktopMode) {
         try {
-            String ua = ws.getUserAgentString();
-            if (ua != null) {
-                ua = ua.replace("; wv)", ")").replace("; wv;", ";");
-                ws.setUserAgentString(ua);
-            }
+            ws.setUserAgentString(desktopMode ? DESKTOP_CHROME_UA : MOBILE_CHROME_UA);
+            ws.setUseWideViewPort(true);
+            ws.setLoadWithOverviewMode(desktopMode);
         } catch (Throwable ignored) {
         }
     }
@@ -212,11 +362,78 @@ public final class WorkKitSmartBrowser {
         return new int[] { px, py, pw, ph };
     }
 
+    private static void handleNewWindowUrlDecision(
+        final Activity activity,
+        final String targetUrl,
+        final boolean isUserGesture
+    ) {
+        if (targetUrl == null || targetUrl.trim().isEmpty()) {
+            return;
+        }
+        final String clean = targetUrl.trim();
+
+        if (embeddedAdShield) {
+            String blockedScheme = getBlockedIntentScheme(clean);
+            if (blockedScheme != null) {
+                JSObject ev = new JSObject();
+                ev.put("detail", blockedScheme);
+                ev.put("url", clean);
+                emitSinkEvent("blocked_intent", ev);
+                mainHandler.post(() -> Toast.makeText(
+                    activity,
+                    "1 upaya buka aplikasi eksternal (" + blockedScheme + "://) diblokir",
+                    Toast.LENGTH_SHORT
+                ).show());
+                return;
+            }
+
+            if (isAdUrl(clean)) {
+                JSObject ev = new JSObject();
+                ev.put("url", clean);
+                ev.put("canAllow", false);
+                emitSinkEvent("blocked_popup", ev);
+                return;
+            }
+
+            if (!isUserGesture) {
+                JSObject ev = new JSObject();
+                ev.put("url", clean);
+                ev.put("canAllow", false);
+                emitSinkEvent("blocked_popup", ev);
+                return;
+            }
+
+            boolean recentLegitAnchor =
+                (System.currentTimeMillis() - lastTapLegitAnchorAtMs) < 1600L &&
+                !lastTapLegitAnchorUrl.isEmpty() &&
+                lastTapLegitAnchorUrl.equals(clean);
+
+            if (isSameSiteOrTrusted(embeddedLastUrl, clean) || recentLegitAnchor) {
+                JSObject ev = new JSObject();
+                ev.put("url", clean);
+                emitSinkEvent("open_new_tab", ev);
+                return;
+            }
+
+            // Cross-domain non-ad popup/window.open -> block by default, let user optionally allow
+            JSObject ev = new JSObject();
+            ev.put("url", clean);
+            ev.put("canAllow", true);
+            emitSinkEvent("blocked_popup", ev);
+            return;
+        }
+
+        JSObject ev = new JSObject();
+        ev.put("url", clean);
+        emitSinkEvent("open_new_tab", ev);
+    }
+
     @SuppressLint({ "SetJavaScriptEnabled" })
     public static void attachOrUpdateEmbedded(
         final Activity activity,
         final String url,
         final boolean adShieldEnabled,
+        final boolean desktopMode,
         final float cssX,
         final float cssY,
         final float cssW,
@@ -230,6 +447,7 @@ public final class WorkKitSmartBrowser {
         }
         embeddedSink = sink;
         embeddedAdShield = adShieldEnabled;
+        embeddedDesktopMode = desktopMode;
         embeddedActivityRef = new WeakReference<>(activity);
 
         mainHandler.post(() -> {
@@ -246,9 +464,12 @@ public final class WorkKitSmartBrowser {
                 boolean freshlyCreated = false;
                 if (embeddedWebView == null) {
                     freshlyCreated = true;
-                    final WebView wv = new WebView(activity);
+                    final BackgroundAudioWebView wv = new BackgroundAudioWebView(activity);
                     embeddedWebView = wv;
                     wv.setBackgroundColor(Color.WHITE);
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        wv.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
+                    }
 
                     WebSettings ws = wv.getSettings();
                     ws.setJavaScriptEnabled(true);
@@ -259,10 +480,8 @@ public final class WorkKitSmartBrowser {
                     ws.setJavaScriptCanOpenWindowsAutomatically(false);
                     ws.setBuiltInZoomControls(true);
                     ws.setDisplayZoomControls(false);
-                    ws.setUseWideViewPort(true);
-                    ws.setLoadWithOverviewMode(true);
                     ws.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
-                    configureDesktopLikeMobileUA(ws);
+                    applyUserAgentForMode(ws, embeddedDesktopMode);
 
                     CookieManager.getInstance().setAcceptCookie(true);
                     CookieManager.getInstance().setAcceptThirdPartyCookies(wv, true);
@@ -290,15 +509,67 @@ public final class WorkKitSmartBrowser {
                         }
 
                         @JavascriptInterface
-                        public void onBlockedPopup(String popupUrl) {
+                        public void onBlockedPopup(String popupUrl, boolean canAllow) {
                             JSObject ev = new JSObject();
                             ev.put("url", popupUrl != null ? popupUrl : "");
+                            ev.put("canAllow", canAllow);
                             emitSinkEvent("blocked_popup", ev);
                         }
 
                         @JavascriptInterface
-                        public void onVideoState(boolean playing, String videoTitle, String channel) {
+                        public void onBlockedIntent(String scheme, String intentUrl) {
+                            JSObject ev = new JSObject();
+                            ev.put("detail", scheme != null ? scheme : "app");
+                            ev.put("url", intentUrl != null ? intentUrl : "");
+                            emitSinkEvent("blocked_intent", ev);
+                        }
+
+                        @JavascriptInterface
+                        public void onOpenNewTab(String targetUrl) {
+                            if (targetUrl == null || targetUrl.trim().isEmpty()) return;
+                            JSObject ev = new JSObject();
+                            ev.put("url", targetUrl.trim());
+                            emitSinkEvent("open_new_tab", ev);
+                        }
+
+                        @JavascriptInterface
+                        public void onLegitAnchorTap(String href) {
+                            lastTapLegitAnchorUrl = href != null ? href.trim() : "";
+                            lastTapLegitAnchorAtMs = System.currentTimeMillis();
+                        }
+
+                        @JavascriptInterface
+                        public void onVideoState(
+                            boolean playing,
+                            String videoTitle,
+                            String channel,
+                            long positionMs,
+                            long durationMs
+                        ) {
+                            boolean wasPlaying = embeddedVideoPlaying;
                             embeddedVideoPlaying = playing;
+
+                            // If Activity just went to background and Chromium auto-paused within 2.5s while wantedPlaying is true,
+                            // immediately guard & resume instead of shutting down OS Dynamic Island playback!
+                            if (
+                                !playing &&
+                                embeddedWantedPlaying &&
+                                MainActivity.isActivityInBackground &&
+                                (System.currentTimeMillis() - MainActivity.lastBackgroundAtMs) < 2500L
+                            ) {
+                                enforceBackgroundPlaybackGuard();
+                                return;
+                            }
+
+                            if (playing) {
+                                embeddedHasHadMediaPlay = true;
+                                if (!MainActivity.isActivityInBackground) {
+                                    embeddedWantedPlaying = true;
+                                }
+                            } else if (!MainActivity.isActivityInBackground) {
+                                embeddedWantedPlaying = false;
+                            }
+
                             String cleanTitle = (videoTitle != null && !videoTitle.trim().isEmpty())
                                 ? videoTitle.trim()
                                 : embeddedLastTitle;
@@ -306,25 +577,25 @@ public final class WorkKitSmartBrowser {
                                 ? channel.trim()
                                 : "WorkBench Smart Browser";
 
-                            Activity act = embeddedActivityRef.get();
-                            if (act instanceof MainActivity) {
-                                ((MainActivity) act).updatePipAutoEnter(playing);
-                            }
-                            MainActivity.keepWebViewActiveInBackground = playing;
+                            MainActivity.keepWebViewActiveInBackground = playing || embeddedWantedPlaying || isYouTubeHost(embeddedLastUrl);
 
                             if (playing) {
                                 WorkKitForegroundService.startOrUpdateMediaPlayback(
                                     activity.getApplicationContext(),
                                     cleanTitle,
                                     cleanArtist,
-                                    true
+                                    true,
+                                    positionMs,
+                                    durationMs
                                 );
-                            } else if (embeddedVideoPlaying) {
+                            } else if (wasPlaying) {
                                 WorkKitForegroundService.startOrUpdateMediaPlayback(
                                     activity.getApplicationContext(),
                                     cleanTitle,
                                     cleanArtist,
-                                    false
+                                    false,
+                                    positionMs,
+                                    durationMs
                                 );
                             }
 
@@ -344,20 +615,65 @@ public final class WorkKitSmartBrowser {
                             WebView view,
                             boolean isDialog,
                             boolean isUserGesture,
-                            android.os.Message resultMsg
+                            Message resultMsg
                         ) {
-                            if (embeddedAdShield) {
+                            if (!isUserGesture && embeddedAdShield) {
                                 JSObject ev = new JSObject();
                                 ev.put("url", view.getUrl() != null ? view.getUrl() : "");
+                                ev.put("canAllow", false);
                                 emitSinkEvent("blocked_popup", ev);
-                                mainHandler.post(() -> Toast.makeText(
-                                    activity,
-                                    "1 pop-up / tab liar diblokir oleh AdShield",
-                                    Toast.LENGTH_SHORT
-                                ).show());
                                 return false;
                             }
-                            return super.onCreateWindow(view, isDialog, isUserGesture, resultMsg);
+
+                            WebView.HitTestResult hit = view.getHitTestResult();
+                            if (
+                                hit != null &&
+                                (hit.getType() == WebView.HitTestResult.SRC_ANCHOR_TYPE ||
+                                    hit.getType() == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE) &&
+                                hit.getExtra() != null &&
+                                !hit.getExtra().trim().isEmpty()
+                            ) {
+                                handleNewWindowUrlDecision(activity, hit.getExtra(), isUserGesture);
+                                return false;
+                            }
+
+                            if (resultMsg != null && resultMsg.obj instanceof WebView.WebViewTransport) {
+                                final WebView probeWv = new WebView(activity);
+                                probeWv.setWebViewClient(new WebViewClient() {
+                                    private boolean handled = false;
+
+                                    private void inspectAndCleanup(String candidateUrl) {
+                                        if (handled) return;
+                                        handled = true;
+                                        handleNewWindowUrlDecision(activity, candidateUrl, isUserGesture);
+                                        mainHandler.post(() -> {
+                                            try {
+                                                probeWv.stopLoading();
+                                                probeWv.destroy();
+                                            } catch (Throwable ignored) {
+                                            }
+                                        });
+                                    }
+
+                                    @Override
+                                    public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest req) {
+                                        String u = req != null && req.getUrl() != null ? req.getUrl().toString() : "";
+                                        inspectAndCleanup(u);
+                                        return true;
+                                    }
+
+                                    @Override
+                                    public void onPageStarted(WebView v, String u, Bitmap favicon) {
+                                        inspectAndCleanup(u);
+                                    }
+                                });
+                                WebView.WebViewTransport transport = (WebView.WebViewTransport) resultMsg.obj;
+                                transport.setWebView(probeWv);
+                                resultMsg.sendToTarget();
+                                return true;
+                            }
+
+                            return false;
                         }
 
                         @Override
@@ -445,6 +761,13 @@ public final class WorkKitSmartBrowser {
                             super.onPageStarted(view, startedUrl, favicon);
                             if (startedUrl != null && !startedUrl.isEmpty()) {
                                 embeddedLastUrl = startedUrl;
+                                if (!embeddedDesktopManualOverride && isYouTubeHost(startedUrl) && !embeddedDesktopMode) {
+                                    embeddedDesktopMode = true;
+                                    applyUserAgentForMode(view.getSettings(), true);
+                                    JSObject dm = new JSObject();
+                                    dm.put("desktopMode", true);
+                                    emitSinkEvent("desktop_mode_changed", dm);
+                                }
                                 JSObject ev = new JSObject();
                                 ev.put("url", startedUrl);
                                 ev.put("title", embeddedLastTitle);
@@ -452,6 +775,7 @@ public final class WorkKitSmartBrowser {
                                 ev.put("canGoForward", view.canGoForward());
                                 emitSinkEvent("page_started", ev);
                             }
+                            injectAdShieldAndSniffer(view, embeddedAdShield, true);
                         }
 
                         @Override
@@ -476,6 +800,7 @@ public final class WorkKitSmartBrowser {
                                 ev.put("canGoBack", view.canGoBack());
                                 ev.put("canGoForward", view.canGoForward());
                                 emitSinkEvent("page_loaded", ev);
+                                injectAdShieldAndSniffer(view, embeddedAdShield, false);
                             }
                         }
 
@@ -493,7 +818,7 @@ public final class WorkKitSmartBrowser {
                                 ev.put("canGoForward", view.canGoForward());
                                 emitSinkEvent("page_loaded", ev);
                             }
-                            injectAdShieldAndSniffer(view, embeddedAdShield);
+                            injectAdShieldAndSniffer(view, embeddedAdShield, false);
                         }
                     });
 
@@ -508,12 +833,22 @@ public final class WorkKitSmartBrowser {
                 applyEmbeddedLayout(visible);
 
                 String targetUrl = url != null ? url.trim() : "";
-                if (!targetUrl.isEmpty() && (freshlyCreated || !targetUrl.equals(embeddedLastUrl))) {
-                    synchronized (embeddedDetectedMedia) {
-                        embeddedDetectedMedia.clear();
+                if (!targetUrl.isEmpty()) {
+                    if (!embeddedDesktopManualOverride && isYouTubeHost(targetUrl) && !embeddedDesktopMode) {
+                        embeddedDesktopMode = true;
+                        applyUserAgentForMode(embeddedWebView.getSettings(), true);
+                        targetUrl = normalizeDesktopYouTubeUrl(targetUrl, true);
+                        JSObject dm = new JSObject();
+                        dm.put("desktopMode", true);
+                        emitSinkEvent("desktop_mode_changed", dm);
                     }
-                    embeddedLastUrl = targetUrl;
-                    embeddedWebView.loadUrl(targetUrl);
+                    if (freshlyCreated || !targetUrl.equals(embeddedLastUrl)) {
+                        synchronized (embeddedDetectedMedia) {
+                            embeddedDetectedMedia.clear();
+                        }
+                        embeddedLastUrl = targetUrl;
+                        embeddedWebView.loadUrl(targetUrl);
+                    }
                 }
             } catch (Throwable err) {
                 if (sink != null) {
@@ -550,8 +885,7 @@ public final class WorkKitSmartBrowser {
             wv.setAlpha(1f);
             wv.setVisibility(View.VISIBLE);
             wv.bringToFront();
-        } else if (embeddedVideoPlaying) {
-            // Keep video/audio alive offscreen (1x1 transparent) when switching tabs or opening modals
+        } else if (shouldKeepBackgroundPlayback()) {
             FrameLayout.LayoutParams tiny = new FrameLayout.LayoutParams(1, 1);
             tiny.leftMargin = -10;
             tiny.topMargin = -10;
@@ -565,9 +899,9 @@ public final class WorkKitSmartBrowser {
 
     public static void navigateEmbedded(final String rawUrl) {
         if (rawUrl == null || rawUrl.trim().isEmpty()) return;
-        final String target = rawUrl.trim();
         mainHandler.post(() -> {
             if (embeddedWebView == null) return;
+            String target = rawUrl.trim();
             if (embeddedAdShield) {
                 String blockedScheme = getBlockedIntentScheme(target);
                 if (blockedScheme != null) {
@@ -578,11 +912,43 @@ public final class WorkKitSmartBrowser {
                     return;
                 }
             }
+            if (!embeddedDesktopManualOverride && isYouTubeHost(target) && !embeddedDesktopMode) {
+                embeddedDesktopMode = true;
+                applyUserAgentForMode(embeddedWebView.getSettings(), true);
+                JSObject dm = new JSObject();
+                dm.put("desktopMode", true);
+                emitSinkEvent("desktop_mode_changed", dm);
+            }
+            target = normalizeDesktopYouTubeUrl(target, embeddedDesktopMode);
             synchronized (embeddedDetectedMedia) {
                 embeddedDetectedMedia.clear();
             }
+            embeddedHasHadMediaPlay = isYouTubeHost(target);
+            embeddedWantedPlaying = false;
             embeddedLastUrl = target;
             embeddedWebView.loadUrl(target);
+        });
+    }
+
+    public static void setEmbeddedDesktopMode(final boolean desktopMode, final boolean isManual) {
+        if (isManual) {
+            embeddedDesktopManualOverride = true;
+        }
+        embeddedDesktopMode = desktopMode;
+        mainHandler.post(() -> {
+            WebView wv = embeddedWebView;
+            if (wv == null) return;
+            applyUserAgentForMode(wv.getSettings(), desktopMode);
+            String current = wv.getUrl() != null ? wv.getUrl() : embeddedLastUrl;
+            if (isYouTubeHost(current)) {
+                String nextUrl = desktopMode
+                    ? normalizeDesktopYouTubeUrl(current, true)
+                    : current.replace("://www.youtube.com", "://m.youtube.com");
+                embeddedLastUrl = nextUrl;
+                wv.loadUrl(nextUrl);
+            } else {
+                wv.reload();
+            }
         });
     }
 
@@ -634,7 +1000,7 @@ public final class WorkKitSmartBrowser {
         embeddedAdShield = enabled;
         mainHandler.post(() -> {
             if (embeddedWebView != null) {
-                injectAdShieldAndSniffer(embeddedWebView, enabled);
+                injectAdShieldAndSniffer(embeddedWebView, enabled, false);
             }
         });
     }
@@ -667,18 +1033,37 @@ public final class WorkKitSmartBrowser {
         });
     }
 
+    public static void enforceBackgroundPlaybackGuard() {
+        mainHandler.post(() -> {
+            WebView wv = embeddedWebView;
+            if (wv == null || !embeddedWantedPlaying) return;
+            try {
+                wv.onResume();
+                wv.resumeTimers();
+                wv.evaluateJavascript(
+                    "(function(){try{document.querySelectorAll('video,audio').forEach(function(v){if(v.paused&&!v.ended&&v.readyState>=2){v.play().catch(function(){});}});}catch(e){}})();",
+                    null
+                );
+            } catch (Throwable ignored) {
+            }
+        });
+    }
+
     public static void controlEmbeddedMedia(final String action) {
         mainHandler.post(() -> {
             WebView wv = embeddedWebView;
             if (wv == null || action == null) return;
             String js;
             if ("play".equals(action)) {
-                js = "(function(){var v=document.querySelector('video,audio');if(v)v.play();})();";
+                embeddedWantedPlaying = true;
+                js = "(function(){var v=document.querySelector('video,audio');if(v)v.play().catch(function(){});})();";
             } else if ("pause".equals(action)) {
+                embeddedWantedPlaying = false;
                 js = "(function(){var v=document.querySelector('video,audio');if(v)v.pause();})();";
             } else if ("next".equals(action)) {
                 js = "(function(){var n=document.querySelector('.ytp-next-button,a[aria-label*=\"Next\"]');if(n)n.click();})();";
             } else {
+                embeddedWantedPlaying = false;
                 js = "(function(){var v=document.querySelector('video,audio');if(v)v.pause();})();";
             }
             wv.evaluateJavascript(js, null);
@@ -688,8 +1073,11 @@ public final class WorkKitSmartBrowser {
     public static void closeEmbedded() {
         mainHandler.post(() -> {
             embeddedVideoPlaying = false;
+            embeddedHasHadMediaPlay = false;
+            embeddedWantedPlaying = false;
             embeddedInPip = false;
             embeddedVisible = false;
+            embeddedDesktopManualOverride = false;
             Activity act = embeddedActivityRef.get();
             if (act instanceof MainActivity) {
                 ((MainActivity) act).updatePipAutoEnter(false);
@@ -713,7 +1101,7 @@ public final class WorkKitSmartBrowser {
         });
     }
 
-    // Legacy standalone dialog fallback (retained for backwards compatibility)
+    // Legacy dialog fallback
     @SuppressLint({ "SetJavaScriptEnabled", "ClickableViewAccessibility" })
     public static void open(
         final Activity activity,
@@ -725,7 +1113,6 @@ public final class WorkKitSmartBrowser {
             sink.onError("Activity is unavailable for Native Smart Browser");
             return;
         }
-
         mainHandler.post(() -> {
             try {
                 final Dialog dialog = new Dialog(
@@ -770,18 +1157,11 @@ public final class WorkKitSmartBrowser {
                     0,
                     1f
                 ));
-
                 WebSettings ws = webView.getSettings();
                 ws.setJavaScriptEnabled(true);
                 ws.setDomStorageEnabled(true);
                 ws.setMediaPlaybackRequiresUserGesture(false);
-                configureDesktopLikeMobileUA(ws);
-                webView.setWebViewClient(new WebViewClient() {
-                    @Override
-                    public void onPageFinished(WebView view, String url) {
-                        injectAdShieldAndSniffer(view, adShieldEnabled);
-                    }
-                });
+                applyUserAgentForMode(ws, false);
                 closeBtn.setOnClickListener(v -> {
                     dialog.dismiss();
                     sink.onClosed(webView.getUrl(), webView.getTitle(), new JSArray());
@@ -795,31 +1175,89 @@ public final class WorkKitSmartBrowser {
         });
     }
 
-    private static void injectAdShieldAndSniffer(WebView view, boolean adShieldEnabled) {
+    private static void injectAdShieldAndSniffer(WebView view, boolean adShieldEnabled, boolean earlyPhase) {
         StringBuilder js = new StringBuilder();
         js.append("(function(){try{");
-        if (adShieldEnabled) {
-            js.append("window.open=function(u){try{window.WBAndroidSniffer&&window.WBAndroidSniffer.onBlockedPopup(String(u||''));}catch(e){}return null;};");
-            js.append("var st=document.getElementById('wb-yt-adshield-css');if(!st){st=document.createElement('style');st.id='wb-yt-adshield-css';");
-            js.append("st.textContent='.ytp-ad-module,.ytp-ad-overlay-container,.ytp-ad-progress-list,ytd-ad-slot-renderer,ytd-promoted-sparkles-web-renderer,ytm-promoted-sparkles-web-renderer,ytm-companion-slot-renderer,#player-ads,[class*=\"ad-banner\"],[id*=\"popup-ad\"]{display:none!important;}';");
-            js.append("(document.head||document.documentElement).appendChild(st);}");
-        }
-        // Keep background & screen-off playback active by preventing Page Visibility API pauses
+        js.append("var SHIELD=").append(adShieldEnabled ? "true" : "false").append(";");
+
+        // 1. Background playback protection (Page Visibility API & lifecycle listeners)
+        js.append("if(!window.__wbVisPatched){window.__wbVisPatched=true;");
         js.append("try{Object.defineProperty(document,'hidden',{get:function(){return false;},configurable:true});");
-        js.append("Object.defineProperty(document,'visibilityState',{get:function(){return 'visible';},configurable:true});}catch(e){}");
-        js.append("if(!window.__wbMediaPoller){window.__wbMediaPoller=setInterval(function(){try{");
-        if (adShieldEnabled) {
-            js.append("var b=document.querySelector('.ytp-skip-ad-button,.ytp-ad-skip-button,.ytp-ad-skip-button-modern');if(b)b.click();");
+        js.append("Object.defineProperty(document,'visibilityState',{get:function(){return 'visible';},configurable:true});");
+        js.append("Object.defineProperty(document,'webkitHidden',{get:function(){return false;},configurable:true});}catch(e){}");
+        js.append("var origAdd=EventTarget.prototype.addEventListener;");
+        js.append("EventTarget.prototype.addEventListener=function(t,l,o){");
+        js.append("if(t==='visibilitychange'||t==='webkitvisibilitychange'||t==='pagehide'||t==='freeze'){return;}");
+        js.append("return origAdd.call(this,t,l,o);};}");
+
+        // 2. Smart same-domain & non-ad popup/new-tab filtering
+        js.append("var REG_DOMAIN=function(u){try{var h=new URL(u,location.href).hostname.toLowerCase().replace(/^www\\./,'');var p=h.split('.');if(p.length<=2)return h;var l2=p[p.length-2]+'.'+p[p.length-1];if(/^(co\\.id|ac\\.id|go\\.id|or\\.id|sch\\.id|web\\.id|co\\.uk|com\\.au|co\\.jp)$/.test(l2)&&p.length>=3)return p[p.length-3]+'.'+l2;return l2;}catch(e){return '';}};");
+        js.append("var IS_SAME=function(u){var a=REG_DOMAIN(location.href),b=REG_DOMAIN(u);return !!a&&a===b;};");
+        js.append("var IS_AD=function(u){return /(doubleclick\\.net|googlesyndication\\.com|googleadservices\\.com|popads\\.net|popcash\\.net|propeller|adsterra|exoclick|magsrv|realsrv|tsyndicate|adtng|adskeeper|juicyads|trafficjunky|trafficstars|mgid\\.com|taboola\\.com|outbrain\\.com|monetag|alwingulla|thaudray|galaksion|evadav|clickadu|hilltopads|histats\\.com|\\/popunder|\\/adserver|\\/pagead\\/|vast\\.xml)/i.test(String(u||''));};");
+        js.append("var GET_INTENT=function(u){var s=String(u||'').trim().toLowerCase();if(!s||s.indexOf('http://')===0||s.indexOf('https://')===0||s.indexOf('/')===0||s.indexOf('#')===0)return '';var m=s.match(/^([a-z][a-z0-9+.-]{1,24}):/);return m&&m[1]!=='javascript'&&m[1]!=='data'&&m[1]!=='blob'?m[1]:'';};");
+
+        js.append("if(SHIELD&&!window.__wbOpenPatched){window.__wbOpenPatched=true;");
+        js.append("window.open=function(u){try{");
+        js.append("var s=String(u||'');var intent=GET_INTENT(s);");
+        js.append("if(intent){window.WBAndroidSniffer&&window.WBAndroidSniffer.onBlockedIntent(intent,s);return null;}");
+        js.append("var abs=new URL(s,location.href).toString();");
+        js.append("if(IS_AD(abs)){window.WBAndroidSniffer&&window.WBAndroidSniffer.onBlockedPopup(abs,false);return null;}");
+        js.append("if(IS_SAME(abs)){window.WBAndroidSniffer&&window.WBAndroidSniffer.onOpenNewTab(abs);return null;}");
+        js.append("window.WBAndroidSniffer&&window.WBAndroidSniffer.onBlockedPopup(abs,true);");
+        js.append("}catch(e){}return null;};}");
+
+        // 3. Smart anchor click detector (recognizes transparent click-hijack overlays vs genuine links)
+        js.append("if(!window.__wbClickGuarded){window.__wbClickGuarded=true;");
+        js.append("document.addEventListener('click',function(ev){try{");
+        js.append("var el=ev.target&&ev.target.closest?ev.target.closest('a,[data-href]'):null;if(!el)return;");
+        js.append("var href=el.getAttribute('href')||el.getAttribute('data-href')||'';if(!href||href.charAt(0)==='#')return;");
+        js.append("var intent=GET_INTENT(href);");
+        js.append("if(SHIELD&&intent){ev.preventDefault();ev.stopImmediatePropagation();window.WBAndroidSniffer&&window.WBAndroidSniffer.onBlockedIntent(intent,href);return;}");
+        js.append("var abs=new URL(href,location.href).toString();");
+        js.append("if(SHIELD&&IS_AD(abs)){ev.preventDefault();ev.stopImmediatePropagation();window.WBAndroidSniffer&&window.WBAndroidSniffer.onBlockedPopup(abs,false);return;}");
+        js.append("if(SHIELD){var cs=getComputedStyle(el);var r=el.getBoundingClientRect();");
+        js.append("var isTrap=(parseFloat(cs.opacity||'1')<0.08)||(r.width*r.height>window.innerWidth*window.innerHeight*0.45&&!(el.textContent||'').trim());");
+        js.append("if(isTrap&&!IS_SAME(abs)){ev.preventDefault();ev.stopImmediatePropagation();el.remove();window.WBAndroidSniffer&&window.WBAndroidSniffer.onBlockedPopup(abs,false);return;}}");
+        js.append("if(el.tagName==='A'&&el.getAttribute('target')==='_blank'){");
+        js.append("if(window.WBAndroidSniffer){window.WBAndroidSniffer.onLegitAnchorTap(abs);}");
+        js.append("if(!SHIELD||IS_SAME(abs)){ev.preventDefault();ev.stopImmediatePropagation();window.WBAndroidSniffer&&window.WBAndroidSniffer.onOpenNewTab(abs);return;}");
+        js.append("}");
+        js.append("}catch(e){}},true);}");
+
+        // 4. YouTube JSON ad-stripping (removes pre-roll/mid-roll/feed ad JSON payloads before player initializes)
+        js.append("var isYt=/(^|\\.)youtube\\.com$/i.test(location.hostname);");
+        js.append("var cleanYtObj=function(o){if(!o||typeof o!=='object')return o;try{if(Array.isArray(o.adPlacements))o.adPlacements=[];if(Array.isArray(o.playerAds))o.playerAds=[];if(Array.isArray(o.adSlots))o.adSlots=[];if(o.adBreakHeartbeatParams)delete o.adBreakHeartbeatParams;}catch(e){}return o;};");
+        js.append("if(isYt&&SHIELD){try{cleanYtObj(window.ytInitialPlayerResponse);cleanYtObj(window.ytInitialData);}catch(e){}");
+        js.append("if(!window.__wbJsonPatched){window.__wbJsonPatched=true;");
+        js.append("var oParse=JSON.parse;JSON.parse=function(){var res=oParse.apply(this,arguments);return cleanYtObj(res);};");
+        js.append("if(Response&&Response.prototype&&Response.prototype.json){var oRJson=Response.prototype.json;Response.prototype.json=function(){return oRJson.call(this).then(function(d){return cleanYtObj(d);});};}}}");
+
+        // 5. CSS ad & overlay removal
+        js.append("if(SHIELD){var st=document.getElementById('wb-adshield-css');if(!st){st=document.createElement('style');st.id='wb-adshield-css';");
+        js.append("st.textContent='.ytp-ad-module,.ytp-ad-overlay-container,.ytp-ad-progress-list,.video-ads,.ytp-ad-player-overlay,.ytp-ad-player-overlay-instream-info,ytd-ad-slot-renderer,ytd-in-feed-ad-layout-renderer,ytd-promoted-sparkles-web-renderer,ytm-ad-slot-renderer,ytm-promoted-sparkles-web-renderer,ytm-companion-slot-renderer,ytd-companion-slot-renderer,ytd-banner-promo-renderer,ytd-statement-banner-renderer,#masthead-ad,#player-ads,ins.adsbygoogle,[id*=\"popunder\"],[class*=\"ad-banner\"],[class*=\"ad-overlay\"],[id*=\"popup-ad\"],[data-ad-slot]{display:none!important;visibility:hidden!important;pointer-events:none!important;}';");
+        js.append("(document.head||document.documentElement).appendChild(st);}}");
+
+        // 6. Fast 250ms loop for YouTube ad auto-skip/fast-forward, DOM cleanup, video sniffer & media state reporting
+        if (!earlyPhase) {
+            js.append("if(!window.__wbMediaPoller){window.__wbMediaPoller=setInterval(function(){try{");
+            js.append("if(SHIELD&&/(^|\\.)youtube\\.com$/i.test(location.hostname)){");
+            js.append("var player=document.querySelector('.html5-video-player');");
+            js.append("if(player&&player.classList.contains('ad-showing')){");
+            js.append("var av=player.querySelector('video');if(av){if(!window.__wbSavedMute){window.__wbSavedMute={v:av.muted};}av.muted=true;if(isFinite(av.duration)&&av.duration>0.2){av.currentTime=Math.max(0,av.duration-0.08);}av.playbackRate=16;}");
+            js.append("var sb=document.querySelector('.ytp-skip-ad-button,.ytp-ad-skip-button,.ytp-ad-skip-button-modern,.ytp-skip-ad-button__text,.ytp-ad-overlay-close-button');if(sb)sb.click();");
+            js.append("}else if(window.__wbSavedMute){var mv=document.querySelector('video');if(mv){mv.muted=window.__wbSavedMute.v;mv.playbackRate=1;}window.__wbSavedMute=null;}");
+            js.append("document.querySelectorAll('ytd-ad-slot-renderer,ytm-ad-slot-renderer,ytd-in-feed-ad-layout-renderer,ytd-promoted-sparkles-web-renderer,ytm-promoted-sparkles-web-renderer,#masthead-ad').forEach(function(n){n.remove();});}");
+            js.append("var activePlaying=false;var posMs=0;var durMs=0;var vids=document.querySelectorAll('video,audio');");
+            js.append("vids.forEach(function(v){var s=v.currentSrc||v.src;if(s&&window.WBAndroidSniffer)window.WBAndroidSniffer.onMediaDetected(s,'video/mp4');if(!v.paused&&!v.ended&&v.readyState>=2){activePlaying=true;posMs=Math.round((v.currentTime||0)*1000);durMs=isFinite(v.duration)?Math.round(v.duration*1000):0;}});");
+            js.append("var curT=(document.querySelector('h1.ytd-watch-metadata,h1.title,ytm-slim-video-metadata-renderer h2')||{}).textContent||document.title||'';");
+            js.append("if(window.WBAndroidSniffer&&(window.__wbLastPlay!==activePlaying||window.__wbLastTitle!==curT)){window.__wbLastPlay=activePlaying;window.__wbLastTitle=curT;");
+            js.append("var c=(document.querySelector('ytd-channel-name a,.slim-owner-channel-name')||{}).textContent||location.hostname;");
+            js.append("window.WBAndroidSniffer.onVideoState(activePlaying,String(curT).trim(),String(c).trim(),posMs,durMs);}");
+            js.append("}catch(e){}},350);}");
+            js.append("var origFetch=window.fetch;if(origFetch&&!origFetch.__wbWrapped){window.fetch=function(i){try{var u=typeof i==='string'?i:(i&&i.url)||'';if(/\\.(mp4|m3u8|webm)(\\?|$)/i.test(u)&&window.WBAndroidSniffer){window.WBAndroidSniffer.onMediaDetected(u,'');}}catch(e){}return origFetch.apply(this,arguments);};window.fetch.__wbWrapped=true;}");
+            js.append("document.querySelectorAll('video,source,audio').forEach(function(el){var s=el.currentSrc||el.src;if(s&&window.WBAndroidSniffer)window.WBAndroidSniffer.onMediaDetected(s,el.type||'');});");
         }
-        js.append("var activePlaying=false;var vids=document.querySelectorAll('video,audio');");
-        js.append("vids.forEach(function(v){var s=v.currentSrc||v.src;if(s&&window.WBAndroidSniffer)window.WBAndroidSniffer.onMediaDetected(s,'video/mp4');if(!v.paused&&!v.ended&&v.readyState>=2)activePlaying=true;});");
-        js.append("if(window.WBAndroidSniffer&&window.__wbLastPlay!==activePlaying){window.__wbLastPlay=activePlaying;");
-        js.append("var t=(document.querySelector('h1.title,ytm-slim-video-metadata-renderer h2')||{}).textContent||document.title||'';");
-        js.append("var c=(document.querySelector('ytd-channel-name a,.slim-owner-channel-name')||{}).textContent||location.hostname;");
-        js.append("window.WBAndroidSniffer.onVideoState(activePlaying,String(t).trim(),String(c).trim());}");
-        js.append("}catch(e){}},1200);}");
-        js.append("var origFetch=window.fetch;if(origFetch&&!origFetch.__wbWrapped){window.fetch=function(i){try{var u=typeof i==='string'?i:(i&&i.url)||'';if(/\\.(mp4|m3u8|webm)(\\?|$)/i.test(u)&&window.WBAndroidSniffer){window.WBAndroidSniffer.onMediaDetected(u,'');}}catch(e){}return origFetch.apply(this,arguments);};window.fetch.__wbWrapped=true;}");
-        js.append("document.querySelectorAll('video,source,audio').forEach(function(el){var s=el.currentSrc||el.src;if(s&&window.WBAndroidSniffer)window.WBAndroidSniffer.onMediaDetected(s,el.type||'');});");
+
         js.append("}catch(e){}})();");
         view.evaluateJavascript(js.toString(), null);
     }

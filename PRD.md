@@ -3,26 +3,26 @@
 **Platform:** Web SPA (React + TypeScript + Vite + Express) & Android APK (Capacitor + Native Android)
 **Target Pengguna:** Internal / Personal Work Tool & Integrator Kesehatan
 **Versi Dokumen:** 1.2.0
-**Terakhir Diperbarui:** 2026-12-14
+**Terakhir Diperbarui:** 2026-12-16
 
 ---
 
 ## 1. Latar Belakang & Tujuan Produk
-Aplikasi ini dibangun sebagai wadah terpusat (*all-in-one workbench*) untuk alat bantu kerja harian di perangkat Android maupun desktop browser: pengunduhan dan pengolahan media lokal serta pengujian API layanan kesehatan Indonesia (**SATUSEHAT FHIR R4** dan **BPJS Kesehatan**). Daripada berpindah-pindah antar aplikasi terpisah, WorkBench menyediakan antarmuka terpadu yang cepat, bebas iklan, dan modular.
+Aplikasi ini dibangun sebagai wadah terpusat (*all-in-one workbench*) untuk alat bantu kerja harian di perangkat Android maupun desktop browser: pengunduhan dan pengolahan media lokal, peramban pintar anti-iklan (*Smart Browser*), manajer unduhan & torrent (*Download Manager*), serta pengujian API layanan kesehatan Indonesia (**SATUSEHAT FHIR R4** dan **BPJS Kesehatan VClaim**). Daripada berpindah-pindah antar aplikasi terpisah, WorkBench menyediakan antarmuka terpadu yang cepat, bebas iklan, dan modular.
 
 ### Prinsip Pengembangan:
-* **Zero Bloat:** Langsung masuk ke dashboard modul utilitas tanpa layar login atau onboarding berlebih.
+* **Zero Bloat:** Langsung masuk ke dashboard modul utilitas (terkelompok menjadi **Media & Utilitas** dan **API & Transfer**) tanpa layar login atau onboarding berlebih.
 * **Local-First Processing:** Pemrosesan media (kompresi dan editing) berjalan lokal di perangkat/browser; pada Android menggunakan akselerasi perangkat keras (`Media3 Transformer`) dan layanan latar belakang (`WorkKitForegroundService`).
-* **User-Friendly API Testing:** Pengujian API kesehatan yang kompleks (seperti FHIR R4 dan BPJS terenkripsi) disederhanakan melalui form parameter pintar, pengisian variabel otomatis, dan tampilan respon yang mudah dibaca manusia maupun JSON rapi.
-* **Extensible Architecture:** Setiap alat berdiri sebagai modul independen dengan log eksekusi dan pengaturan terpusat.
+* **User-Friendly API Testing:** Pengujian API kesehatan yang kompleks (seperti FHIR R4 dan BPJS VClaim terenkripsi) disederhanakan melalui form parameter pintar, pengisian variabel otomatis, workspace mobile 4 tab (`Params | Headers | Body | Response`), dan tampilan respon yang mudah dibaca manusia maupun JSON rapi.
+* **Extensible Architecture:** Setiap alat berdiri sebagai modul independen dengan log eksekusi, kontrol tema konsisten, dan pengaturan terpusat.
 
 ---
 
 ## 2. Arsitektur & Stack Teknologi
-* **Frontend:** React 19, TypeScript, Vite 6, Tailwind CSS v4 (desain sistem Google Stitch WorkBench dengan mode Terang & Gelap).
-* **Backend Proxy (Web/Dev):** Express (`server.ts`) pada port 3000 untuk media inspect/stream proxy (`/api/videograb/*`) serta CORS-safe API proxy dan dekripsi BPJS (`/api/health/proxy`, `/api/health/decrypt-bpjs`).
-* **Mobile Runtime (Android APK):** Capacitor v9 dengan bridge native (`WorkKitNativePlugin` termasuk `httpRequest` via `HttpURLConnection` agar API Explorer bebas kendala CORS WebView dan `cancelTask` untuk pembatalan tugas), `WorkKitForegroundService` (lengkap dengan pengunduh HTTP Range paralel 4-koneksi), **`WorkKitJsBridge`** (`androidx.javascriptengine` V8 isolate / `WebView` Worker fallback untuk menyelesaikan tantangan JS `n`/`sig` YouTube), **FFmpegKit `full-gpl` (`libx265` / `libx264` + AAC + `libmp3lame`)** sebagai mesin utama **Video Compressor**, **Video Editor** (trim tunggal maupun multi-klip `concat`), dan konversi **MP3** di **VideoGrab** dengan fallback `Media3 Transformer`, Android `MediaStore`, dan Chaquopy Python 3.11 + `yt-dlp` + `yt-dlp-ejs` untuk ekstraksi media langsung di perangkat.
-* **Penyimpanan Lokal & CI Versioning:** `localStorage` untuk preferensi tema, pengaturan kredensial BPJS/SATUSEHAT per environment, dan variabel sesi Postman (`Org_id`, `Patient_id`, `Encounter_uuid`, dll.). Build Android APK dikelola otomatis oleh GitHub Actions dengan `versionCode` monotonik, sinkronisasi `latest` release tag, dan penandatanganan keystore persisten (`.github/signing/debug.keystore` + Actions cache).
+* **Frontend:** React 19, TypeScript, Vite 6, Tailwind CSS v4 (sistem desain Google Stitch *WorkKit Tactical Utility* dengan mode Terang default + toggle Mode Gelap di seluruh halaman).
+* **Backend Proxy (Web/Dev):** Express (`server.ts`) pada port 3000 untuk media inspect/stream proxy (`/api/videograb/*`), chunk/probe unduhan (`/api/downloads/*`), serta CORS-safe API proxy dan dekripsi BPJS (`/api/health/proxy`, `/api/health/decrypt-bpjs`).
+* **Mobile Runtime (Android APK):** Capacitor v9 dengan bridge native (`WorkKitNativePlugin` termasuk `httpRequest` via `HttpURLConnection`/Python `http_bridge.py` agar API Explorer bebas kendala CORS WebView dan mendukung `DELETE` ber-body, `WorkKitSmartBrowser` WebView tersemat dengan `syncNativeViewport`, serta `cancelTask` untuk pembatalan tugas), `WorkKitForegroundService` (pengunduh HTTP Range paralel 4-koneksi, HLS 4-thread, `MediaSession` & notifikasi Dynamic Island), **`WorkKitJsBridge`** (`androidx.javascriptengine` V8 isolate / `WebView` Worker fallback), **FFmpegKit `full-gpl`** (`libx265` / `libx264` + AAC + `libmp3lame`) dengan fallback `Media3 Transformer`, Android `MediaStore`, dan Chaquopy Python 3.11 + `yt-dlp` + `yt-dlp-ejs`.
+* **Penyimpanan Lokal & CI Versioning:** `localStorage` & `IndexedDB` (chunk unduhan Download Manager) untuk preferensi tema, tab browser, pengaturan kredensial BPJS/SATUSEHAT per environment, dan variabel sesi Postman (`Org_id`, `Patient_id`, `Encounter_uuid`, dll.). Build Android APK dikelola otomatis oleh GitHub Actions dengan `versionCode` monotonik, sinkronisasi `latest` release tag, dan penandatanganan keystore persisten (Actions cache / secret `ANDROID_KEYSTORE_BASE64`).
 
 ---
 
@@ -51,12 +51,12 @@ Alat penyuntingan video lengkap dengan timeline horizontal multi-klip serta kont
 * **Kontrol Bitrate, Target Ukuran & Kecepatan Export (`Auto HW` / `Fast CPU` / `Quality` / `Instant`):** Mode **`Auto`**, **`Target MB`** (penghitungan bitrate otomatis berbasis durasi output total), dan **`Bitrate`** (`kbps`/slider) dengan pilihan codec **`H.264`** / **`H.265 (HEVC)`** serta pemilih **Kecepatan Export** (`Instant` memakai *stream-copy* tanpa re-encode pada `Original` + `Auto` untuk trim/merge hitungan detik, `Auto HW` menguji akselerasi hardware untuk trim maupun merge multi-klip homogen, lalu `Fast CPU` / `Quality` FFmpeg).
 * **Eksekusi Latar Belakang & Optimasi Filter:** Berjalan persisten di `WorkKitForegroundService` dengan probing satu-pass (`probeClipSpec`), melewati filter `scale`/`pad`/`fps` berlebih pada klip yang sudah sesuai, serta fallback otomatis FFmpeg ↔ `Media3 Transformer`, sinkronisasi progres ke Home & tab **Queue**, serta tombol **Batalkan**.
 
-### Modul 4: SATUSEHAT & BPJS API Explorer *(Diperbarui di v1.1.0)*
-Modul terpadu untuk pengujian dan eksplorasi API **SATUSEHAT FHIR R4** (berbasis Postman Collection resmi Kemenkes) dan **BPJS Kesehatan**.
+### Modul 4: SATUSEHAT & BPJS API Explorer *(Diperbarui di v1.2.0)*
+Modul terpadu untuk pengujian dan eksplorasi API **SATUSEHAT FHIR R4** (berbasis Postman Collection resmi Kemenkes) dan **BPJS Kesehatan VClaim (FKRTL)**.
 
 #### A. SATUSEHAT FHIR R4 Postman Explorer
-* **Katalog Lengkap Postman Collection:** Mencakup **193 endpoint** dalam **35 kategori/resource** (`Patient`, `Practitioner`, `Organization`, `Location`, `Encounter`, `Condition`, `Observation - TTV`, `Composition`, `Procedure`, `Medication`, `MedicationRequest`, `MedicationDispense`, `DiagnosticReport`, `AllergyIntolerance`, `ClinicalImpression`, `Immunization`, `ServiceRequest`, `Specimen`, `RelatedPerson`, `CarePlan`, `EpisodeOfCare`, `ImagingStudy`, `QuestionnaireResponse`, `Coverage`, `CoverageEligibilityRequest/Response`, `Account`, `ChargeItem`, `Invoice`, `Claim`, `ClaimResponse`, `PaymentReconciliation`, `PaymentNotice`, `O-Auth2`, `Error Response`).
-* **Navigasi & Pencarian:** Chip resource horizontal, dropdown operasi terkelompok (`subGroup`), pencarian kata kunci instan di seluruh 193 endpoint, serta toggle environment **Prod** (*default*) dan **Staging**.
+* **Katalog Lengkap Postman Collection:** Mencakup **193 endpoint** dalam **35 kategori/resource** (`Patient`, `Practitioner`, `Organization`, `Location`, `Encounter`, `Condition`, `Observation - TTV`, `Composition`, `Procedure`, `Medication`, `MedicationRequest`, `MedicationDispense`, `DiagnosticReport`, `AllergyIntolerance`, `ClinicalImpression`, `Immunization`, `ServiceRequest`, `Specimen`, `RelatedPerson`, `CarePlan`, `EpisodeOfCare`, `ImagingStudy`, `QuestionnaireResponse`, `Coverage`, `CoverageEligibilityRequest/Response`, `Account`, `ChargeItem`, `Invoice`, `Claim`, `ClaimResponse`, `PaymentReconciliation`, `PaymentNotice`, `O-Auth2`, `Error Response`) lengkap dengan bottom sheet pencari (`FhirResourceSheet`).
+* **Navigasi Responsif 4 Tab & Pencarian:** Pencarian kata kunci instan di seluruh 193 endpoint, dropdown operasi terkelompok (`subGroup`), toggle environment **Prod** (*default*) dan **Staging**, serta workspace ponsel 4 tab (`Params | Headers | Body | Response`) dengan tombol Send lengket (`48px`) yang meluas menjadi tata letak 2 kolom di desktop (`lg:`).
 * **Kemudahan Input Parameter:**
   * Pemisahan otomatis prefix sistem identifier (mis. `https://fhir.kemkes.go.id/id/nik|`, `nik-ibu|`, `passport|`, `ihs-number|`) agar pengguna cukup mengetik nomor NIK/ID.
   * Kontrol khusus sesuai tipe parameter: toggle tombol `Female` / `Male` untuk `gender`, input teks + date picker kalender untuk `birthdate`/`date`/`collected`, dan checkbox aktif/nonaktif pada tiap query parameter serta tombol `+ Tambah Parameter`.
@@ -68,13 +68,25 @@ Modul terpadu untuk pengujian dan eksplorasi API **SATUSEHAT FHIR R4** (berbasis
   * **Pretty JSON:** Penampil JSON terformat dengan pewarnaan sintaks (*syntax highlighting*) Light/Dark mode, nomor baris, filter pencarian baris JSON, toggle *Word Wrap*, tombol *Copy JSON*, dan ekspor file `.json`.
   * **Contoh Koleksi Postman:** Memuat contoh respon resmi dari Postman Collection secara *lazy* (`public/data/satusehatExamples.json`) agar struktur request dan response dapat dipelajari bahkan sebelum terhubung ke server live.
 
-#### B. BPJS Kesehatan & Custom Endpoint
-* **Auto-Signature & Decryption:** Otomatis menghasilkan `X-timestamp` (UTC), `X-signature` (HMAC-SHA256), serta mendekripsi payload respon terenkripsi (AES-256-CBC + LZ-String) baik lewat backend proxy maupun Web Crypto di browser.
+#### B. BPJS Kesehatan VClaim (FKRTL) & Custom Endpoint
+* **Katalog 8 Modul / 87 Endpoint VClaim:** Mencakup modul `Peserta`, `SEP`, `Rujukan`, `Rencana Kontrol / SPRI`, `Monitoring`, `LPK`, `PRB`, dan `Referensi` lengkap dengan bottom sheet pencari modul & pencarian lintas modul (`Semua (87)`), workspace ponsel 4 tab (`Params | Headers | Body | Response`), serta CTA lengket di bagian bawah.
+* **Auto-Signature & Decryption:** Otomatis menghasilkan `X-timestamp` (UTC), `X-signature` (HMAC-SHA256) dengan pratinjau live, `Content-Type` sesuai method (`application/json; charset=utf-8` untuk `GET`, `Application/x-www-form-urlencoded` untuk `POST`/`PUT`/`DELETE`), serta mendekripsi payload respon terenkripsi (`AES-256-CBC` + `LZString`) ke 3 tab viewer (**Friendly View**, **Decrypted JSON**, **Raw Response**).
 * **Custom Endpoint:** Pengujian endpoint HTTP bebas (`GET`/`POST`) dengan penampil **Pretty JSON**.
+
+### Modul 5: Smart Browser (AdShield & Media Sniffer) *(Baru di v1.2.0)*
+Peramban web terintegrasi untuk penelusuran bebas iklan, pemutaran audio/video YouTube di latar belakang, dan deteksi tautan media.
+* **Embedded WebView & Navigasi Ponsel:** Menggunakan native Android Chromium (`BackgroundAudioWebView`) pada APK serta proxy aman pada pratinjau web, dilengkapi bar alamat `44px`, strip chip pintasan horizontal (`BOOKMARKS`, mode `Desktop`/`Mobile`, `PiP`), dan bilah navigasi bawah 5 tombol (Back, Forward, Reload, Tab Switcher, Shield).
+* **AdShield & Bottom Sheet Interaktif:** Memblokir iklan jaringan/segmen YouTube, pop-up iklan, dan pelacak redirect eksternal sambil tetap mengizinkan tautan *same-domain* terbuka di tab baru, lengkap dengan **AdShield Bottom Sheet** (`#shield-sheet-btn`) yang tersinkron dengan `syncNativeViewport`.
+* **Background Audio, OS Dynamic Island & Video Sniffer:** Menjaga pemutaran audio YouTube di latar belakang melalui `MediaSession` + `WorkKitForegroundService` / `YouTubeMiniPlayer`, serta mendeteksi `.mp4`/`.m3u8`/`.webm`/YouTube untuk langsung dikirim ke **Download Manager**.
+
+### Modul 6: Download Manager & Torrent *(Baru di v1.2.0)*
+Manajer unduhan terpusat yang menyatukan unduhan langsung HTTP, tautan dari **VideoGrab** & **Smart Browser**, serta file/magnet **Torrent**.
+* **Multi-Thread HTTP Range & IndexedDB:** Mengunduh dalam 3 worker paralel bersegmen `512 KB` dengan dukungan **Pause**, **Continue**, **Cancel**, **Retry**, serta telemetri kecepatan & ETA langsung.
+* **Dukungan Torrent & Filter Terpusat:** Parsing Magnet URI dan file `.torrent` (Bencode + SHA-1 InfoHash + inspeksi tracker HTTP) serta 4 tab filter (`Semua`, `Berjalan`, `Selesai`, `Torrent`) dan pengaturan batas unduhan paralel / mode *Wi-Fi Only*.
 
 ---
 
 ## 4. Non-Functional Requirements
-* **Responsif Multi-Layar:** Tata letak mobile-first (`<= 480px`) yang selaras dengan layar Android APK, sekaligus meluas menjadi workspace 2 kolom pada layar desktop (`md:` / `lg:`) untuk modul SATUSEHAT API Explorer.
-* **Dual-Theme & Kontras Tinggi:** Mendukung mode Terang (*default*) dan Gelap dengan kepatuhan kontras WCAG AA, angka tabular (`tabular-nums`), dan target sentuh minimal `36px–48px`.
-* **Penyimpanan & Privasi Lokal:** Kredensial API disimpan secara lokal di perangkat pengguna (`localStorage`) dan diteruskan hanya ke proxy/endpoint tujuan saat pengguna menjalankan permintaan.
+* **Responsif Multi-Layar:** Tata letak mobile-first (`360px–480px`) yang nyaman di layar ponsel dengan bilah aksi lengket dan strip chip `no-scrollbar`, sekaligus meluas hingga `1180px` menjadi workspace 2 kolom pada layar desktop (`lg:`) untuk modul API Explorer & Video Editor.
+* **Dual-Theme & Ergonomi Sentuh:** Mendukung mode Terang (*default*) dan Gelap konsisten di seluruh layar dengan kepatuhan kontras WCAG AA, angka tabular (`tabular-nums`), sudut kartu `12px` (`rounded-md`), dan target sentuh minimal `44×44px` (`48px` untuk CTA utama).
+* **Penyimpanan & Privasi Lokal:** Kredensial API, preferensi UI, dan progres antrean disimpan secara lokal di perangkat pengguna (`localStorage` / `IndexedDB`) dan hanya diteruskan ke proxy/endpoint tujuan saat pengguna menjalankan permintaan.

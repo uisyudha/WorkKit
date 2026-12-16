@@ -1,15 +1,15 @@
 # Design System & UI/UX Specification
 **Proyek:** WorkKit / WorkBench
-**Filosofi Desain:** Utilitarian Precision (Clean, High-Contrast, Density-Focused)
-**Terakhir Diperbarui:** 2026-12-12
+**Filosofi Desain:** WorkKit Tactical Utility (Clean, High-Contrast, Mobile-First Precision)
+**Terakhir Diperbarui:** 2026-12-16
 
 ---
 
 ## 1. Prinsip Desain
-Aplikasi ini menggunakan sistem desain **WorkBench** yang memprioritaskan keterbacaan data teknis, kecepatan alur kerja, dan konsistensi antar modul baik di perangkat Android maupun layar desktop.
-* **Fokus Fungsional:** Antarmuka bersih tanpa elemen dekoratif berlebihan; setiap kontrol memiliki aksi nyata.
-* **Dual-Theme (Light Default + Dark Mode):** Mode Terang sebagai bawaan untuk keterbacaan maksimal di lingkungan kerja klinis/siang hari, serta Mode Gelap slate kontras tinggi yang dapat dialihkan instan dan tersimpan di `localStorage`.
-* **Tipografi Teknis:** Memadukan `Inter` untuk label dan judul UI dengan `JetBrains Mono` (`tabular-nums`) untuk URL endpoint, kode status HTTP, NIK/IHS Number, stempel waktu, serta payload JSON.
+Aplikasi ini menggunakan sistem desain **WorkBench** berbasis referensi Google Stitch yang memprioritaskan keterbacaan data teknis, ergonomi ponsel (`360px–430px`), dan konsistensi antar modul baik di perangkat Android maupun layar desktop.
+* **Fokus Fungsional:** Antarmuka bersih tanpa elemen dekoratif berlebihan; setiap kontrol memiliki aksi nyata dan label ringkas satu baris.
+* **Dual-Theme (Light Default + Dark Mode Konsisten):** Mode Terang sebagai bawaan untuk keterbacaan maksimal, serta Mode Gelap slate kontras tinggi yang dapat dialihkan langsung dari `TopBar` di Home maupun setiap halaman alat (`localStorage`).
+* **Tipografi Teknis & Ergonomi Sentuh:** Memadukan `Inter` dan `JetBrains Mono` (`tabular-nums`) dengan target sentuh minimum `44×44px` (`w-11 h-11` / `min-h-[44px]`), sudut `rounded-md` (`12px`) untuk kartu/input utama, `rounded` (`8px`) untuk kontrol dalam, dan `rounded-full` untuk pil status & chip pintasan horizontal (`no-scrollbar`).
 
 ---
 
@@ -18,7 +18,7 @@ Aplikasi ini menggunakan sistem desain **WorkBench** yang memprioritaskan keterb
 ### Light Mode (Default)
 * **Surface Canvas:** `#F8FAFC` (`light-surface`)
 * **Card / Elevated Container:** `#FFFFFF` (`light-surface-container-low`), `#F1F5F9` (`light-surface-container`)
-* **Border:** `#CBD5E1` (`light-outline-variant`)
+* **Border:** `#E2E8F0` (`light-outline-variant`), `#CBD5E1` (`light-surface-container-highest`)
 * **Primary Text / Secondary Text:** `#0F172A` (`light-on-surface`) / `#475569` (`light-on-surface-variant`)
 * **Primary Accent:** `#0369A1` (`light-primary`) & `#E0F2FE` (`light-primary-container`)
 
@@ -31,26 +31,34 @@ Aplikasi ini menggunakan sistem desain **WorkBench** yang memprioritaskan keterb
 
 ### Semantic Status
 * **Success:** `#16A34A` (Light) / `#22C55E` (Dark) — HTTP 2xx, token aktif, tugas selesai
-* **Warning:** `#D97706` (Light) / `#F59E0B` (Dark) — Environment Staging, proses berjalan
+* **Warning:** `#D97706` (Light) / `#F59E0B` (Dark) — Environment Staging/Dev, proses berjalan
 * **Error:** `#DC2626` (Light) / `#EF4444` (Dark) — HTTP 4xx/5xx, `OperationOutcome` error
 
 ---
 
-## 3. Tipografi & Ikon
-* **UI Font:** `Inter` (`text-headline-lg-mobile`, `text-headline-md`, `text-title-md`, `text-body-md`, `text-body-sm`, `text-label-lg`, `text-label-sm`).
-* **Monospace Font:** `JetBrains Mono` (`text-mono-md`, `text-mono-sm`) dengan `tabular-nums` pada angka, kode HTTP, durasi respons (`ms`), dan nomor baris JSON.
-* **Ikon:** `Material Symbols Outlined` untuk affordance aksi (`arrow_back`, `send`, `content_copy`, `search`, `download`, `key`, `tune`).
+## 3. Tipografi, Utilitas & Ikon
+* **UI Font:** `Inter` (`text-headline-lg`, `text-headline-lg-mobile`, `text-headline-md`, `text-title-md`, `text-body-md`, `text-body-sm`, `text-label-lg`, `text-label-sm`).
+* **Monospace Font:** `JetBrains Mono` (`text-mono-md`, `text-mono-sm`) dengan `tabular-nums` pada angka, kode HTTP, durasi respons (`ms`), bitrate/ukuran file, dan nomor baris JSON.
+* **Utilitas Tata Letak:** `no-scrollbar` untuk strip chip/filmstrip horizontal agar tetap bersih di layar sempit tanpa bilah gulir mengganggu; `TopBar` sticky `56px` (`h-14`) dengan efek *frosted backdrop*.
+* **Ikon:** `Material Symbols Outlined` untuk affordance aksi (`arrow_back`, `dark_mode`/`light_mode`, `send`, `content_copy`, `search`, `download`, `shield`, `key`, `tune`).
 
 ---
 
 ## 4. Tata Letak & Pola Layar
 
 ### A. WorkBench Home (`DashboardGrid`)
-* Kontainer `max-w-[420px]` berpusat dengan header (logo + nama `WorkBench` + status + toggle tema + tombol Settings), grid 2 kolom untuk 4 modul utilitas, kartu status tugas terakhir, dan navigasi bawah 3 tab (`Tools`, `Queue`, `Logs`).
+* Header sticky `56px` (`WorkBench`, status `Local Ready`, toggle tema terang/gelap, tombol Settings).
+* Grid alat terkelompok dalam dua bagian: **Media & Utilitas** (`VideoGrab`, `Compressor`, `Editor`, `Smart Browser`) dan **API & Transfer** (`SATUSEHAT & BPJS`, `Downloads`), dilengkapi lencana progres langsung, kartu `Recent Task`, panel `Queue` & `Logs`, serta navigasi bawah sticky 3 tab (`Tools`, `Queue`, `Logs`).
 
-### B. Pola Layar SATUSEHAT API Explorer (`HealthApiView` + `SatuSehatExplorer`)
-* **Responsif Mobile-to-Desktop:** Menggunakan lebar `max-w-[480px]` pada ponsel (tata letak vertikal 3 zona sesuai referensi UI WorkBench) dan meluas hingga `1180px` pada layar desktop (`lg:`) dengan tata letak 2 kolom (Panel Builder Request di kiri, Panel Response Viewer di kanan).
-* **Top Bar:** Tombol kembali (`arrow_back`), judul `SATUSEHAT`, dan segmented toggle environment (`Prod` | `Staging`, dengan `Prod` sebagai bawaan).
-* **Zone 1 (Resource & Operation Picker):** Bar pencarian endpoint, chip resource FHIR R4 horizontal yang dapat digulir, kartu pemilih operasi (badge metode HTTP + dropdown terkelompok + pratinjau URI `{{base_url}}/...`).
-* **Zone 2 (Easy Parameter Input Card):** Kontrol parameter yang disesuaikan konteks (prefix badge `nik|`/`nik-ibu|`, toggle `Female`/`Male`, pemilih tanggal, checkbox parameter, variabel sesi, dan mode ganda `Form Cepat` / `JSON Body`), diikuti tombol penuh `Send FHIR Request` (`min-h-[48px]`) dan pemilih `Contoh Postman`.
-* **Zone 3 (Dual-Mode Response Viewer):** Header status (`200 OK · 184ms` / `Contoh Koleksi`), jumlah entry, tombol `Copy JSON`, serta tab **`Friendly View`** (kartu ringkasan FHIR R4 dengan tombol `Pakai ID`, serta kartu diagnostik error OAuth2/HTTP) dan **`Pretty JSON`** (syntax highlighting, nomor baris, filter JSON, word-wrap, dan ekspor `.json`).
+### B. Modul Media & Transfer (`VideoGrabView`, `CompressorView`, `EditorView`, `DownloadManagerView`)
+* Kartu input dan opsi `rounded-md` dengan kontrol satu baris (`MP4`/`Audio`, `H.265`/`H.264`, filter `Download Manager`) dan target sentuh `≥ 44px`.
+* Tombol aksi utama (`48px`) disematkan lengket (`sticky bottom-0`) pada layar ponsel; **`EditorView`** menyediakan kontrol transport/undo/redo `44×44px`, filmstrip `no-scrollbar`, serta bilah bawah mobile (`Add Clips | From Files | Export Video`) sambil mempertahankan tata letak desktop penuh.
+
+### C. Smart Browser & AdShield Sheet (`SmartBrowserView`)
+* **Header Ringkas:** `TopBar` dengan tombol status AdShield (`#shield-sheet-btn` pil `rounded-full`), address bar `44px` (`Buka`), dan strip chip horizontal `no-scrollbar` (`BOOKMARKS`, `Desktop`/`Mobile`, `PiP`).
+* **Navigasi Bawah & Bottom Sheet:** Bilah navigasi bawah sticky 5 kolom (Back, Forward, Reload, Tab Switcher badge, Shield quick button) serta **AdShield Bottom Sheet** (statistik pemblokiran, toggle AdShield ON/OFF, dan uji blokir redirect eksternal) yang tersinkron dengan `syncNativeViewport`.
+
+### D. Pola Layar Healthcare API Explorer (`HealthApiView`, `SatuSehatExplorer`, `BpjsVclaimExplorer`)
+* **Responsif Mobile-to-Desktop:** Menggunakan lebar `max-w-[480px]` pada ponsel dengan kontrol segmen 4 tab (**`Params | Headers | Body | Response`**) dan tombol Send lengket (`48px`) di bawah, lalu meluas hingga `1180px` pada layar desktop (`lg:grid-cols-12`) dengan Panel Request di kiri dan Response Viewer di kanan.
+* **Pemilih & Bottom Sheet (`FhirResourceSheet`, `BpjsVclaimSheet`):** Tombol pemilih resource/modul/endpoint, bilah pencarian, dan daftar opsi menggunakan minimal tinggi sentuh `44px` dan kartu `rounded-md`.
+* **Response Viewer (`FhirFriendlyViewer`, `BpjsFriendlyViewer`, `JsonPrettyViewer`):** Header status tabular + `Copy JSON`, tab tampilan (`Friendly View` / `Decrypted JSON` / `Pretty JSON` / `Raw Response`), serta perpindahan otomatis ke tab `Response` pada ponsel saat permintaan selesai atau contoh dipilih.

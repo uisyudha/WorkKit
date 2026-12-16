@@ -1,0 +1,726 @@
+<!DOCTYPE html><html lang="id"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SATUSEHAT API Explorer — WorkBench</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'light-primary': '#0369A1',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-container': '#E0F2FE',
+        'light-on-primary-container': '#082F49',
+        'light-secondary': '#386570',
+        'light-on-secondary': '#FFFFFF',
+        'light-secondary-container': '#E0F2FE',
+        'light-on-secondary-container': '#0C4A6E',
+        'light-surface': '#F8FAFC',
+        'light-on-surface': '#0F172A',
+        'light-surface-container-lowest': '#FFFFFF',
+        'light-surface-container-low': '#FFFFFF',
+        'light-surface-container': '#F1F5F9',
+        'light-surface-container-high': '#E2E8F0',
+        'light-surface-container-highest': '#CBD5E1',
+        'light-on-surface-variant': '#475569',
+        'light-outline': '#64748B',
+        'light-outline-variant': '#E2E8F0',
+        'light-success': '#16A34A',
+        'light-on-success': '#272727',
+        'light-success-container': '#DCFCE7',
+        'light-on-success-container': '#14532D',
+        'light-warning': '#D97706',
+        'light-on-warning': '#2A2A2A',
+        'light-warning-container': '#FEF3C7',
+        'light-on-warning-container': '#78350F',
+        'light-error': '#DC2626',
+        'light-on-error': '#FFFFFF',
+        'light-error-container': '#FEE2E2',
+        'light-on-error-container': '#7F1D1D',
+        'dark-primary': '#06B6D4',
+        'dark-on-primary': '#082F49',
+        'dark-primary-container': '#06B6D4',
+        'dark-on-primary-container': '#082F49',
+        'dark-secondary': '#94A3B8',
+        'dark-on-secondary': '#0B0F17',
+        'dark-secondary-container': '#1E293B',
+        'dark-on-secondary-container': '#38BDF8',
+        'dark-surface': '#0B0F17',
+        'dark-on-surface': '#F8FAFC',
+        'dark-surface-container-lowest': '#070A10',
+        'dark-surface-container-low': '#141B29',
+        'dark-surface-container': '#1E293B',
+        'dark-surface-container-high': '#243044',
+        'dark-surface-container-highest': '#2A3649',
+        'dark-on-surface-variant': '#94A3B8',
+        'dark-outline': '#64748B',
+        'dark-outline-variant': '#2A3649',
+        'dark-success': '#22C55E',
+        'dark-on-success': '#052E16',
+        'dark-success-container': '#064E3B',
+        'dark-on-success-container': '#86EFAC',
+        'dark-warning': '#F59E0B',
+        'dark-on-warning': '#451A03',
+        'dark-warning-container': '#451A03',
+        'dark-on-warning-container': '#FCD34D',
+        'dark-error': '#EF4444',
+        'dark-on-error': '#3C0909',
+        'dark-error-container': '#450A0A',
+        'dark-on-error-container': '#FCA5A5',
+      },
+      borderRadius: {
+        'sm': '4px',
+        'DEFAULT': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'section': '32px',
+        'page-margin': '16px',
+      },
+      fontFamily: {
+        'headline': ['"Inter"', 'sans-serif'],
+        'title': ['"Inter"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'headline-lg': ['24px', { lineHeight: '32px', letterSpacing: '-0.02em', fontWeight: '600' }],
+        'headline-lg-mobile': ['20px', { lineHeight: '28px', letterSpacing: '-0.015em', fontWeight: '600' }],
+        'headline-md': ['18px', { lineHeight: '24px', letterSpacing: '-0.01em', fontWeight: '600' }],
+        'title-md': ['16px', { lineHeight: '22px', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '20px', fontWeight: '400' }],
+        'body-sm': ['13px', { lineHeight: '18px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', fontWeight: '600' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.06em', fontWeight: '700' }],
+        'mono-md': ['13px', { lineHeight: '20px', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '16px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+        'surface-enter': '200ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="bg-light-surface dark:bg-dark-surface text-light-on-surface dark:text-dark-on-surface font-body antialiased transition-colors duration-surface-enter">
+  <div class="min-h-[884px] w-full max-w-[412px] mx-auto flex flex-col bg-light-surface dark:bg-dark-surface transition-colors duration-surface-enter" data-stitch-vh="min-h-[884px]===min-h-screen">
+
+    <!-- Top App Bar (56px) -->
+    <header class="sticky top-0 z-20 h-14 px-page-margin flex items-center justify-between gap-gutter-sm bg-light-surface-container-low/95 dark:bg-dark-surface-container-low/95 backdrop-blur border-b border-light-outline-variant dark:border-dark-outline-variant shrink-0">
+      <div class="flex items-center gap-gutter-sm">
+        <a href="../workbench-home/WorkBenchHome.html" data-component-id="button-icon" data-component-type="button" data-component-variant="icon" aria-label="Kembali ke WorkBench" class="inline-flex items-center justify-center w-11 h-11 rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface hover:border-light-primary dark:hover:border-dark-primary transition-colors duration-state-change shrink-0">
+          <span class="material-symbols-outlined text-[20px]" aria-hidden="true">arrow_back</span>
+        </a>
+        <h1 class="font-headline text-headline-lg-mobile text-light-on-surface dark:text-dark-on-surface" data-design-text-token="headline-lg-mobile">SATUSEHAT</h1>
+      </div>
+
+      <div class="flex items-center gap-gutter-xs shrink-0">
+        <div class="inline-flex items-center p-0.5 rounded-full bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant" role="group" aria-label="Lingkungan">
+          <button type="button" data-env="staging" aria-pressed="true" class="env-pill min-h-[36px] px-gutter-sm rounded-full bg-light-warning-container dark:bg-dark-warning-container text-light-on-warning-container dark:text-dark-on-warning-container font-label text-label-sm transition-colors duration-state-change">
+            <span data-design-text-token="label-sm">Uji</span>
+          </button>
+          <button type="button" data-env="prod" aria-pressed="false" class="env-pill min-h-[36px] px-gutter-sm rounded-full text-light-on-surface-variant dark:text-dark-on-surface-variant font-label text-label-sm transition-colors duration-state-change">
+            <span data-design-text-token="label-sm">Prod</span>
+          </button>
+        </div>
+
+        <button type="button" id="theme-toggle-btn" aria-label="Ubah tema terang atau gelap" class="inline-flex items-center justify-center w-11 h-11 rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface hover:border-light-primary dark:hover:border-dark-primary transition-colors duration-state-change">
+          <span id="theme-toggle-icon" class="material-symbols-outlined text-[20px]" aria-hidden="true">dark_mode</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Content -->
+    <main class="flex-1 px-page-margin py-gutter-lg flex flex-col gap-gutter-lg pb-24">
+
+      <!-- Pemilihan Resource FHIR R4 -->
+      <section aria-label="Pemilih Resource FHIR" class="flex flex-col gap-gutter-sm">
+        <div class="flex items-center justify-between">
+          <span class="font-label text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant" data-design-text-token="label-sm">Resource FHIR R4</span>
+          <span data-component-id="badge-success" data-component-type="badge" data-component-variant="success" role="status" class="inline-flex items-center gap-gutter-xs px-gutter-sm py-1 rounded-full bg-light-success-container dark:bg-dark-success-container text-light-on-success-container dark:text-dark-on-success-container font-label text-label-sm">
+            <span class="w-1.5 h-1.5 rounded-full bg-light-success dark:bg-dark-success" aria-hidden="true"></span>
+            <span data-design-text-token="label-sm">OAuth2 Aktif</span>
+          </span>
+        </div>
+
+        <button type="button" id="resource-picker-btn" aria-haspopup="dialog" aria-expanded="false" aria-controls="resource-sheet-modal" class="w-full min-h-[48px] px-gutter-md py-gutter-sm rounded-md bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant hover:border-light-primary dark:hover:border-dark-primary flex items-center justify-between gap-gutter-sm transition-colors duration-state-change">
+          <div class="flex items-center gap-gutter-sm min-w-0">
+            <span class="w-9 h-9 rounded-md bg-light-primary-container dark:bg-dark-secondary-container text-light-primary dark:text-dark-primary flex items-center justify-center shrink-0">
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">folder_data</span>
+            </span>
+            <span id="selected-resource-name" class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface truncate" data-design-text-token="title-md">Patient</span>
+          </div>
+          <div class="flex items-center gap-gutter-sm shrink-0">
+            <span id="selected-resource-count" class="inline-flex items-center px-gutter-sm py-1 rounded-full bg-light-secondary-container dark:bg-dark-secondary-container text-light-on-secondary-container dark:text-dark-on-secondary-container font-label text-label-sm tabular-nums" data-design-text-token="label-sm">8 endpoint</span>
+            <span class="material-symbols-outlined text-[20px] text-light-on-surface-variant dark:text-dark-on-surface-variant" aria-hidden="true">expand_more</span>
+          </div>
+        </button>
+
+        <div class="bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-md p-gutter-md flex flex-col gap-gutter-xs">
+          <div class="flex items-center justify-between gap-gutter-sm">
+            <span class="px-gutter-sm py-0.5 rounded-full bg-light-secondary-container dark:bg-dark-secondary-container text-light-on-secondary-container dark:text-dark-on-secondary-container font-mono text-mono-sm shrink-0" data-design-text-token="mono-sm">GET</span>
+            <select id="operation-select" aria-label="Pilih operasi FHIR" class="w-full min-h-[44px] bg-transparent border-0 p-0 font-title text-title-md text-light-on-surface dark:text-dark-on-surface focus:ring-0 focus:outline-none">
+              <option value="bayi-nik-ibu">Patient — Cari Bayi via NIK Ibu</option>
+              <option value="nik">Patient — Cari via NIK</option>
+              <option value="name-dob-gender">Patient — Cari Nama &amp; Tgl Lahir</option>
+              <option value="create-nik">POST Buat Pasien via NIK</option>
+            </select>
+          </div>
+          <p id="endpoint-preview" class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant truncate" data-design-text-token="mono-sm">
+            {{base_url}}/Patient?identifier=nik-ibu|9104025209000006
+          </p>
+        </div>
+      </section>
+
+      <!-- Segmented Control 4 Tab: Params | Headers | Body | Response -->
+      <section aria-label="Area kerja permintaan FHIR" class="flex flex-col gap-gutter-md">
+        <div role="tablist" aria-label="Bagian permintaan" class="grid grid-cols-4 gap-1 p-1 rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant">
+          <button type="button" role="tab" data-section="params" aria-selected="true" class="fhir-section-tab min-h-[44px] px-1 rounded bg-light-primary-container dark:bg-dark-primary-container text-light-on-primary-container dark:text-dark-on-primary-container font-label text-label-sm transition-colors duration-state-change">
+            <span data-design-text-token="label-sm">Params</span>
+          </button>
+          <button type="button" role="tab" data-section="headers" aria-selected="false" class="fhir-section-tab min-h-[44px] px-1 rounded bg-transparent text-light-on-surface-variant dark:text-dark-on-surface-variant font-label text-label-sm transition-colors duration-state-change">
+            <span data-design-text-token="label-sm">Headers</span>
+          </button>
+          <button type="button" role="tab" data-section="body" aria-selected="false" class="fhir-section-tab min-h-[44px] px-1 rounded bg-transparent text-light-on-surface-variant dark:text-dark-on-surface-variant font-label text-label-sm transition-colors duration-state-change">
+            <span data-design-text-token="label-sm">Body</span>
+          </button>
+          <button type="button" role="tab" data-section="response" aria-selected="false" class="fhir-section-tab min-h-[44px] px-1 rounded bg-transparent text-light-on-surface-variant dark:text-dark-on-surface-variant font-label text-label-sm transition-colors duration-state-change">
+            <span data-design-text-token="label-sm">Response</span>
+          </button>
+        </div>
+
+        <!-- Panel 1: Params -->
+        <div id="fhir-section-params" class="fhir-section-panel bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-md p-gutter-md flex flex-col gap-gutter-md">
+          <label class="flex flex-col gap-gutter-xs">
+            <span class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant" data-design-text-token="body-sm">NIK Ibu (Identifier)</span>
+            <div class="flex items-center gap-gutter-xs min-h-[44px] px-gutter-md rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant focus-within:border-light-primary dark:focus-within:border-dark-primary">
+              <span class="px-gutter-xs py-0.5 rounded bg-light-surface-container-low dark:bg-dark-surface-container-high border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0" data-design-text-token="mono-sm">nik-ibu|</span>
+              <input id="param-nik" type="text" inputmode="numeric" value="9104025209000006" placeholder="16 digit NIK" class="w-full bg-transparent border-0 p-0 font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface tabular-nums focus:ring-0 focus:outline-none">
+            </div>
+          </label>
+
+          <div class="grid grid-cols-2 gap-gutter-sm">
+            <label class="flex flex-col gap-gutter-xs">
+              <span class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant" data-design-text-token="body-sm">Tanggal Lahir</span>
+              <input id="param-dob" type="text" value="2024-12-09" placeholder="YYYY-MM-DD" class="w-full min-h-[44px] px-gutter-md rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface tabular-nums focus:border-light-primary dark:focus:border-dark-primary focus-visible:ring-2 focus-visible:ring-light-primary dark:focus-visible:ring-dark-primary focus:outline-none">
+            </label>
+            <div class="flex flex-col gap-gutter-xs">
+              <span class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant" data-design-text-token="body-sm">Jenis Kelamin</span>
+              <div class="grid grid-cols-2 gap-1 p-1 min-h-[44px] rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant">
+                <button type="button" class="gender-btn rounded bg-light-primary-container dark:bg-dark-primary-container text-light-on-primary-container dark:text-dark-on-primary-container font-label text-label-sm" aria-pressed="true">
+                  <span data-design-text-token="label-sm">P</span>
+                </button>
+                <button type="button" class="gender-btn rounded text-light-on-surface-variant dark:text-dark-on-surface-variant font-label text-label-sm" aria-pressed="false">
+                  <span data-design-text-token="label-sm">L</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Panel 2: Headers -->
+        <div id="fhir-section-headers" class="fhir-section-panel hidden bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-md p-gutter-md flex-col gap-gutter-sm">
+          <label class="flex flex-col gap-1">
+            <span class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant" data-design-text-token="body-sm">Authorization (Bearer Token)</span>
+            <input type="text" value="Bearer eyJhbGciOiJSUzI1NiIs..." class="w-full min-h-[44px] px-gutter-md rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface focus:border-light-primary dark:focus:border-dark-primary focus-visible:ring-2 focus-visible:ring-light-primary dark:focus-visible:ring-dark-primary focus:outline-none">
+          </label>
+          <label class="flex flex-col gap-1">
+            <span class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant" data-design-text-token="body-sm">Content-Type</span>
+            <input type="text" value="application/fhir+json" class="w-full min-h-[44px] px-gutter-md rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface focus:border-light-primary dark:focus:border-dark-primary focus-visible:ring-2 focus-visible:ring-light-primary dark:focus-visible:ring-dark-primary focus:outline-none">
+          </label>
+        </div>
+
+        <!-- Panel 3: Body -->
+        <div id="fhir-section-body" class="fhir-section-panel hidden bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-md p-gutter-md flex-col gap-gutter-sm">
+          <span class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant" data-design-text-token="body-sm">Payload FHIR R4 (JSON)</span>
+          <textarea rows="6" placeholder="Tidak ada body JSON untuk metode GET." class="w-full p-gutter-md rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface focus:border-light-primary dark:focus:border-dark-primary focus-visible:ring-2 focus-visible:ring-light-primary dark:focus-visible:ring-dark-primary focus:outline-none"></textarea>
+        </div>
+
+        <!-- Panel 4: Response -->
+        <article id="fhir-section-response" data-component-id="card-action" data-component-type="card" data-component-variant="action" class="fhir-section-panel hidden bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-md p-gutter-md flex-col gap-gutter-md">
+          <header class="flex flex-wrap items-center justify-between gap-gutter-sm">
+            <div class="flex items-center gap-gutter-xs">
+              <span class="px-gutter-sm py-1 rounded-full bg-light-success-container dark:bg-dark-success-container font-mono text-mono-sm text-light-on-success-container dark:text-dark-on-success-container tabular-nums" data-design-text-token="mono-sm">200 OK · 184 ms</span>
+              <span class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums" data-design-text-token="body-sm">1 entri</span>
+            </div>
+            <div class="flex items-center gap-gutter-xs">
+              <button type="button" id="format-json-btn" class="inline-flex items-center gap-1 min-h-[44px] px-gutter-sm rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface font-label text-label-sm hover:border-light-primary dark:hover:border-dark-primary transition-colors duration-state-change">
+                <span class="material-symbols-outlined text-[16px]" aria-hidden="true">data_object</span>
+                <span data-design-text-token="label-sm">Format</span>
+              </button>
+              <button type="button" id="copy-json-btn" class="inline-flex items-center gap-1 min-h-[44px] px-gutter-sm rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-primary dark:text-dark-primary font-label text-label-sm hover:border-light-primary dark:hover:border-dark-primary transition-colors duration-state-change">
+                <span class="material-symbols-outlined text-[16px]" aria-hidden="true">content_copy</span>
+                <span id="copy-json-label" data-design-text-token="label-sm">Salin</span>
+              </button>
+            </div>
+          </header>
+
+          <div role="tablist" aria-label="Mode tampilan respons" class="grid grid-cols-2 gap-gutter-xs p-1 rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant">
+            <button type="button" role="tab" id="tab-friendly" aria-selected="true" aria-controls="panel-friendly" class="view-tab min-h-[44px] px-gutter-sm rounded bg-light-primary-container dark:bg-dark-primary-container text-light-on-primary-container dark:text-dark-on-primary-container font-label text-label-sm transition-colors duration-state-change">
+              <span data-design-text-token="label-sm">Ringkasan</span>
+            </button>
+            <button type="button" role="tab" id="tab-raw-json" aria-selected="false" aria-controls="panel-raw-json" class="view-tab min-h-[44px] px-gutter-sm rounded bg-transparent text-light-on-surface-variant dark:text-dark-on-surface-variant font-label text-label-sm transition-colors duration-state-change">
+              <span data-design-text-token="label-sm">JSON Mentah</span>
+            </button>
+          </div>
+
+          <div id="panel-friendly" role="tabpanel" aria-labelledby="tab-friendly" class="flex flex-col gap-gutter-sm">
+            <div class="bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant rounded-md p-gutter-md flex flex-col gap-gutter-md">
+              <div class="flex items-start justify-between gap-gutter-sm">
+                <div class="flex flex-col gap-gutter-xs min-w-0">
+                  <span class="font-label text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant" data-design-text-token="label-sm">Resource Pasien</span>
+                  <h2 class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface truncate" data-design-text-token="title-md">LOUISA MINGAME</h2>
+                </div>
+                <span class="px-gutter-sm py-1 rounded-full bg-light-success-container dark:bg-dark-success-container text-light-on-success-container dark:text-dark-on-success-container font-label text-label-sm shrink-0" data-design-text-token="label-sm">Aktif</span>
+              </div>
+
+              <div class="grid grid-cols-2 gap-gutter-md pt-gutter-sm border-t border-light-outline-variant dark:border-dark-outline-variant">
+                <div class="flex flex-col gap-gutter-xs">
+                  <span class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant" data-design-text-token="body-sm">Nomor IHS</span>
+                  <span class="font-mono text-mono-sm text-light-primary dark:text-dark-primary tabular-nums" data-design-text-token="mono-sm">P20394967125</span>
+                </div>
+                <div class="flex flex-col gap-gutter-xs">
+                  <span class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant" data-design-text-token="body-sm">Tanggal Lahir</span>
+                  <span class="font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface tabular-nums" data-design-text-token="mono-sm">2024-12-09</span>
+                </div>
+                <div class="flex flex-col gap-gutter-xs">
+                  <span class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant" data-design-text-token="body-sm">NIK Ibu</span>
+                  <span class="font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface tabular-nums" data-design-text-token="mono-sm">9104025209000006</span>
+                </div>
+                <div class="flex flex-col gap-gutter-xs">
+                  <span class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant" data-design-text-token="body-sm">Diperbarui</span>
+                  <span class="font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface tabular-nums" data-design-text-token="mono-sm">2024-12-09</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div id="panel-raw-json" role="tabpanel" aria-labelledby="tab-raw-json" hidden>
+            <pre id="json-output" class="bg-light-surface-container dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant rounded-md p-gutter-md font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface overflow-x-auto leading-relaxed"><code>{
+  &#34;entry&#34;: [
+    {
+      &#34;fullUrl&#34;: &#34;.../Patient/P20394967125&#34;,
+      &#34;resource&#34;: {
+        &#34;resourceType&#34;: &#34;Patient&#34;,
+        &#34;id&#34;: &#34;P20394967125&#34;,
+        &#34;active&#34;: true,
+        &#34;birthDate&#34;: &#34;2024-12-09&#34;,
+        &#34;name&#34;: [{ &#34;text&#34;: &#34;LOUISA MINGAME&#34; }]
+      }
+    }
+  ]
+}</code></pre>
+          </div>
+        </article>
+      </section>
+
+    </main>
+
+    <!-- Thumb-Friendly Sticky Bottom Action -->
+    <div class="sticky bottom-0 z-20 px-page-margin py-gutter-md bg-light-surface-container-low/95 dark:bg-dark-surface-container-low/95 backdrop-blur border-t border-light-outline-variant dark:border-dark-outline-variant">
+      <button type="button" id="send-fhir-btn" data-component-id="button-primary" data-component-type="button" data-component-variant="primary" class="w-full inline-flex items-center justify-center gap-gutter-sm min-h-[48px] px-gutter-lg rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-lg hover:opacity-90 active:scale-[0.99] focus-visible:outline focus-visible:outline-2 focus-visible:outline-light-primary dark:focus-visible:outline-dark-primary transition-all duration-state-change">
+        <span class="material-symbols-outlined text-[20px]" aria-hidden="true">send</span>
+        <span id="send-fhir-label" data-design-text-token="label-lg">Kirim Permintaan FHIR</span>
+      </button>
+    </div>
+
+    <!-- Bottom Sheet Modal: 35 FHIR R4 Modules -->
+    <div id="resource-sheet-modal" role="dialog" aria-modal="true" aria-labelledby="sheet-title" class="fixed inset-0 z-50 hidden items-end justify-center bg-light-on-surface/40 dark:bg-dark-surface-container-lowest/75" hidden>
+      <div class="w-full max-w-[412px] bg-light-surface-container-low dark:bg-dark-surface-container-low border-t border-x border-light-outline-variant dark:border-dark-outline-variant rounded-t-lg flex flex-col max-h-[724px]" data-stitch-vh="max-h-[724px]===max-h-[82vh]">
+        <!-- Sheet Handle & Sticky Header + Search -->
+        <div class="sticky top-0 z-10 bg-light-surface-container-low dark:bg-dark-surface-container-low px-page-margin pt-gutter-sm pb-gutter-md border-b border-light-outline-variant dark:border-dark-outline-variant flex flex-col gap-gutter-md rounded-t-lg">
+          <div class="w-10 h-1 rounded-full bg-light-outline-variant dark:bg-dark-outline-variant mx-auto" aria-hidden="true"></div>
+          <div class="flex items-center justify-between gap-gutter-sm">
+            <div class="flex items-center gap-gutter-sm">
+              <h2 id="sheet-title" class="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface" data-design-text-token="headline-md">Pilih Resource FHIR</h2>
+              <span class="px-gutter-sm py-0.5 rounded-full bg-light-secondary-container dark:bg-dark-secondary-container text-light-on-secondary-container dark:text-dark-on-secondary-container font-mono text-mono-sm tabular-nums" data-design-text-token="mono-sm">35</span>
+            </div>
+            <button type="button" id="close-sheet-btn" aria-label="Tutup pemilih resource" class="inline-flex items-center justify-center w-11 h-11 rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface">
+              <span class="material-symbols-outlined text-[20px]">close</span>
+            </button>
+          </div>
+
+          <!-- Sticky Search Bar -->
+          <div class="flex items-center gap-gutter-sm min-h-[44px] px-gutter-md rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant focus-within:border-light-primary dark:focus-within:border-dark-primary">
+            <span class="material-symbols-outlined text-[18px] text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0" aria-hidden="true">search</span>
+            <input id="resource-search-input" type="search" placeholder="Cari 35 resource FHIR..." aria-label="Filter resource FHIR" class="w-full bg-transparent border-0 p-0 font-body text-body-md text-light-on-surface dark:text-dark-on-surface placeholder:text-light-on-surface-variant dark:placeholder:text-dark-on-surface-variant focus:ring-0 focus:outline-none">
+          </div>
+        </div>
+
+        <!-- Scrollable Grouped Resource List -->
+        <div id="resource-list-container" class="flex-1 overflow-y-auto px-page-margin py-gutter-md flex flex-col gap-gutter-lg">
+          <!-- Populated cleanly from the 35 Postman collection modules -->
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      const FHIR_GROUPS = [
+        {
+          category: 'Core & Identity',
+          items: [
+            { name: 'Patient', endpoints: 8 },
+            { name: 'Practitioner', endpoints: 3 },
+            { name: 'Organization', endpoints: 7 },
+            { name: 'Location', endpoints: 7 },
+            { name: 'RelatedPerson', endpoints: 4 }
+          ]
+        },
+        {
+          category: 'Clinical & Encounters',
+          items: [
+            { name: 'Encounter', endpoints: 9 },
+            { name: 'Condition', endpoints: 8 },
+            { name: 'Observation - TTV', endpoints: 8 },
+            { name: 'Composition', endpoints: 7 },
+            { name: 'Procedure', endpoints: 7 },
+            { name: 'AllergyIntolerance', endpoints: 5 },
+            { name: 'ClinicalImpression', endpoints: 5 },
+            { name: 'Immunization', endpoints: 15 },
+            { name: 'EpisodeOfCare', endpoints: 6 },
+            { name: 'CarePlan', endpoints: 5 },
+            { name: 'QuestionnaireResponse', endpoints: 4 }
+          ]
+        },
+        {
+          category: 'Medication & Diagnostics',
+          items: [
+            { name: 'Medication', endpoints: 4 },
+            { name: 'MedicationRequest', endpoints: 7 },
+            { name: 'MedicationDispense', endpoints: 7 },
+            { name: 'DiagnosticReport', endpoints: 8 },
+            { name: 'ImagingStudy', endpoints: 3 },
+            { name: 'ServiceRequest', endpoints: 11 },
+            { name: 'Specimen', endpoints: 10 }
+          ]
+        },
+        {
+          category: 'Billing & Coverage',
+          items: [
+            { name: 'Coverage', endpoints: 3 },
+            { name: 'CoverageEligibilityRequest', endpoints: 4 },
+            { name: 'CoverageEligibilityResponse', endpoints: 3 },
+            { name: 'Account', endpoints: 3 },
+            { name: 'ChargeItem', endpoints: 4 },
+            { name: 'Invoice', endpoints: 1 },
+            { name: 'Claim', endpoints: 4 },
+            { name: 'ClaimResponse', endpoints: 3 },
+            { name: 'PaymentReconciliation', endpoints: 3 },
+            { name: 'PaymentNotice', endpoints: 3 }
+          ]
+        },
+        {
+          category: 'Auth & Utilities',
+          items: [
+            { name: 'O-Auth2', endpoints: 1 },
+            { name: 'Error Response', endpoints: 3 }
+          ]
+        }
+      ];
+
+      let selectedResource = 'Patient';
+      const modal = document.getElementById('resource-sheet-modal');
+      const pickerBtn = document.getElementById('resource-picker-btn');
+      const closeBtn = document.getElementById('close-sheet-btn');
+      const searchInput = document.getElementById('resource-search-input');
+      const listContainer = document.getElementById('resource-list-container');
+      const selectedNameEl = document.getElementById('selected-resource-name');
+      const selectedCountEl = document.getElementById('selected-resource-count');
+
+      function renderGroups(filterText) {
+        if (!listContainer) return;
+        const q = (filterText || '').trim().toLowerCase();
+        listContainer.innerHTML = '';
+
+        FHIR_GROUPS.forEach(function (group) {
+          const filtered = group.items.filter(function (item) {
+            return !q || item.name.toLowerCase().includes(q) || group.category.toLowerCase().includes(q);
+          });
+          if (!filtered.length) return;
+
+          const section = document.createElement('div');
+          section.className = 'flex flex-col gap-gutter-xs';
+
+          const heading = document.createElement('span');
+          heading.className = 'font-label text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant px-gutter-xs';
+          heading.setAttribute('data-design-text-token', 'label-sm');
+          heading.textContent = group.category;
+          section.appendChild(heading);
+
+          const groupList = document.createElement('div');
+          groupList.className = 'flex flex-col gap-gutter-xs';
+          groupList.setAttribute('role', 'radiogroup');
+          groupList.setAttribute('aria-label', group.category);
+
+          filtered.forEach(function (item) {
+            const isSelected = item.name === selectedResource;
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.setAttribute('role', 'radio');
+            btn.setAttribute('aria-checked', isSelected ? 'true' : 'false');
+            btn.className = isSelected
+              ? 'w-full px-gutter-md py-gutter-sm rounded border border-light-primary dark:border-dark-primary bg-light-primary-container dark:bg-dark-secondary-container flex items-center justify-between gap-gutter-sm text-left transition-colors duration-state-change'
+              : 'w-full px-gutter-md py-gutter-sm rounded border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container dark:bg-dark-surface-container hover:border-light-primary dark:hover:border-dark-primary flex items-center justify-between gap-gutter-sm text-left transition-colors duration-state-change';
+
+            const left = document.createElement('div');
+            left.className = 'flex items-center gap-gutter-sm min-w-0';
+
+            const radioIcon = document.createElement('span');
+            radioIcon.className = isSelected
+              ? 'material-symbols-outlined text-[20px] text-light-primary dark:text-dark-primary shrink-0'
+              : 'material-symbols-outlined text-[20px] text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0';
+            radioIcon.textContent = isSelected ? 'radio_button_checked' : 'radio_button_unchecked';
+
+            const title = document.createElement('span');
+            title.className = 'font-title text-title-md text-light-on-surface dark:text-dark-on-surface truncate';
+            title.setAttribute('data-design-text-token', 'title-md');
+            title.textContent = item.name;
+
+            left.appendChild(radioIcon);
+            left.appendChild(title);
+
+            const count = document.createElement('span');
+            count.className = 'font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums shrink-0';
+            count.setAttribute('data-design-text-token', 'mono-sm');
+            count.textContent = item.endpoints + (item.endpoints === 1 ? ' endpoint' : ' endpoints');
+
+            btn.appendChild(left);
+            btn.appendChild(count);
+
+            btn.addEventListener('click', function () {
+              selectedResource = item.name;
+              if (selectedNameEl) selectedNameEl.textContent = item.name;
+              if (selectedCountEl) selectedCountEl.textContent = item.endpoints + (item.endpoints === 1 ? ' endpoint' : ' endpoints');
+              closeSheet();
+            });
+
+            groupList.appendChild(btn);
+          });
+
+          section.appendChild(groupList);
+          listContainer.appendChild(section);
+        });
+      }
+
+      function openSheet() {
+        if (!modal || !pickerBtn) return;
+        renderGroups(searchInput ? searchInput.value : '');
+        modal.hidden = false;
+        modal.classList.remove('hidden');
+        modal.classList.add('flex');
+        pickerBtn.setAttribute('aria-expanded', 'true');
+        if (searchInput) searchInput.focus();
+      }
+
+      function closeSheet() {
+        if (!modal || !pickerBtn) return;
+        modal.hidden = true;
+        modal.classList.remove('flex');
+        modal.classList.add('hidden');
+        pickerBtn.setAttribute('aria-expanded', 'false');
+      }
+
+      if (pickerBtn) pickerBtn.addEventListener('click', openSheet);
+      if (closeBtn) closeBtn.addEventListener('click', closeSheet);
+      if (modal) {
+        modal.addEventListener('click', function (e) {
+          if (e.target === modal) closeSheet();
+        });
+      }
+      if (searchInput) {
+        searchInput.addEventListener('input', function () {
+          renderGroups(searchInput.value);
+        });
+      }
+
+      const themeBtn = document.getElementById('theme-toggle-btn');
+      const themeIcon = document.getElementById('theme-icon');
+      function applyTheme(isDark) {
+        document.documentElement.classList.toggle('dark', isDark);
+        if (themeIcon) themeIcon.textContent = isDark ? 'light_mode' : 'dark_mode';
+        try { localStorage.setItem('workbench-theme', isDark ? 'dark' : 'light'); } catch (e) {}
+      }
+      try {
+        if (localStorage.getItem('workbench-theme') === 'dark') applyTheme(true);
+      } catch (e) {}
+      if (themeBtn) {
+        themeBtn.addEventListener('click', function () {
+          applyTheme(!document.documentElement.classList.contains('dark'));
+        });
+      }
+
+      const fhirTabs = document.querySelectorAll('.fhir-section-tab');
+      const fhirPanels = {
+        params: document.getElementById('fhir-section-params'),
+        headers: document.getElementById('fhir-section-headers'),
+        body: document.getElementById('fhir-section-body'),
+        response: document.getElementById('fhir-section-response')
+      };
+
+      function switchFhirTab(targetKey) {
+        fhirTabs.forEach(function (tab) {
+          const isActive = tab.getAttribute('data-section') === targetKey;
+          tab.setAttribute('aria-selected', isActive ? 'true' : 'false');
+          tab.classList.toggle('bg-light-primary-container', isActive);
+          tab.classList.toggle('dark:bg-dark-primary-container', isActive);
+          tab.classList.toggle('text-light-on-primary-container', isActive);
+          tab.classList.toggle('dark:text-dark-on-primary-container', isActive);
+          tab.classList.toggle('bg-transparent', !isActive);
+          tab.classList.toggle('text-light-on-surface-variant', !isActive);
+          tab.classList.toggle('dark:text-dark-on-surface-variant', !isActive);
+        });
+        Object.keys(fhirPanels).forEach(function (key) {
+          const panel = fhirPanels[key];
+          if (!panel) return;
+          if (key === targetKey) {
+            panel.classList.remove('hidden');
+            panel.classList.add('flex');
+          } else {
+            panel.classList.add('hidden');
+            panel.classList.remove('flex');
+          }
+        });
+      }
+
+      fhirTabs.forEach(function (tab) {
+        tab.addEventListener('click', function () {
+          switchFhirTab(tab.getAttribute('data-section'));
+        });
+      });
+
+      document.querySelectorAll('.env-pill').forEach(function (pill) {
+        pill.addEventListener('click', function () {
+          document.querySelectorAll('.env-pill').forEach(function (p) {
+            p.setAttribute('aria-pressed', 'false');
+            p.classList.remove('bg-light-warning-container', 'dark:bg-dark-warning-container', 'text-light-on-warning-container', 'dark:text-dark-on-warning-container');
+            p.classList.add('text-light-on-surface-variant', 'dark:text-dark-on-surface-variant');
+          });
+          pill.setAttribute('aria-pressed', 'true');
+          pill.classList.remove('text-light-on-surface-variant', 'dark:text-dark-on-surface-variant');
+          pill.classList.add('bg-light-warning-container', 'dark:bg-dark-warning-container', 'text-light-on-warning-container', 'dark:text-dark-on-warning-container');
+        });
+      });
+
+      document.querySelectorAll('.gender-btn').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          document.querySelectorAll('.gender-btn').forEach(function (b) {
+            b.setAttribute('aria-pressed', 'false');
+            b.classList.remove('bg-light-primary-container', 'dark:bg-dark-primary-container', 'text-light-on-primary-container', 'dark:text-dark-on-primary-container');
+            b.classList.add('text-light-on-surface-variant', 'dark:text-dark-on-surface-variant');
+          });
+          btn.setAttribute('aria-pressed', 'true');
+          btn.classList.remove('text-light-on-surface-variant', 'dark:text-dark-on-surface-variant');
+          btn.classList.add('bg-light-primary-container', 'dark:bg-dark-primary-container', 'text-light-on-primary-container', 'dark:text-dark-on-primary-container');
+        });
+      });
+
+      const tabFriendly = document.getElementById('tab-friendly');
+      const tabRaw = document.getElementById('tab-raw-json');
+      const panelFriendly = document.getElementById('panel-friendly');
+      const panelRaw = document.getElementById('panel-raw-json');
+
+      function activateView(isFriendly) {
+        if (!tabFriendly || !tabRaw || !panelFriendly || !panelRaw) return;
+        tabFriendly.setAttribute('aria-selected', isFriendly ? 'true' : 'false');
+        tabRaw.setAttribute('aria-selected', isFriendly ? 'false' : 'true');
+        panelFriendly.hidden = !isFriendly;
+        panelRaw.hidden = isFriendly;
+
+        const activeClasses = ['bg-light-primary-container', 'dark:bg-dark-primary-container', 'text-light-on-primary-container', 'dark:text-dark-on-primary-container'];
+        const inactiveClasses = ['bg-transparent', 'text-light-on-surface-variant', 'dark:text-dark-on-surface-variant'];
+
+        if (isFriendly) {
+          tabFriendly.classList.add(...activeClasses);
+          tabFriendly.classList.remove(...inactiveClasses);
+          tabRaw.classList.remove(...activeClasses);
+          tabRaw.classList.add(...inactiveClasses);
+        } else {
+          tabRaw.classList.add(...activeClasses);
+          tabRaw.classList.remove(...inactiveClasses);
+          tabFriendly.classList.remove(...activeClasses);
+          tabFriendly.classList.add(...inactiveClasses);
+        }
+      }
+
+      if (tabFriendly) tabFriendly.addEventListener('click', function () { activateView(true); });
+      if (tabRaw) tabRaw.addEventListener('click', function () { activateView(false); });
+
+      const jsonOutput = document.getElementById('json-output');
+      const formatBtn = document.getElementById('format-json-btn');
+      let isCompactJson = false;
+      if (formatBtn && jsonOutput) {
+        formatBtn.addEventListener('click', function () {
+          try {
+            const parsed = JSON.parse(jsonOutput.textContent || '{}');
+            isCompactJson = !isCompactJson;
+            jsonOutput.innerHTML = '<code>' + JSON.stringify(parsed, null, isCompactJson ? 0 : 2) + '</code>';
+            activateView(false);
+          } catch (e) {}
+        });
+      }
+
+      const copyBtn = document.getElementById('copy-json-btn');
+      const copyLabel = document.getElementById('copy-json-label');
+      if (copyBtn && copyLabel && jsonOutput) {
+        copyBtn.addEventListener('click', function () {
+          if (navigator.clipboard) {
+            navigator.clipboard.writeText(jsonOutput.textContent || '').catch(function () {});
+          }
+          copyLabel.textContent = 'Tersalin';
+          setTimeout(function () {
+            copyLabel.textContent = 'Salin';
+          }, 1500);
+        });
+      }
+
+      const sendBtn = document.getElementById('send-fhir-btn');
+      const sendLabel = document.getElementById('send-fhir-label');
+      if (sendBtn && sendLabel) {
+        sendBtn.addEventListener('click', function () {
+          sendBtn.disabled = true;
+          sendLabel.textContent = 'Mengirim...';
+          setTimeout(function () {
+            sendBtn.disabled = false;
+            sendLabel.textContent = 'Kirim Permintaan FHIR';
+            switchFhirTab('response');
+          }, 400);
+        });
+      }
+    })();
+  </script>
+
+
+</body></html>

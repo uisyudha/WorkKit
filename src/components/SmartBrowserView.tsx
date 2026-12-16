@@ -43,6 +43,8 @@ interface SmartBrowserViewProps {
   externalModalOpen?: boolean;
   onSendToDownloadManager: (payload: SmartBrowserDownloadPayload) => void;
   onAddLog: (module: AppLogEntry['module'], message: string, level?: AppLogEntry['level']) => void;
+  isDark?: boolean;
+  onToggleTheme?: () => void;
 }
 
 const BOOKMARKS = [
@@ -54,9 +56,9 @@ const BOOKMARKS = [
   },
   {
     label: 'YouTube',
-    url: 'https://m.youtube.com',
+    url: 'https://www.youtube.com',
     icon: 'smart_display',
-    note: 'Ad-Free · Background & PiP',
+    note: 'Desktop · Background & Dynamic Island',
   },
   {
     label: 'YouTube Lo-fi',
@@ -99,6 +101,8 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
   externalModalOpen = false,
   onSendToDownloadManager,
   onAddLog,
+  isDark,
+  onToggleTheme,
 }) => {
   const activeTab = useMemo(
     () => tabs.find((t) => t.id === activeTabId) ?? tabs[0],
@@ -107,11 +111,14 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
 
   const [addressInput, setAddressInput] = useState(activeTab?.url || 'https://www.google.com');
   const [tabsOpen, setTabsOpen] = useState(false);
+  const [shieldSheetOpen, setShieldSheetOpen] = useState(false);
   const [downloadModalOpen, setDownloadModalOpen] = useState(false);
   const [selectedMediaId, setSelectedMediaId] = useState<string>('');
   const [selectedPresetId, setSelectedPresetId] = useState<string>('mp4-720');
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [toastActionUrl, setToastActionUrl] = useState<string | null>(null);
   const [iframeRefreshKey, setIframeRefreshKey] = useState(0);
+  const [desktopMode, setDesktopMode] = useState<boolean>(false);
   const [nativeCanGoBack, setNativeCanGoBack] = useState(false);
   const [nativeCanGoForward, setNativeCanGoForward] = useState(false);
   const [isInOsPip, setIsInOsPip] = useState(false);
@@ -124,20 +131,23 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
   const activeTabIdRef = useRef<string>(activeTab?.id || '');
   activeTabIdRef.current = activeTab?.id || '';
   const nativeAttachedRef = useRef(false);
+  const openNewTabRef = useRef<(url: string) => void>(() => {});
 
   const apiBase = settings.apiBaseUrl ? settings.apiBaseUrl.trim().replace(/\/+$/, '') : '';
   const nativeAvailable = isNativeBridgeAvailable();
   const canUseWebProxy = !Capacitor.isNativePlatform() || Boolean(apiBase);
 
-  const showToast = useCallback((msg: string) => {
+  const showToast = useCallback((msg: string, actionUrl: string | null = null) => {
     setToastMsg(msg);
+    setToastActionUrl(actionUrl);
     if (toastTimerRef.current !== null) {
       window.clearTimeout(toastTimerRef.current);
     }
     toastTimerRef.current = window.setTimeout(() => {
       setToastMsg(null);
+      setToastActionUrl(null);
       toastTimerRef.current = null;
-    }, 3200);
+    }, actionUrl ? 4500 : 3200);
   }, []);
 
   useEffect(() => {
@@ -282,13 +292,14 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
       const shouldShow =
         visibleOverride !== undefined
           ? visibleOverride
-          : !tabsOpen && !downloadModalOpen && !externalModalOpen;
+          : !tabsOpen && !downloadModalOpen && !shieldSheetOpen && !externalModalOpen;
 
       if (!nativeAttachedRef.current) {
         nativeAttachedRef.current = true;
         void WorkKitNative.openEmbeddedBrowser({
           url: activeTab.url || 'https://www.google.com',
           adShield: adShieldEnabled,
+          desktopMode,
           x: rect.left,
           y: rect.top,
           width: rect.width,
@@ -305,7 +316,7 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
         });
       }
     },
-    [activeTab, adShieldEnabled, downloadModalOpen, externalModalOpen, nativeAvailable, tabsOpen]
+    [activeTab, adShieldEnabled, desktopMode, downloadModalOpen, externalModalOpen, nativeAvailable, shieldSheetOpen, tabsOpen]
   );
 
   useEffect(() => {
@@ -365,7 +376,15 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
           ...t,
           blockedPopups: t.blockedPopups + 1,
         }));
-        showToast('1 pop-up / tab liar diblokir oleh AdShield');
+        if (ev.canAllow && ev.url) {
+          showToast('Tab lintas domain diblokir', ev.url);
+        } else {
+          showToast('1 pop-up iklan diblokir oleh AdShield');
+        }
+      } else if (ev.type === 'open_new_tab' && ev.url) {
+        openNewTabRef.current(ev.url);
+      } else if (ev.type === 'desktop_mode_changed') {
+        setDesktopMode(Boolean(ev.desktopMode));
       } else if (ev.type === 'media_detected' && ev.url) {
         registerSniffedMedia(tabId, ev.url, ev.mimeType, ev.title);
       } else if (ev.type === 'page_started') {
@@ -541,6 +560,7 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
         title?: string;
         urls?: string[];
         blockedCount?: number;
+        canAllow?: boolean;
       } | null;
 
       if (!payload || !payload.__workbenchBrowser || !activeTab) return;
@@ -562,8 +582,18 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
             ...t,
             blockedPopups: t.blockedPopups + 1,
           }));
-          showToast('1 pop-up / tab liar diblokir oleh AdShield');
+          if (payload.canAllow && payload.url) {
+            showToast('Tab lintas domain diblokir', payload.url);
+          } else {
+            showToast('1 pop-up / tab liar diblokir oleh AdShield');
+          }
           onAddLog('Smart Browser', `Popup blocked: ${payload.url || 'unknown'}`, 'info');
+          break;
+        }
+        case 'WB_OPEN_NEW_TAB': {
+          if (payload.url) {
+            openNewTabRef.current(payload.url);
+          }
           break;
         }
         case 'WB_BLOCKED_AD': {
@@ -665,44 +695,60 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
     }
   };
 
-  const handleNewTab = (initialUrl = 'https://www.google.com') => {
-    const newId = `tab_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
-    const ytId = extractYouTubeVideoId(initialUrl);
-    const nextTab: BrowserTabItem = {
-      id: newId,
-      title: ytId ? 'YouTube Ad-Free' : 'Google',
-      url: initialUrl,
-      history: [initialUrl],
-      historyIndex: 0,
-      loading: false,
-      isYoutube: Boolean(ytId),
-      youtubeVideoId: ytId,
-      blockedAds: 0,
-      blockedPopups: 0,
-      blockedRedirects: 0,
-      detectedMedia: ytId
-        ? [
-            {
-              id: `yt_${ytId}`,
-              url: initialUrl,
-              pageUrl: initialUrl,
-              title: 'YouTube Video',
-              mimeType: 'video/mp4',
-              kind: 'youtube',
-              qualityLabel: 'YouTube Stream',
-              detectedAt: new Date().toLocaleTimeString('en-US', { hour12: false }),
-            },
-          ]
-        : [],
-    };
-    setTabs((prev) => [...prev, nextTab]);
-    setActiveTabId(newId);
-    setTabsOpen(false);
+  const handleNewTab = useCallback(
+    (initialUrl = 'https://www.google.com') => {
+      const newId = `tab_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
+      const ytId = extractYouTubeVideoId(initialUrl);
+      const nextTab: BrowserTabItem = {
+        id: newId,
+        title: ytId ? 'YouTube Ad-Free' : initialUrl.replace(/^https?:\/\//, '').split('/')[0] || 'New Tab',
+        url: initialUrl,
+        history: [initialUrl],
+        historyIndex: 0,
+        loading: false,
+        isYoutube: Boolean(ytId),
+        youtubeVideoId: ytId,
+        blockedAds: 0,
+        blockedPopups: 0,
+        blockedRedirects: 0,
+        detectedMedia: ytId
+          ? [
+              {
+                id: `yt_${ytId}`,
+                url: initialUrl,
+                pageUrl: initialUrl,
+                title: 'YouTube Video',
+                mimeType: 'video/mp4',
+                kind: 'youtube',
+                qualityLabel: 'YouTube Stream',
+                detectedAt: new Date().toLocaleTimeString('en-US', { hour12: false }),
+              },
+            ]
+          : [],
+      };
+      setTabs((prev) => [...prev, nextTab]);
+      setActiveTabId(newId);
+      setTabsOpen(false);
+      if (nativeAvailable && nativeAttachedRef.current) {
+        void WorkKitNative.navigateEmbeddedBrowser({ url: initialUrl });
+      } else if (ytId) {
+        void loadYouTubeContext(newId, initialUrl, ytId);
+      }
+    },
+    [loadYouTubeContext, nativeAvailable, setActiveTabId, setTabs]
+  );
+
+  openNewTabRef.current = handleNewTab;
+
+  const handleToggleDesktopMode = () => {
+    const next = !desktopMode;
+    setDesktopMode(next);
     if (nativeAvailable && nativeAttachedRef.current) {
-      void WorkKitNative.navigateEmbeddedBrowser({ url: initialUrl });
-    } else if (ytId) {
-      void loadYouTubeContext(newId, initialUrl, ytId);
+      void WorkKitNative.setEmbeddedDesktopMode({ desktopMode: next, manual: true });
+    } else {
+      setIframeRefreshKey((k) => k + 1);
     }
+    showToast(next ? 'Mode Desktop diaktifkan' : 'Mode Mobile diaktifkan');
   };
 
   const handleCloseTab = (tabId: string) => {
@@ -793,7 +839,7 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
     activeTab && canUseWebProxy
       ? `${apiBase}/api/browser/fetch?url=${encodeURIComponent(activeTab.url)}&adShield=${
           adShieldEnabled ? '1' : '0'
-        }&_r=${iframeRefreshKey}`
+        }&desktopMode=${desktopMode ? '1' : '0'}&_r=${iframeRefreshKey}`
       : '';
 
   const showInlineYoutubeStage =
@@ -811,175 +857,149 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
   return (
     <div className="min-h-screen max-w-[460px] md:max-w-[920px] xl:max-w-[1160px] mx-auto flex flex-col bg-light-surface dark:bg-dark-surface sm:border-x sm:border-light-outline-variant/60 dark:sm:border-dark-outline-variant/60 transition-colors duration-200 relative">
       {!isInOsPip && (
-        <>
+        <header className="sticky top-0 z-20 bg-light-surface-container-low/95 dark:bg-dark-surface-container-low/95 backdrop-blur border-b border-light-outline-variant dark:border-dark-outline-variant flex flex-col shrink-0">
           <TopBar
             title="Smart Browser"
             onBack={onBack}
+            isDark={isDark}
+            onToggleTheme={onToggleTheme}
             rightSlot={
-              <div className="flex items-center gap-gutter-xs">
-                <button
-                  type="button"
-                  onClick={() => {
-                    const next = !adShieldEnabled;
-                    setAdShieldEnabled(next);
-                    if (nativeAvailable) {
-                      void WorkKitNative.setEmbeddedBrowserAdShield({ adShield: next });
-                    }
-                    showToast(next ? 'AdShield diaktifkan' : 'AdShield dimatikan');
-                  }}
-                  aria-pressed={adShieldEnabled}
-                  className={`inline-flex items-center gap-1 px-gutter-sm py-1 rounded-full font-label text-[11px] whitespace-nowrap shrink-0 border transition-colors ${
-                    adShieldEnabled
-                      ? 'bg-light-success-container dark:bg-dark-success-container border-light-success/30 dark:border-dark-success/30 text-light-on-success-container dark:text-dark-on-success-container'
-                      : 'bg-light-surface-container dark:bg-dark-surface-container border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant'
-                  }`}
-                >
-                  <span className="material-symbols-outlined text-[14px]" aria-hidden="true">
-                    {adShieldEnabled ? 'verified_user' : 'shield'}
-                  </span>
-                  <span className="tabular-nums">
-                    {adShieldEnabled ? `Shield ON · ${totalBlocked}` : 'Shield OFF'}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setTabsOpen(true)}
-                  aria-label="Open tab manager"
-                  className="inline-flex items-center gap-1 px-gutter-sm py-1 rounded bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-mono text-[11px] text-light-on-surface dark:text-dark-on-surface whitespace-nowrap shrink-0 tabular-nums"
-                >
-                  <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
-                    tab
-                  </span>
-                  <span>{tabs.length}</span>
-                </button>
-              </div>
+              <button
+                type="button"
+                id="shield-sheet-btn"
+                onClick={() => setShieldSheetOpen(true)}
+                aria-haspopup="dialog"
+                aria-expanded={shieldSheetOpen}
+                aria-label="Ringkasan perisai privasi"
+                className={`inline-flex items-center gap-1.5 min-h-[44px] px-gutter-sm sm:px-gutter-md rounded-full font-label text-label-sm whitespace-nowrap shrink-0 border transition-colors ${
+                  adShieldEnabled
+                    ? 'bg-light-success-container dark:bg-dark-success-container border-light-success/30 dark:border-dark-success/30 text-light-on-success-container dark:text-dark-on-success-container'
+                    : 'bg-light-surface-container dark:bg-dark-surface-container border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant'
+                }`}
+              >
+                <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+                  {adShieldEnabled ? 'verified_user' : 'shield'}
+                </span>
+                <span className="tabular-nums">
+                  {adShieldEnabled ? `${totalBlocked} diblokir` : 'Nonaktif'}
+                </span>
+              </button>
             }
           />
 
-          {/* Browser Address & Navigation Toolbar */}
-          <div className="px-page-margin py-gutter-sm bg-light-surface-container-low dark:bg-dark-surface-container-low border-b border-light-outline-variant dark:border-dark-outline-variant flex flex-col gap-gutter-xs">
+          {/* Compact Address Bar */}
+          <div className="px-page-margin pt-gutter-sm pb-gutter-xs">
             <form
               onSubmit={(e) => {
                 e.preventDefault();
                 navigateTo(addressInput, true);
               }}
-              className="flex items-center gap-gutter-xs"
+              className="w-full min-h-[44px] pl-gutter-md pr-1 rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant focus-within:border-light-primary dark:focus-within:border-dark-primary flex items-center gap-gutter-sm"
             >
-              <button
-                type="button"
-                onClick={handleGoBackHistory}
-                disabled={!canBack}
-                aria-label="Back"
-                className="w-10 h-10 rounded bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant inline-flex items-center justify-center text-light-on-surface dark:text-dark-on-surface disabled:opacity-35 shrink-0"
+              <span
+                className={`material-symbols-outlined text-[18px] shrink-0 ${
+                  activeTab?.isYoutube
+                    ? 'text-light-primary dark:text-dark-primary'
+                    : 'text-light-success dark:text-dark-success'
+                }`}
+                aria-hidden="true"
               >
-                <span className="material-symbols-outlined text-[18px]">arrow_back</span>
-              </button>
+                {activeTab?.isYoutube ? 'smart_display' : 'lock'}
+              </span>
+              <input
+                type="text"
+                aria-label="URL atau pencarian"
+                placeholder="Ketik URL atau cari di Google..."
+                value={addressInput}
+                onChange={(e) => setAddressInput(e.target.value)}
+                className="w-full min-w-0 bg-transparent border-0 p-0 font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface focus:ring-0 focus:outline-none"
+              />
               <button
-                type="button"
-                onClick={handleGoForwardHistory}
-                disabled={!canForward}
-                aria-label="Forward"
-                className="w-10 h-10 rounded bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant inline-flex items-center justify-center text-light-on-surface dark:text-dark-on-surface disabled:opacity-35 shrink-0"
+                type="submit"
+                aria-label="Buka URL"
+                className="min-h-[36px] px-gutter-md rounded-full bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-sm hover:opacity-90 active:opacity-80 transition-opacity shrink-0"
               >
-                <span className="material-symbols-outlined text-[18px]">arrow_forward</span>
-              </button>
-
-              <div className="flex-1 min-w-0 flex items-center gap-1.5 h-10 px-gutter-sm rounded bg-light-surface-container dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant focus-within:border-light-primary dark:focus-within:border-dark-primary">
-                <span
-                  className="material-symbols-outlined text-[16px] text-light-primary dark:text-dark-primary shrink-0"
-                  aria-hidden="true"
-                >
-                  {activeTab?.isYoutube ? 'smart_display' : 'lock'}
-                </span>
-                <input
-                  type="text"
-                  aria-label="URL atau pencarian"
-                  placeholder="Ketik URL atau cari di Google..."
-                  value={addressInput}
-                  onChange={(e) => setAddressInput(e.target.value)}
-                  className="w-full min-w-0 bg-transparent border-0 p-0 font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface focus:outline-none"
-                />
-                <button
-                  type="submit"
-                  aria-label="Buka URL"
-                  className="text-light-primary dark:text-dark-primary font-label text-[11px] px-2 py-1 rounded hover:bg-light-primary-container dark:hover:bg-dark-primary-container/30 shrink-0 font-semibold"
-                >
-                  Go
-                </button>
-              </div>
-
-              <button
-                type="button"
-                onClick={handleRefresh}
-                aria-label="Refresh"
-                className="w-10 h-10 rounded bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant inline-flex items-center justify-center text-light-on-surface dark:text-dark-on-surface shrink-0"
-              >
-                <span className="material-symbols-outlined text-[18px]">refresh</span>
+                Buka
               </button>
             </form>
+          </div>
 
-            {/* Quick Bookmarks & OS PiP Action Bar */}
-            <div className="flex items-center gap-gutter-xs overflow-x-auto pb-0.5">
-              {BOOKMARKS.map((bm) => (
-                <button
-                  key={bm.label}
-                  type="button"
-                  onClick={() => navigateTo(bm.url, true)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface font-body text-[11px] whitespace-nowrap shrink-0 hover:border-light-primary dark:hover:border-dark-primary"
-                >
-                  <span className="material-symbols-outlined text-[14px] text-light-primary dark:text-dark-primary">
-                    {bm.icon}
-                  </span>
-                  <span>{bm.label}</span>
-                </button>
-              ))}
+          {/* Horizontal Shortcut Chips (No Scrollbar, 44px Touch Target) */}
+          <div className="px-page-margin pb-gutter-sm">
+            <div
+              className="flex items-center gap-gutter-xs overflow-x-auto no-scrollbar"
+              role="list"
+              aria-label="Pintasan cepat"
+            >
+              {BOOKMARKS.map((bm) => {
+                const isActiveSite = Boolean(
+                  activeTab?.url && activeTab.url.startsWith(bm.url)
+                );
+                return (
+                  <button
+                    key={bm.label}
+                    type="button"
+                    onClick={() => navigateTo(bm.url, true)}
+                    className={`inline-flex items-center gap-1.5 min-h-[44px] px-gutter-md rounded-full border font-label text-label-sm whitespace-nowrap shrink-0 transition-colors ${
+                      isActiveSite
+                        ? 'bg-light-primary-container dark:bg-dark-secondary-container border-light-primary dark:border-dark-primary text-light-on-primary-container dark:text-dark-on-secondary-container'
+                        : 'bg-light-surface-container dark:bg-dark-surface-container border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface hover:border-light-primary dark:hover:border-dark-primary'
+                    }`}
+                  >
+                    <span
+                      className={`material-symbols-outlined text-[18px] ${
+                        isActiveSite ? '' : 'text-light-primary dark:text-dark-primary'
+                      }`}
+                      aria-hidden="true"
+                    >
+                      {bm.icon}
+                    </span>
+                    <span>{bm.label}</span>
+                  </button>
+                );
+              })}
+
               <button
                 type="button"
-                onClick={() => navigateTo('shopee://product/redirect-test', false)}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-light-warning-container/60 dark:bg-dark-warning-container/40 border border-light-warning/30 text-light-on-warning-container dark:text-dark-on-warning-container font-body text-[11px] whitespace-nowrap shrink-0"
+                onClick={handleToggleDesktopMode}
+                aria-pressed={desktopMode}
+                className={`inline-flex items-center gap-1.5 min-h-[44px] px-gutter-md rounded-full border font-label text-label-sm whitespace-nowrap shrink-0 transition-colors ${
+                  desktopMode
+                    ? 'bg-light-primary-container dark:bg-dark-secondary-container border-light-primary dark:border-dark-primary text-light-on-primary-container dark:text-dark-on-primary-container'
+                    : 'bg-light-surface-container dark:bg-dark-surface-container border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface hover:border-light-primary dark:hover:border-dark-primary'
+                }`}
               >
-                <span className="material-symbols-outlined text-[14px]">phonelink_lock</span>
-                <span>Uji Blokir Redirect</span>
+                <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                  {desktopMode ? 'desktop_windows' : 'smartphone'}
+                </span>
+                <span>{desktopMode ? 'Desktop' : 'Mobile'}</span>
               </button>
+
               {nativeAvailable && (nativeMediaPlaying || activeTab?.isYoutube) && (
                 <button
                   type="button"
                   onClick={() => void handleEnterSystemPip()}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-[11px] whitespace-nowrap shrink-0"
+                  className="inline-flex items-center gap-1.5 min-h-[44px] px-gutter-md rounded-full bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-sm whitespace-nowrap shrink-0"
                 >
-                  <span className="material-symbols-outlined text-[14px]">picture_in_picture_alt</span>
-                  <span>Minimize PiP</span>
+                  <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                    picture_in_picture_alt
+                  </span>
+                  <span>PiP</span>
                 </button>
               )}
             </div>
           </div>
-
-          {/* Shield Status Strip */}
-          <div className="px-page-margin py-1.5 bg-light-surface-container dark:bg-dark-surface-container border-b border-light-outline-variant dark:border-dark-outline-variant flex items-center justify-between gap-2 text-[11px] font-mono text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">
-            <div className="flex items-center gap-2 truncate">
-              <span>Iklan: {activeTab?.blockedAds || 0}</span>
-              <span aria-hidden="true">·</span>
-              <span>Pop-up: {activeTab?.blockedPopups || 0}</span>
-              <span aria-hidden="true">·</span>
-              <span>Intent: {activeTab?.blockedRedirects || 0}</span>
-            </div>
-            <span className="shrink-0 text-light-primary dark:text-dark-primary truncate max-w-[140px]">
-              {nativeAvailable && nativeMediaPlaying
-                ? 'OS Background & Dynamic Island'
-                : `Media: ${activeTab?.detectedMedia.length || 0}`}
-            </span>
-          </div>
-        </>
+        </header>
       )}
 
       {/* Main Browser Viewport */}
-      <main className="flex-1 flex flex-col relative min-h-[420px]">
+      <main className="flex-1 flex flex-col relative min-h-[380px]">
         {nativeAvailable ? (
           <div
             ref={viewportRef}
-            className="flex-1 w-full min-h-[420px] bg-white dark:bg-zinc-950 flex items-center justify-center relative"
+            className="flex-1 w-full min-h-[380px] bg-white dark:bg-dark-surface-container-lowest flex items-center justify-center relative"
           >
-            {!tabsOpen && !downloadModalOpen && !externalModalOpen && (
+            {!tabsOpen && !downloadModalOpen && !shieldSheetOpen && !externalModalOpen && (
               <div className="text-center px-6 py-8 text-light-on-surface-variant dark:text-dark-on-surface-variant select-none">
                 <span className="material-symbols-outlined text-[28px] text-light-primary dark:text-dark-primary">
                   language
@@ -1174,17 +1194,226 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
         )}
       </main>
 
+      {/* Thumb-Friendly Bottom Browser Bar */}
+      {!isInOsPip && (
+        <nav
+          aria-label="Kontrol peramban"
+          className="sticky bottom-0 z-20 bg-light-surface-container-low/95 dark:bg-dark-surface-container-low/95 backdrop-blur border-t border-light-outline-variant dark:border-dark-outline-variant px-page-margin py-gutter-xs"
+        >
+          <div className="grid grid-cols-5 gap-gutter-xs items-center">
+            <button
+              type="button"
+              onClick={handleGoBackHistory}
+              disabled={!canBack}
+              aria-label="Halaman sebelumnya"
+              className="min-h-[44px] inline-flex items-center justify-center rounded-md text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+            >
+              <span className="material-symbols-outlined text-[22px]" aria-hidden="true">
+                arrow_back
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleGoForwardHistory}
+              disabled={!canForward}
+              aria-label="Halaman berikutnya"
+              className="min-h-[44px] inline-flex items-center justify-center rounded-md text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+            >
+              <span className="material-symbols-outlined text-[22px]" aria-hidden="true">
+                arrow_forward
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleRefresh}
+              aria-label="Muat ulang halaman"
+              className="min-h-[44px] inline-flex items-center justify-center rounded-md text-light-primary dark:text-dark-primary hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition-colors"
+            >
+              <span className="material-symbols-outlined text-[22px]" aria-hidden="true">
+                refresh
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setTabsOpen(true)}
+              aria-label={`${tabs.length} tab terbuka`}
+              className="min-h-[44px] inline-flex items-center justify-center rounded-md text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition-colors"
+            >
+              <span className="inline-flex items-center justify-center w-6 h-6 rounded-sm border-2 border-light-on-surface dark:border-dark-on-surface font-label text-label-sm tabular-nums">
+                {tabs.length}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShieldSheetOpen(true)}
+              aria-label="Detail perisai"
+              className={`min-h-[44px] inline-flex items-center justify-center rounded-md hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition-colors ${
+                adShieldEnabled
+                  ? 'text-light-success dark:text-dark-success'
+                  : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
+              }`}
+            >
+              <span className="material-symbols-outlined text-[22px]" aria-hidden="true">
+                {adShieldEnabled ? 'shield' : 'shield_locked'}
+              </span>
+            </button>
+          </div>
+        </nav>
+      )}
+
       {/* Lightweight Blocked Intent / Action Toast */}
       {toastMsg && !isInOsPip && (
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-16 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 font-body text-body-sm shadow-xl flex items-center gap-2 whitespace-nowrap max-w-[92vw] truncate"
+          className="fixed bottom-16 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 font-body text-body-sm shadow-xl flex items-center gap-2 whitespace-nowrap max-w-[92vw]"
         >
           <span className="material-symbols-outlined text-[16px] text-amber-400 dark:text-amber-600 shrink-0">
             shield
           </span>
           <span className="truncate">{toastMsg}</span>
+          {toastActionUrl && (
+            <button
+              type="button"
+              onClick={() => {
+                const target = toastActionUrl;
+                setToastMsg(null);
+                setToastActionUrl(null);
+                handleNewTab(target);
+              }}
+              className="px-2 py-0.5 rounded-full bg-light-primary text-light-on-primary font-label text-[11px] shrink-0"
+            >
+              Buka
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Bottom Sheet: Detail Statistik Perisai */}
+      {shieldSheetOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="shield-sheet-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShieldSheetOpen(false);
+          }}
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 p-0 sm:p-4 backdrop-blur-xs"
+        >
+          <div className="w-full max-w-[440px] bg-light-surface-container-low dark:bg-dark-surface-container-low border-t sm:border border-light-outline-variant dark:border-dark-outline-variant rounded-t-2xl sm:rounded-md p-page-margin flex flex-col gap-gutter-md">
+            <div className="w-10 h-1 rounded-full bg-light-outline-variant dark:bg-dark-outline-variant mx-auto sm:hidden" aria-hidden="true" />
+
+            <div className="flex items-center justify-between gap-gutter-sm">
+              <div className="flex items-center gap-gutter-sm">
+                <span
+                  className={`material-symbols-outlined text-[22px] ${
+                    adShieldEnabled
+                      ? 'text-light-success dark:text-dark-success'
+                      : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
+                  }`}
+                  aria-hidden="true"
+                >
+                  {adShieldEnabled ? 'verified_user' : 'shield'}
+                </span>
+                <h2
+                  id="shield-sheet-title"
+                  className="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface"
+                >
+                  Perlindungan Perisai
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShieldSheetOpen(false)}
+                aria-label="Tutup ringkasan perisai"
+                className="inline-flex items-center justify-center w-11 h-11 rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant"
+              >
+                <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
+                  close
+                </span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-gutter-sm">
+              <div className="p-gutter-md rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant flex flex-col gap-1">
+                <span className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                  Iklan Diblokir
+                </span>
+                <span className="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface tabular-nums">
+                  {activeTab?.blockedAds || 0}
+                </span>
+              </div>
+              <div className="p-gutter-md rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant flex flex-col gap-1">
+                <span className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                  Pop-up Dicegah
+                </span>
+                <span className="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface tabular-nums">
+                  {activeTab?.blockedPopups || 0}
+                </span>
+              </div>
+              <div className="p-gutter-md rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant flex flex-col gap-1">
+                <span className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                  Pelacak Intent
+                </span>
+                <span className="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface tabular-nums">
+                  {activeTab?.blockedRedirects || 0}
+                </span>
+              </div>
+              <div className="p-gutter-md rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant flex flex-col gap-1">
+                <span className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                  Media Terdeteksi
+                </span>
+                <span className="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface tabular-nums">
+                  {activeTab?.detectedMedia.length || 0}
+                </span>
+              </div>
+            </div>
+
+            {nativeAvailable && nativeMediaPlaying && (
+              <div className="px-gutter-md py-gutter-sm rounded-md bg-light-secondary-container dark:bg-dark-secondary-container text-light-on-secondary-container dark:text-dark-on-secondary-container font-mono text-mono-sm flex items-center gap-2">
+                <span className="material-symbols-outlined text-[18px] shrink-0">music_note</span>
+                <span className="truncate">OS Background &amp; Dynamic Island aktif</span>
+              </div>
+            )}
+
+            <div className="flex flex-col gap-gutter-xs">
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !adShieldEnabled;
+                  setAdShieldEnabled(next);
+                  if (nativeAvailable) {
+                    void WorkKitNative.setEmbeddedBrowserAdShield({ adShield: next });
+                  }
+                  showToast(next ? 'AdShield diaktifkan' : 'AdShield dimatikan');
+                }}
+                aria-pressed={adShieldEnabled}
+                className={`w-full min-h-[48px] rounded-md font-label text-label-lg transition-colors ${
+                  adShieldEnabled
+                    ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary'
+                    : 'bg-light-success-container dark:bg-dark-success-container text-light-on-success-container dark:text-dark-on-success-container'
+                }`}
+              >
+                {adShieldEnabled ? 'Nonaktifkan Perisai Sementara' : 'Aktifkan Perisai Kembali'}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setShieldSheetOpen(false);
+                  navigateTo('shopee://product/redirect-test', false);
+                }}
+                className="w-full min-h-[44px] rounded-md bg-light-warning-container/70 dark:bg-dark-warning-container/40 border border-light-warning/30 text-light-on-warning-container dark:text-dark-on-warning-container font-label text-label-sm inline-flex items-center justify-center gap-1.5"
+              >
+                <span className="material-symbols-outlined text-[16px]">phonelink_lock</span>
+                <span>Uji Blokir Redirect Eksternal</span>
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
@@ -1200,7 +1429,7 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
                 <button
                   type="button"
                   onClick={() => handleNewTab('https://www.google.com')}
-                  className="inline-flex items-center gap-1 px-gutter-sm py-1.5 rounded bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-sm"
+                  className="inline-flex items-center gap-1 min-h-[44px] px-gutter-md rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-sm"
                 >
                   <span className="material-symbols-outlined text-[16px]">add</span>
                   <span>Tab Baru</span>
@@ -1209,9 +1438,9 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
                   type="button"
                   onClick={() => setTabsOpen(false)}
                   aria-label="Tutup tab manager"
-                  className="w-9 h-9 rounded bg-light-surface-container dark:bg-dark-surface-container inline-flex items-center justify-center"
+                  className="w-11 h-11 rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant inline-flex items-center justify-center"
                 >
-                  <span className="material-symbols-outlined text-[18px]">close</span>
+                  <span className="material-symbols-outlined text-[20px]">close</span>
                 </button>
               </div>
             </div>
@@ -1245,7 +1474,7 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
                         type="button"
                         onClick={() => handleCloseTab(t.id)}
                         aria-label="Tutup tab"
-                        className="w-8 h-8 rounded inline-flex items-center justify-center text-light-on-surface-variant hover:text-light-error"
+                        className="w-10 h-10 rounded-md inline-flex items-center justify-center text-light-on-surface-variant hover:text-light-error"
                       >
                         <span className="material-symbols-outlined text-[18px]">close</span>
                       </button>
@@ -1275,9 +1504,9 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
                 type="button"
                 onClick={() => setDownloadModalOpen(false)}
                 aria-label="Tutup"
-                className="w-9 h-9 rounded bg-light-surface-container dark:bg-dark-surface-container inline-flex items-center justify-center"
+                className="w-11 h-11 rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant inline-flex items-center justify-center shrink-0"
               >
-                <span className="material-symbols-outlined text-[18px]">close</span>
+                <span className="material-symbols-outlined text-[20px]">close</span>
               </button>
             </div>
 

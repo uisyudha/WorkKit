@@ -112,7 +112,7 @@ export const YouTubeMiniPlayer: React.FC<YouTubeMiniPlayerProps> = ({
       }
       className={
         isPipVisible
-          ? 'fixed z-50 w-[248px] rounded-xl overflow-hidden bg-zinc-950 text-white border border-white/15 shadow-2xl select-none touch-none'
+          ? 'fixed z-50 w-[248px] rounded-md overflow-hidden bg-dark-surface-container-low text-dark-on-surface border border-dark-outline-variant shadow-2xl select-none touch-none'
           : // Keep iframe mounted off-screen (1x1) during Dynamic Island background playback so audio continues smoothly
             'fixed -left-[9999px] -top-[9999px] w-px h-px overflow-hidden opacity-0 pointer-events-none'
       }

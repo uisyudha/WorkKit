@@ -157,7 +157,9 @@ export interface WorkKitNativePlugin {
         | 'media_detected'
         | 'page_started'
         | 'page_loaded'
-        | 'media_state';
+        | 'media_state'
+        | 'open_new_tab'
+        | 'desktop_mode_changed';
       detail?: string;
       url?: string;
       mimeType?: string;
@@ -166,6 +168,8 @@ export interface WorkKitNativePlugin {
       playing?: boolean;
       canGoBack?: boolean;
       canGoForward?: boolean;
+      canAllow?: boolean;
+      desktopMode?: boolean;
     }) => void
   ): Promise<PluginListenerHandle>;
   addListener(
@@ -187,6 +191,7 @@ export interface WorkKitNativePlugin {
   openEmbeddedBrowser(options: {
     url: string;
     adShield?: boolean;
+    desktopMode?: boolean;
     x: number;
     y: number;
     width: number;
@@ -205,6 +210,7 @@ export interface WorkKitNativePlugin {
     height?: number;
   }): Promise<{ ok: boolean }>;
   setEmbeddedBrowserAdShield(options: { adShield: boolean }): Promise<{ ok: boolean }>;
+  setEmbeddedDesktopMode(options: { desktopMode: boolean; manual?: boolean }): Promise<{ ok: boolean }>;
   closeEmbeddedBrowser(): Promise<{ ok: boolean }>;
   enterPictureInPicture(): Promise<{ supported: boolean }>;
   setMediaPlaybackState(options: {

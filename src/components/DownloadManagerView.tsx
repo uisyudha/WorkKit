@@ -32,6 +32,8 @@ interface DownloadManagerViewProps {
   onRemoveDownload: (id: string) => void;
   onClearFinished: () => void;
   apiBaseUrl: string;
+  isDark?: boolean;
+  onToggleTheme?: () => void;
 }
 
 function getFileTypeIcon(item: DownloadManagerItem): string {
@@ -59,6 +61,8 @@ export const DownloadManagerView: React.FC<DownloadManagerViewProps> = ({
   onRemoveDownload,
   onClearFinished,
   apiBaseUrl,
+  isDark,
+  onToggleTheme,
 }) => {
   const [category, setCategory] = useState<DownloadCategory>('all');
   const [addModalOpen, setAddModalOpen] = useState(false);
@@ -276,6 +280,8 @@ export const DownloadManagerView: React.FC<DownloadManagerViewProps> = ({
       <TopBar
         title="Download Manager"
         onBack={onBack}
+        isDark={isDark}
+        onToggleTheme={onToggleTheme}
         rightSlot={
           <div className="flex items-center gap-gutter-xs">
             <button
@@ -285,9 +291,9 @@ export const DownloadManagerView: React.FC<DownloadManagerViewProps> = ({
                 setSettingsOpen(true);
               }}
               aria-label="Pengaturan Download Manager"
-              className="inline-flex items-center justify-center w-9 h-9 rounded bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-primary"
+              className="inline-flex items-center justify-center w-11 h-11 rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-primary dark:hover:text-dark-primary transition-colors"
             >
-              <span className="material-symbols-outlined text-[18px]">tune</span>
+              <span className="material-symbols-outlined text-[19px]">tune</span>
             </button>
             <button
               type="button"
@@ -296,10 +302,11 @@ export const DownloadManagerView: React.FC<DownloadManagerViewProps> = ({
                 setTorrentError(null);
                 setAddModalOpen(true);
               }}
-              className="inline-flex items-center gap-1 px-gutter-md py-1.5 rounded bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-sm whitespace-nowrap shrink-0"
+              className="inline-flex items-center justify-center gap-1 min-h-[44px] px-gutter-sm sm:px-gutter-md rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-sm whitespace-nowrap shrink-0 hover:opacity-90 transition-opacity"
             >
-              <span className="material-symbols-outlined text-[16px]">add</span>
-              <span>Tambah Unduhan</span>
+              <span className="material-symbols-outlined text-[18px]">add</span>
+              <span className="hidden sm:inline">Tambah Unduhan</span>
+              <span className="sm:hidden">Tambah</span>
             </button>
           </div>
         }
@@ -339,7 +346,7 @@ export const DownloadManagerView: React.FC<DownloadManagerViewProps> = ({
           <div
             role="tablist"
             aria-label="Filter kategori unduhan"
-            className="grid grid-cols-4 gap-1 p-1 rounded bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant w-full md:w-auto"
+            className="grid grid-cols-4 gap-1 p-1 rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant w-full md:w-auto"
           >
             {(
               [
@@ -357,10 +364,10 @@ export const DownloadManagerView: React.FC<DownloadManagerViewProps> = ({
                   role="tab"
                   aria-selected={selected}
                   onClick={() => setCategory(tab.id)}
-                  className={`min-h-[36px] px-2.5 py-1.5 rounded-sm font-label text-[11px] truncate transition-colors tabular-nums whitespace-nowrap ${
+                  className={`min-h-[40px] px-2 py-1.5 rounded font-label text-[11px] truncate transition-colors tabular-nums whitespace-nowrap ${
                     selected
                       ? 'bg-light-primary-container dark:bg-dark-primary-container text-light-on-primary-container dark:text-dark-on-primary-container'
-                      : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface'
+                      : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface'
                   }`}
                 >
                   {tab.label}
@@ -373,7 +380,7 @@ export const DownloadManagerView: React.FC<DownloadManagerViewProps> = ({
             <button
               type="button"
               onClick={onClearFinished}
-              className="font-mono text-mono-sm text-light-primary dark:text-dark-primary hover:underline whitespace-nowrap"
+              className="min-h-[36px] px-2 font-mono text-mono-sm text-light-primary dark:text-dark-primary hover:underline whitespace-nowrap"
             >
               Bersihkan Selesai
             </button>
@@ -395,7 +402,7 @@ export const DownloadManagerView: React.FC<DownloadManagerViewProps> = ({
             <button
               type="button"
               onClick={() => setAddModalOpen(true)}
-              className="mt-2 inline-flex items-center gap-1.5 px-gutter-lg py-2.5 rounded bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-lg"
+              className="mt-2 inline-flex items-center gap-1.5 min-h-[44px] px-gutter-lg py-2.5 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-lg"
             >
               <span className="material-symbols-outlined text-[18px]">add</span>
               <span>Tambah Unduhan</span>
@@ -573,9 +580,9 @@ export const DownloadManagerView: React.FC<DownloadManagerViewProps> = ({
                         type="button"
                         onClick={() => onRemoveDownload(item.id)}
                         aria-label="Hapus item unduhan"
-                        className="inline-flex items-center justify-center w-8 h-8 rounded bg-light-surface-container dark:bg-dark-surface-container text-light-on-surface-variant hover:text-light-error"
+                        className="inline-flex items-center justify-center w-9 h-9 rounded-md bg-light-surface-container dark:bg-dark-surface-container text-light-on-surface-variant hover:text-light-error"
                       >
-                        <span className="material-symbols-outlined text-[16px]">delete</span>
+                        <span className="material-symbols-outlined text-[18px]">delete</span>
                       </button>
                     )}
                   </div>
@@ -598,9 +605,9 @@ export const DownloadManagerView: React.FC<DownloadManagerViewProps> = ({
                 type="button"
                 onClick={() => setAddModalOpen(false)}
                 aria-label="Tutup"
-                className="w-9 h-9 rounded bg-light-surface-container dark:bg-dark-surface-container inline-flex items-center justify-center"
+                className="w-11 h-11 rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant inline-flex items-center justify-center"
               >
-                <span className="material-symbols-outlined text-[18px]">close</span>
+                <span className="material-symbols-outlined text-[20px]">close</span>
               </button>
             </div>
 
@@ -824,9 +831,9 @@ export const DownloadManagerView: React.FC<DownloadManagerViewProps> = ({
                 type="button"
                 onClick={() => setSettingsOpen(false)}
                 aria-label="Tutup pengaturan"
-                className="w-9 h-9 rounded bg-light-surface-container dark:bg-dark-surface-container inline-flex items-center justify-center"
+                className="w-11 h-11 rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant inline-flex items-center justify-center"
               >
-                <span className="material-symbols-outlined text-[18px]">close</span>
+                <span className="material-symbols-outlined text-[20px]">close</span>
               </button>
             </div>
 

@@ -23,6 +23,8 @@ import {
 
 interface CompressorViewProps {
   onBack: () => void;
+  isDark?: boolean;
+  onToggleTheme?: () => void;
   settings: WorkKitSettings;
   session: CompressorSessionState;
   setSession: React.Dispatch<React.SetStateAction<CompressorSessionState>>;
@@ -76,6 +78,8 @@ function formatBitrateMbps(bps: number): string {
 
 export const CompressorView: React.FC<CompressorViewProps> = ({
   onBack,
+  isDark,
+  onToggleTheme,
   session,
   setSession,
   onStartCompression,
@@ -284,12 +288,14 @@ export const CompressorView: React.FC<CompressorViewProps> = ({
   };
 
   return (
-    <div className="min-h-screen max-w-[420px] mx-auto flex flex-col bg-light-surface dark:bg-dark-surface sm:border-x sm:border-light-outline-variant/60 dark:sm:border-dark-outline-variant/60 transition-colors duration-200">
+    <div className="min-h-screen w-full max-w-[430px] mx-auto flex flex-col bg-light-surface dark:bg-dark-surface sm:border-x sm:border-light-outline-variant/60 dark:sm:border-dark-outline-variant/60 transition-colors duration-200">
       <TopBar
         title="Video Compressor"
         onBack={onBack}
+        isDark={isDark}
+        onToggleTheme={onToggleTheme}
         rightSlot={
-          <span className="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+          <span className="px-gutter-sm py-1 rounded-full bg-light-secondary-container dark:bg-dark-secondary-container text-light-on-secondary-container dark:text-dark-on-secondary-container font-label text-label-sm whitespace-nowrap">
             {nativeAvailable ? videoCodec.toUpperCase() : 'MP4'}
           </span>
         }
@@ -319,17 +325,17 @@ export const CompressorView: React.FC<CompressorViewProps> = ({
         }}
       />
 
-      <main className="flex-1 px-page-margin py-gutter-lg flex flex-col gap-gutter-lg">
-        {/* Zone 1: Source Picker Buttons */}
+      <main className="flex-1 px-page-margin py-gutter-lg flex flex-col gap-gutter-lg pb-6">
+        {/* Step 1: Source Picker Buttons + Selected Media Card */}
         <section aria-label="Source selection" className="flex flex-col gap-gutter-sm">
           <span className="font-label text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">
-            Source Video
+            1. Sumber Video
           </span>
           <div className="grid grid-cols-2 gap-gutter-md">
             <button
               type="button"
               onClick={() => void handlePickFromGallery()}
-              className="inline-flex items-center justify-center gap-gutter-xs min-h-[44px] px-gutter-xs py-gutter-sm rounded bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface font-label text-label-lg hover:bg-light-surface-container dark:hover:bg-dark-surface-container focus-visible:outline focus-visible:outline-2 focus-visible:outline-light-primary dark:focus-visible:outline-dark-primary transition-colors duration-100"
+              className="inline-flex items-center justify-center gap-gutter-xs min-h-[44px] px-gutter-sm rounded-md bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface font-label text-label-lg hover:border-light-primary dark:hover:border-dark-primary active:scale-[0.98] focus-visible:outline focus-visible:outline-2 focus-visible:outline-light-primary dark:focus-visible:outline-dark-primary transition-all duration-100"
             >
               <span
                 className="material-symbols-outlined text-[18px] text-light-primary dark:text-dark-primary shrink-0"
@@ -337,13 +343,13 @@ export const CompressorView: React.FC<CompressorViewProps> = ({
               >
                 photo_library
               </span>
-              <span className="truncate">Pick from Gallery</span>
+              <span className="truncate">Galeri</span>
             </button>
 
             <button
               type="button"
               onClick={() => void handlePickFromFiles()}
-              className="inline-flex items-center justify-center gap-gutter-xs min-h-[44px] px-gutter-xs py-gutter-sm rounded bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface font-label text-label-lg hover:bg-light-surface-container dark:hover:bg-dark-surface-container focus-visible:outline focus-visible:outline-2 focus-visible:outline-light-primary dark:focus-visible:outline-dark-primary transition-colors duration-100"
+              className="inline-flex items-center justify-center gap-gutter-xs min-h-[44px] px-gutter-sm rounded-md bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface font-label text-label-lg hover:border-light-primary dark:hover:border-dark-primary active:scale-[0.98] focus-visible:outline focus-visible:outline-2 focus-visible:outline-light-primary dark:focus-visible:outline-dark-primary transition-all duration-100"
             >
               <span
                 className="material-symbols-outlined text-[18px] text-light-primary dark:text-dark-primary shrink-0"
@@ -351,38 +357,35 @@ export const CompressorView: React.FC<CompressorViewProps> = ({
               >
                 folder_open
               </span>
-              <span className="truncate">Pick from Files</span>
+              <span className="truncate">Berkas</span>
             </button>
           </div>
-        </section>
 
-        {/* Selected File Card */}
-        <section aria-label="Selected file">
           <article className="bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-md p-gutter-md flex items-center gap-gutter-md">
             {video?.thumbnailUrl ? (
               <img
                 src={video.thumbnailUrl}
                 alt={`Thumbnail preview of ${video.name}`}
-                className="w-24 h-16 object-cover rounded border border-light-outline-variant dark:border-dark-outline-variant shrink-0"
+                className="w-24 h-16 object-cover rounded-md border border-light-outline-variant dark:border-dark-outline-variant shrink-0"
               />
             ) : (
-              <div className="w-24 h-16 rounded border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container dark:bg-dark-surface-container flex items-center justify-center text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0">
+              <div className="w-24 h-16 rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container dark:bg-dark-surface-container flex items-center justify-center text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0">
                 <span className="material-symbols-outlined text-[24px]">videocam</span>
               </div>
             )}
 
             <div className="flex flex-col gap-gutter-xs min-w-0">
-              <h2 className="font-mono text-mono-md text-light-on-surface dark:text-dark-on-surface truncate">
+              <h2 className="font-title text-title-md text-light-on-surface dark:text-dark-on-surface truncate">
                 {video ? video.name : 'No video selected'}
               </h2>
               <div className="flex flex-wrap items-center gap-x-gutter-sm gap-y-0.5">
-                <span className="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">
+                <span className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">
                   {video ? formatBytes(video.sizeBytes) : '0 MB'}
                 </span>
                 <span className="text-light-outline-variant dark:text-dark-outline-variant" aria-hidden="true">
                   •
                 </span>
-                <span className="font-mono text-mono-sm text-light-primary dark:text-dark-primary tabular-nums">
+                <span className="font-body text-body-sm text-light-primary dark:text-dark-primary tabular-nums">
                   {video ? `${video.width}×${video.height}` : 'Select clip'}
                 </span>
                 {video && (
@@ -400,10 +403,14 @@ export const CompressorView: React.FC<CompressorViewProps> = ({
           </article>
         </section>
 
-        {/* Zone 2: Resolution & Compression Options */}
+        {/* Step 2: Resolution & Compression Options */}
         <section aria-label="Compression options" className="flex flex-col gap-gutter-md">
+          <span className="font-label text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">
+            2. Pengaturan Kualitas
+          </span>
+
           {/* Output Resolution Selector */}
-          <article className="bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-md p-gutter-md flex flex-col gap-gutter-sm">
+          <article className="bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-md p-gutter-lg flex flex-col gap-gutter-sm">
             <div className="flex items-center justify-between gap-2">
               <span className="font-title text-title-md text-light-on-surface dark:text-dark-on-surface">
                 Output Resolution
@@ -416,7 +423,7 @@ export const CompressorView: React.FC<CompressorViewProps> = ({
             <div
               role="radiogroup"
               aria-label="Output resolution"
-              className="grid grid-cols-4 gap-gutter-xs p-gutter-xs rounded bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant"
+              className="grid grid-cols-4 gap-gutter-xs p-1 rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant"
             >
               {RESOLUTION_OPTIONS.map((opt) => {
                 const isOriginal = opt.id === 'original';
@@ -430,7 +437,7 @@ export const CompressorView: React.FC<CompressorViewProps> = ({
                     aria-checked={selected}
                     disabled={disabled}
                     onClick={() => setResolution(opt.id)}
-                    className={`min-h-[36px] px-1.5 py-1 rounded-sm font-label text-label-sm transition-colors duration-100 disabled:opacity-35 disabled:cursor-not-allowed ${
+                    className={`min-h-[40px] px-1.5 py-1 rounded font-label text-label-sm transition-colors duration-100 disabled:opacity-35 disabled:cursor-not-allowed ${
                       selected
                         ? 'bg-light-primary-container dark:bg-dark-primary-container text-light-on-primary-container dark:text-dark-on-primary-container'
                         : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface'
@@ -450,7 +457,7 @@ export const CompressorView: React.FC<CompressorViewProps> = ({
           </article>
 
           {/* Compression Level & Codec */}
-          <article className="bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-md p-gutter-md flex flex-col gap-gutter-sm">
+          <article className="bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-md p-gutter-lg flex flex-col gap-gutter-sm">
             <div className="flex items-center justify-between gap-2">
               <span className="font-title text-title-md text-light-on-surface dark:text-dark-on-surface">
                 Compression Target
@@ -459,7 +466,7 @@ export const CompressorView: React.FC<CompressorViewProps> = ({
                 <div
                   role="group"
                   aria-label="Video codec"
-                  className="inline-flex items-center p-0.5 rounded bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant"
+                  className="inline-flex items-center p-0.5 rounded-full bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant"
                 >
                   {(['hevc', 'h264'] as const).map((codec) => {
                     const active = videoCodec === codec;
@@ -469,7 +476,7 @@ export const CompressorView: React.FC<CompressorViewProps> = ({
                         type="button"
                         aria-pressed={active}
                         onClick={() => setVideoCodec(codec)}
-                        className={`px-2 py-0.5 rounded-sm font-mono text-[11px] transition-colors ${
+                        className={`min-h-[32px] px-2.5 rounded-full font-mono text-[11px] transition-colors ${
                           active
                             ? 'bg-light-primary-container dark:bg-dark-primary-container text-light-on-primary-container dark:text-dark-on-primary-container'
                             : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
@@ -497,10 +504,10 @@ export const CompressorView: React.FC<CompressorViewProps> = ({
                     role="radio"
                     aria-checked={selected}
                     onClick={() => setPreset(p.id)}
-                    className={`min-h-[48px] px-1.5 py-1.5 rounded border flex flex-col items-center justify-center transition-colors duration-100 ${
+                    className={`min-h-[48px] px-1.5 py-1.5 rounded-md border flex flex-col items-center justify-center transition-colors duration-100 ${
                       selected
                         ? 'bg-light-primary-container dark:bg-dark-primary-container border-light-primary dark:border-dark-primary text-light-on-primary-container dark:text-dark-on-primary-container'
-                        : 'bg-light-surface-container dark:bg-dark-surface-container border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface'
+                        : 'bg-light-surface-container dark:bg-dark-surface-container border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant hover:border-light-primary dark:hover:border-dark-primary hover:text-light-on-surface dark:hover:text-dark-on-surface'
                     }`}
                   >
                     <span className="font-label text-[12px] leading-tight">{p.label}</span>
@@ -522,7 +529,7 @@ export const CompressorView: React.FC<CompressorViewProps> = ({
                   inputMode="numeric"
                   value={customTargetMb}
                   onChange={(e) => setCustomTargetMb(e.target.value)}
-                  className="w-28 min-h-[36px] px-gutter-sm rounded bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-sm text-right text-light-on-surface dark:text-dark-on-surface tabular-nums focus:border-light-primary dark:focus:border-dark-primary focus:outline-none"
+                  className="w-28 min-h-[40px] px-gutter-sm rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-sm text-right text-light-on-surface dark:text-dark-on-surface tabular-nums focus:border-light-primary dark:focus:border-dark-primary focus:outline-none"
                 />
               </label>
             )}
@@ -535,7 +542,7 @@ export const CompressorView: React.FC<CompressorViewProps> = ({
                 <div
                   role="radiogroup"
                   aria-label="Encoding speed"
-                  className="grid grid-cols-3 gap-gutter-xs p-gutter-xs rounded bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant"
+                  className="grid grid-cols-3 gap-gutter-xs p-1 rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant"
                 >
                   {(
                     [
@@ -552,7 +559,7 @@ export const CompressorView: React.FC<CompressorViewProps> = ({
                         role="radio"
                         aria-checked={active}
                         onClick={() => setSpeedMode(opt.id)}
-                        className={`min-h-[34px] px-1.5 py-1 rounded-sm font-label text-[11px] transition-colors duration-100 ${
+                        className={`min-h-[38px] px-1.5 py-1 rounded font-label text-[11px] transition-colors duration-100 ${
                           active
                             ? 'bg-light-primary-container dark:bg-dark-primary-container text-light-on-primary-container dark:text-dark-on-primary-container'
                             : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface'
@@ -573,60 +580,63 @@ export const CompressorView: React.FC<CompressorViewProps> = ({
             </p>
 
             {showResolutionTip && (
-              <p className="rounded bg-light-warning-container/60 dark:bg-dark-warning-container/30 px-gutter-sm py-1.5 font-body text-[12px] text-light-on-warning-container dark:text-dark-warning">
+              <p className="rounded-md bg-light-warning-container/60 dark:bg-dark-warning-container/30 px-gutter-sm py-1.5 font-body text-[12px] text-light-on-warning-container dark:text-dark-warning">
                 Bitrate target cukup ketat untuk resolusi {sourceShortSide}p. Jika encoder hardware HP mengabaikan bitrate rendah, sistem otomatis beralih ke FFmpeg cepat. Turunkan ke 720p atau 480p untuk hasil lebih cepat &amp; tajam.
               </p>
             )}
           </article>
 
-          {/* Estimated Output Card */}
-          <article className="bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-md p-gutter-md flex items-center justify-between gap-gutter-sm">
-            <div className="flex flex-col gap-gutter-xs min-w-0">
-              <span className="font-label text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                Estimated Output
-              </span>
-              <span className="font-mono text-mono-md text-light-primary dark:text-dark-primary tabular-nums truncate">
-                {outputSizeBytes !== null && video
-                  ? `Done: ${formatBytes(outputSizeBytes)}${actualSavedPct !== null ? ` (-${actualSavedPct}%)` : ''}`
-                  : compressionPlan.estimatedBytes !== null
-                    ? `Est. ~${formatBytes(compressionPlan.estimatedBytes)} • Save ~${compressionPlan.savedPct}%`
-                    : `Save ~${compressionPlan.savedPct}% as MP4`}
+          {/* Estimated Output & Progress Card */}
+          <article className="bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-md p-gutter-lg flex flex-col gap-gutter-md">
+            <div className="flex items-center justify-between gap-gutter-sm">
+              <div className="flex flex-col gap-1 min-w-0">
+                <span className="font-label text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                  Perkiraan Hasil
+                </span>
+                <span className="font-title text-title-md text-light-primary dark:text-dark-primary tabular-nums truncate">
+                  {outputSizeBytes !== null && video
+                    ? `Selesai: ${formatBytes(outputSizeBytes)}${actualSavedPct !== null ? ` (-${actualSavedPct}%)` : ''}`
+                    : compressionPlan.estimatedBytes !== null
+                      ? `~${formatBytes(compressionPlan.estimatedBytes)} · Hemat ${compressionPlan.savedPct}%`
+                      : `Hemat ~${compressionPlan.savedPct}% (MP4)`}
+                </span>
+              </div>
+              <span
+                role="status"
+                className="inline-flex items-center px-gutter-sm py-1 rounded-full bg-light-success-container dark:bg-dark-success-container text-light-on-success-container dark:text-dark-on-success-container font-mono text-mono-sm tabular-nums shrink-0"
+              >
+                {formatBitrateMbps(compressionPlan.videoBitrate)}
               </span>
             </div>
-            <span
-              role="status"
-              className="inline-flex items-center px-gutter-sm py-0.5 rounded-full bg-light-secondary-container dark:bg-dark-secondary-container text-light-on-secondary-container dark:text-dark-on-secondary-container font-mono text-[11px] tabular-nums shrink-0"
-            >
-              {formatBitrateMbps(compressionPlan.videoBitrate)}
-            </span>
+
+            {processing && (
+              <div className="flex flex-col gap-gutter-xs pt-gutter-sm border-t border-light-outline-variant dark:border-dark-outline-variant">
+                <div className="flex items-center justify-between">
+                  <span className="font-body text-body-sm text-light-on-surface dark:text-dark-on-surface">
+                    Memproses video...
+                  </span>
+                  <span className="font-mono text-mono-sm text-light-primary dark:text-dark-primary tabular-nums">
+                    {progress}%
+                  </span>
+                </div>
+                <div className="w-full h-2.5 rounded-full bg-light-surface-container-high dark:bg-dark-surface-container-high overflow-hidden">
+                  <div
+                    className="h-full bg-light-primary dark:bg-dark-primary rounded-full transition-all duration-150"
+                    style={{ width: `${progress}%` }}
+                  />
+                </div>
+              </div>
+            )}
           </article>
 
-          {processing && (
-            <div className="bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-md p-gutter-md flex flex-col gap-gutter-sm">
-              <div className="flex justify-between font-mono text-mono-sm">
-                <span className="text-light-on-surface dark:text-dark-on-surface">Encoding...</span>
-                <span className="text-light-primary dark:text-dark-primary tabular-nums">{progress}%</span>
-              </div>
-              <div className="w-full h-2 rounded-full bg-light-surface-container-high dark:bg-dark-surface-container-high overflow-hidden">
-                <div
-                  className="h-full bg-light-primary dark:bg-dark-primary rounded-full transition-all duration-150"
-                  style={{ width: `${progress}%` }}
-                />
-              </div>
-            </div>
-          )}
-
           {errorMsg && (
-            <p className="rounded bg-light-error-container dark:bg-dark-error-container px-gutter-md py-gutter-sm font-mono text-mono-sm text-light-on-error-container dark:text-dark-on-error-container">
+            <p className="rounded-md bg-light-error-container dark:bg-dark-error-container px-gutter-md py-gutter-sm font-mono text-mono-sm text-light-on-error-container dark:text-dark-on-error-container">
               {errorMsg}
             </p>
           )}
-        </section>
 
-        {/* Zone 3: Primary Action */}
-        <section className="mt-auto pt-gutter-sm flex flex-col gap-gutter-sm">
           {savedPublicPath ? (
-            <div className="w-full inline-flex items-center justify-center gap-gutter-sm min-h-[44px] px-gutter-lg py-gutter-sm rounded bg-light-success-container dark:bg-dark-success-container text-light-on-success-container dark:text-dark-on-success-container font-mono text-mono-sm text-center break-all">
+            <div className="w-full inline-flex items-center justify-center gap-gutter-sm min-h-[44px] px-gutter-lg py-gutter-sm rounded-md bg-light-success-container dark:bg-dark-success-container text-light-on-success-container dark:text-dark-on-success-container font-mono text-mono-sm text-center break-all">
               <span className="material-symbols-outlined text-[18px] shrink-0">check_circle</span>
               <span>Saved to {savedPublicPath}</span>
             </div>
@@ -635,27 +645,30 @@ export const CompressorView: React.FC<CompressorViewProps> = ({
               <a
                 href={outputUrl}
                 download={outputFilename}
-                className="w-full inline-flex items-center justify-center gap-gutter-sm min-h-[44px] px-gutter-lg py-gutter-sm rounded bg-light-success-container dark:bg-dark-success-container text-light-on-success-container dark:text-dark-on-success-container font-label text-label-lg"
+                className="w-full inline-flex items-center justify-center gap-gutter-sm min-h-[44px] px-gutter-lg py-gutter-sm rounded-md bg-light-success-container dark:bg-dark-success-container text-light-on-success-container dark:text-dark-on-success-container font-label text-label-lg"
               >
                 <span className="material-symbols-outlined text-[18px]">download</span>
                 <span>Save {outputFilename}</span>
               </a>
             )
           )}
-
-          <button
-            type="button"
-            disabled={!video || processing}
-            onClick={handleStartCompression}
-            className="w-full inline-flex items-center justify-center gap-gutter-sm min-h-[48px] px-gutter-lg py-gutter-md rounded bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-lg hover:opacity-90 active:opacity-80 disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-light-primary dark:focus-visible:outline-dark-primary transition-colors duration-100"
-          >
-            <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
-              compress
-            </span>
-            <span>{processing ? `Compressing (${progress}%)` : 'Start Compression'}</span>
-          </button>
         </section>
       </main>
+
+      {/* Thumb-Friendly Sticky Bottom Action */}
+      <div className="sticky bottom-0 z-20 px-page-margin py-gutter-md bg-light-surface-container-low/95 dark:bg-dark-surface-container-low/95 backdrop-blur border-t border-light-outline-variant dark:border-dark-outline-variant shrink-0">
+        <button
+          type="button"
+          disabled={!video || processing}
+          onClick={handleStartCompression}
+          className="w-full inline-flex items-center justify-center gap-gutter-sm min-h-[48px] px-gutter-lg rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-lg hover:opacity-90 active:scale-[0.99] disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-light-primary dark:focus-visible:outline-dark-primary transition-all duration-100"
+        >
+          <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
+            compress
+          </span>
+          <span>{processing ? `Compressing (${progress}%)` : 'Start Compression'}</span>
+        </button>
+      </div>
     </div>
   );
 };

@@ -101,6 +101,7 @@ export const BpjsVclaimExplorer: React.FC<BpjsVclaimExplorerProps> = ({
   const [endpointSheetSearchAll, setEndpointSheetSearchAll] = useState(false);
 
   // Response UI state
+  const [mobileSectionTab, setMobileSectionTab] = useState<'params' | 'headers' | 'body' | 'response'>('params');
   const [responseTab, setResponseTab] = useState<'friendly' | 'decrypted' | 'raw'>('friendly');
   const [urlCopied, setUrlCopied] = useState(false);
   const [jsonCopied, setJsonCopied] = useState(false);
@@ -143,11 +144,11 @@ export const BpjsVclaimExplorer: React.FC<BpjsVclaimExplorerProps> = ({
   const effectiveTs = customTimestamp.trim() || previewTimestamp;
 
   useEffect(() => {
-    if (!authExpanded) return;
+    if (!authExpanded && mobileSectionTab !== 'headers') return;
     if (!customTimestamp.trim()) {
       setPreviewTimestamp(String(Math.floor(Date.now() / 1000)));
     }
-  }, [authExpanded, customTimestamp]);
+  }, [authExpanded, mobileSectionTab, customTimestamp]);
 
   useEffect(() => {
     let active = true;
@@ -256,6 +257,7 @@ export const BpjsVclaimExplorer: React.FC<BpjsVclaimExplorerProps> = ({
     const isOk = httpOk && (metaCode === undefined || String(metaCode) === '200' || String(metaCode) === '1');
     setStatusOk(isOk);
     setStatusBadge(`${result.httpCode} ${httpOk ? 'OK' : 'ERR'} • ${result.elapsedMs}ms`);
+    setMobileSectionTab('response');
   };
 
   const decryptedCombinedJson = useMemo(() => {
@@ -434,12 +436,52 @@ export const BpjsVclaimExplorer: React.FC<BpjsVclaimExplorerProps> = ({
             </div>
           </section>
 
+          {/* Mobile Segmented Control 4 Tab: Params | Headers | Body | Response */}
+          <div
+            role="tablist"
+            aria-label="Bagian permintaan VClaim"
+            className="lg:hidden grid grid-cols-4 gap-1 p-1 rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant"
+          >
+            {(
+              [
+                { id: 'params', label: 'Params' },
+                { id: 'headers', label: 'Headers' },
+                { id: 'body', label: 'Body' },
+                { id: 'response', label: 'Response' },
+              ] as const
+            ).map((tab) => {
+              const selected = mobileSectionTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  onClick={() => setMobileSectionTab(tab.id)}
+                  className={`min-h-[44px] px-1 rounded font-label text-label-sm transition-colors duration-100 ${
+                    selected
+                      ? 'bg-light-primary-container dark:bg-dark-primary-container text-light-on-primary-container dark:text-dark-on-primary-container'
+                      : 'bg-transparent text-light-on-surface-variant dark:text-dark-on-surface-variant'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
+
           {/* Zone 2: Parameters & VClaim Auth */}
           <section
             aria-label="Parameters and VClaim Auth"
-            className="bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-md p-gutter-md flex flex-col gap-gutter-md"
+            className={`${
+              mobileSectionTab === 'params'
+                ? 'flex'
+                : mobileSectionTab === 'headers' || mobileSectionTab === 'body'
+                ? 'flex'
+                : 'hidden lg:flex'
+            } bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-md p-gutter-md flex-col gap-gutter-md`}
           >
-            <div className="flex items-center justify-between gap-gutter-sm">
+            <div className="hidden lg:flex items-center justify-between gap-gutter-sm">
               <span className="font-label text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">
                 PARAMETERS &amp; AUTH
               </span>
@@ -465,9 +507,17 @@ export const BpjsVclaimExplorer: React.FC<BpjsVclaimExplorerProps> = ({
               </div>
             </div>
 
-            {/* Collapsible VClaim Auth Headers */}
-            {authExpanded && (
-              <div className="grid grid-cols-2 gap-gutter-sm p-gutter-sm rounded bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant">
+            {/* Collapsible VClaim Auth Headers (Desktop toggle or Mobile Headers tab) */}
+            {(authExpanded || mobileSectionTab === 'headers') && (
+              <div
+                className={`${
+                  mobileSectionTab === 'headers'
+                    ? 'grid'
+                    : authExpanded
+                    ? 'hidden lg:grid'
+                    : 'hidden'
+                } grid-cols-2 gap-gutter-sm lg:p-gutter-sm lg:rounded lg:bg-light-surface-container lg:dark:bg-dark-surface-container lg:border lg:border-light-outline-variant lg:dark:border-dark-outline-variant`}
+              >
                 <label className="flex flex-col gap-1">
                   <span className="font-label text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
                     X-cons-id
@@ -533,20 +583,33 @@ export const BpjsVclaimExplorer: React.FC<BpjsVclaimExplorerProps> = ({
                   />
                 </label>
 
-                <div className="col-span-2 flex items-center justify-between gap-gutter-sm pt-1 border-t border-light-outline-variant dark:border-dark-outline-variant">
+                <div className="col-span-2 flex items-center justify-between gap-gutter-sm pt-2 border-t border-light-outline-variant dark:border-dark-outline-variant">
                   <span className="font-mono text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">
                     X-signature: {previewSignature || '(lengkapi ConsID & SecretKey)'}
                   </span>
-                  <span className="px-1.5 py-0.5 rounded-sm bg-light-success-container dark:bg-dark-success-container text-light-on-success-container dark:text-dark-on-success-container font-label text-[10px] shrink-0">
-                    Auto LZ+AES
-                  </span>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={onOpenSettings}
+                      className="lg:hidden font-label text-[11px] text-light-primary dark:text-dark-primary hover:underline"
+                    >
+                      Settings
+                    </button>
+                    <span className="px-2 py-0.5 rounded-full bg-light-success-container dark:bg-dark-success-container text-light-on-success-container dark:text-dark-on-success-container font-label text-[10px] shrink-0">
+                      Auto LZ+AES
+                    </span>
+                  </div>
                 </div>
               </div>
             )}
 
             {/* Dynamic Parameters for GET / Path Params */}
             {activeEndpoint.params.length > 0 && (
-              <div className="flex flex-col gap-gutter-sm">
+              <div
+                className={`${
+                  mobileSectionTab === 'params' ? 'flex' : 'hidden lg:flex'
+                } flex-col gap-gutter-sm`}
+              >
                 {activeEndpoint.params.map((param) => {
                   const val = paramValues[param.key] ?? '';
                   if (param.kind === 'select' && param.options) {
@@ -629,14 +692,38 @@ export const BpjsVclaimExplorer: React.FC<BpjsVclaimExplorerProps> = ({
 
             {/* Empty GET notice */}
             {activeEndpoint.method === 'GET' && activeEndpoint.params.length === 0 && (
-              <div className="px-gutter-sm py-gutter-xs rounded bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+              <div
+                className={`${
+                  mobileSectionTab === 'params' ? 'block' : 'hidden lg:block'
+                } px-gutter-sm py-gutter-xs rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant`}
+              >
                 {activeEndpoint.description} (Tanpa parameter URL).
+              </div>
+            )}
+
+            {/* Mobile Empty GET Body Notice */}
+            {activeEndpoint.method === 'GET' && (
+              <div
+                className={`${
+                  mobileSectionTab === 'body' ? 'flex' : 'hidden'
+                } lg:hidden flex-col gap-gutter-xs`}
+              >
+                <span className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                  Muatan JSON Permintaan
+                </span>
+                <p className="p-gutter-md rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                  Tidak ada body JSON untuk metode GET.
+                </p>
               </div>
             )}
 
             {/* JSON Request Body Builder for POST / PUT / DELETE */}
             {activeEndpoint.method !== 'GET' && (
-              <div className="flex flex-col gap-gutter-xs">
+              <div
+                className={`${
+                  mobileSectionTab === 'body' ? 'flex' : 'hidden lg:flex'
+                } flex-col gap-gutter-xs`}
+              >
                 <div className="flex flex-wrap items-center justify-between gap-gutter-xs">
                   <span className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
                     JSON Body ({activeEndpoint.contentType})
@@ -645,14 +732,14 @@ export const BpjsVclaimExplorer: React.FC<BpjsVclaimExplorerProps> = ({
                     <button
                       type="button"
                       onClick={handleFormatJson}
-                      className="px-gutter-sm py-1 rounded-sm bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-label text-[11px] text-light-primary dark:text-dark-primary hover:border-light-primary dark:hover:border-dark-primary whitespace-nowrap"
+                      className="min-h-[32px] px-gutter-sm py-1 rounded bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-label text-[11px] text-light-primary dark:text-dark-primary hover:border-light-primary dark:hover:border-dark-primary whitespace-nowrap"
                     >
                       Format JSON
                     </button>
                     <button
                       type="button"
                       onClick={handleResetTemplate}
-                      className="px-gutter-sm py-1 rounded-sm bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-label text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface whitespace-nowrap"
+                      className="min-h-[32px] px-gutter-sm py-1 rounded bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-label text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface whitespace-nowrap"
                     >
                       Reset Template
                     </button>
@@ -671,7 +758,7 @@ export const BpjsVclaimExplorer: React.FC<BpjsVclaimExplorerProps> = ({
                   rows={11}
                   value={bodyText}
                   onChange={(e) => setBodyText(e.target.value)}
-                  className={`w-full p-gutter-sm rounded bg-light-surface-container dark:bg-dark-surface-container-lowest border font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface focus:outline-none ${
+                  className={`w-full p-gutter-md rounded-md bg-light-surface-container dark:bg-dark-surface-container-lowest border font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface focus:outline-none ${
                     jsonValidation.valid
                       ? 'border-light-outline-variant dark:border-dark-outline-variant focus:border-light-primary dark:focus:border-dark-primary'
                       : 'border-light-error dark:border-dark-error focus:border-light-error dark:focus:border-dark-error'
@@ -687,12 +774,12 @@ export const BpjsVclaimExplorer: React.FC<BpjsVclaimExplorerProps> = ({
             )}
           </section>
 
-          {/* Send Request Button */}
+          {/* Desktop Send Request Button */}
           <button
             type="button"
             disabled={sending || (activeEndpoint.method !== 'GET' && !jsonValidation.valid)}
             onClick={handleSend}
-            className="w-full inline-flex items-center justify-center gap-gutter-sm min-h-12 px-gutter-lg py-gutter-md rounded bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-lg hover:opacity-90 active:opacity-80 disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-light-primary dark:focus-visible:outline-dark-primary transition-colors duration-100"
+            className="hidden lg:inline-flex w-full items-center justify-center gap-gutter-sm min-h-[48px] px-gutter-lg py-gutter-md rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-lg hover:opacity-90 active:opacity-80 disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-light-primary dark:focus-visible:outline-dark-primary transition-colors duration-100"
           >
             <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
               send
@@ -702,7 +789,11 @@ export const BpjsVclaimExplorer: React.FC<BpjsVclaimExplorerProps> = ({
         </div>
 
         {/* Right Column: Zone 3 Friendly View & Decrypted / Raw JSON Response Card */}
-        <article className="lg:col-span-7 bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-md p-gutter-md flex flex-col gap-gutter-md">
+        <article
+          className={`${
+            mobileSectionTab === 'response' ? 'flex' : 'hidden lg:flex'
+          } lg:col-span-7 bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-md p-gutter-md flex-col gap-gutter-md`}
+        >
           <header className="flex items-center justify-between gap-gutter-sm">
             <div className="flex items-center gap-gutter-xs min-w-0">
               <span
@@ -739,7 +830,7 @@ export const BpjsVclaimExplorer: React.FC<BpjsVclaimExplorerProps> = ({
           <div
             role="tablist"
             aria-label="Response format"
-            className="grid grid-cols-3 gap-gutter-xs p-gutter-xs rounded bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant"
+            className="grid grid-cols-3 gap-gutter-xs p-1 rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant"
           >
             {(
               [
@@ -756,7 +847,7 @@ export const BpjsVclaimExplorer: React.FC<BpjsVclaimExplorerProps> = ({
                   role="tab"
                   aria-selected={selected}
                   onClick={() => setResponseTab(tab.id)}
-                  className={`min-h-9 px-gutter-xs py-1 rounded-sm font-label text-label-sm truncate transition-colors duration-100 ${
+                  className={`min-h-[44px] px-gutter-xs py-1 rounded font-label text-label-sm truncate transition-colors duration-100 ${
                     selected
                       ? 'bg-light-primary-container dark:bg-dark-primary-container text-light-on-primary-container dark:text-dark-on-primary-container'
                       : 'bg-transparent text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface'
@@ -795,7 +886,7 @@ export const BpjsVclaimExplorer: React.FC<BpjsVclaimExplorerProps> = ({
           ) : (
             <div className="flex flex-col gap-gutter-sm">
               {lastResult && (
-                <div className="px-gutter-sm py-gutter-xs rounded bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-mono text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant flex flex-col gap-0.5">
+                <div className="px-gutter-sm py-gutter-xs rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-mono text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant flex flex-col gap-0.5">
                   <span className="break-all text-light-on-surface dark:text-dark-on-surface">
                     {activeEndpoint.method} {lastResult.targetUrl}
                   </span>
@@ -810,6 +901,21 @@ export const BpjsVclaimExplorer: React.FC<BpjsVclaimExplorerProps> = ({
             </div>
           )}
         </article>
+      </div>
+
+      {/* Mobile Thumb-Friendly Sticky Bottom Action */}
+      <div className="lg:hidden sticky bottom-0 z-20 -mx-page-margin px-page-margin py-gutter-md bg-light-surface-container-low/95 dark:bg-dark-surface-container-low/95 backdrop-blur border-t border-light-outline-variant dark:border-dark-outline-variant">
+        <button
+          type="button"
+          disabled={sending || (activeEndpoint.method !== 'GET' && !jsonValidation.valid)}
+          onClick={handleSend}
+          className="w-full inline-flex items-center justify-center gap-gutter-sm min-h-[48px] px-gutter-lg rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-lg hover:opacity-90 active:scale-[0.99] disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-light-primary dark:focus-visible:outline-dark-primary transition-all duration-100"
+        >
+          <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
+            send
+          </span>
+          <span>{sending ? 'Sending & Decrypting...' : 'Send VClaim Request'}</span>
+        </button>
       </div>
 
       {/* Module Selector Sheet */}

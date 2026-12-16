@@ -3,32 +3,65 @@ export const AD_DOMAIN_PATTERNS: RegExp[] = [
   /(^|\.)googlesyndication\.com$/i,
   /(^|\.)googleadservices\.com$/i,
   /(^|\.)adservice\.google\./i,
+  /(^|\.)adtrafficquality\.google$/i,
+  /(^|\.)fundingchoicesmessages\.google\.com$/i,
+  /(^|\.)imasdk\.googleapis\.com$/i,
+  /(^|\.)2mdn\.net$/i,
   /(^|\.)googletagmanager\.com$/i,
   /(^|\.)google-analytics\.com$/i,
   /(^|\.)popads\.net$/i,
   /(^|\.)popcash\.net$/i,
   /(^|\.)propellerads\.com$/i,
+  /(^|\.)propellerclick\.com$/i,
   /(^|\.)propush\.me$/i,
+  /(^|\.)monetag\.com$/i,
+  /(^|\.)alwingulla\.com$/i,
+  /(^|\.)thaudray\.com$/i,
+  /(^|\.)gloaphoo\.com$/i,
+  /(^|\.)dolohen\.com$/i,
+  /(^|\.)galaksion\.com$/i,
+  /(^|\.)evadav\.com$/i,
+  /(^|\.)richads\.com$/i,
   /(^|\.)adsterra\.com$/i,
   /(^|\.)highperformanceformat\.com$/i,
   /(^|\.)effectivegatecpm\.com$/i,
   /(^|\.)exoclick\.com$/i,
+  /(^|\.)exosrv\.com$/i,
+  /(^|\.)magsrv\.com$/i,
   /(^|\.)realsrv\.com$/i,
+  /(^|\.)adtng\.com$/i,
+  /(^|\.)adskeeper\.com$/i,
   /(^|\.)juicyads\.com$/i,
   /(^|\.)trafficjunky\.(net|com)$/i,
+  /(^|\.)trafficstars\.com$/i,
+  /(^|\.)ero-advertising\.com$/i,
   /(^|\.)mgid\.com$/i,
   /(^|\.)taboola\.com$/i,
   /(^|\.)outbrain\.com$/i,
   /(^|\.)adnxs\.com$/i,
+  /(^|\.)adsrvr\.org$/i,
   /(^|\.)criteo\.(com|net)$/i,
   /(^|\.)rubiconproject\.com$/i,
   /(^|\.)pubmatic\.com$/i,
   /(^|\.)openx\.net$/i,
   /(^|\.)onclickalgo\.com$/i,
+  /(^|\.)onclickperformance\.com$/i,
+  /(^|\.)usrpubtrk\.com$/i,
   /(^|\.)betteradsystem\.com$/i,
   /(^|\.)acscdn\.com$/i,
+  /(^|\.)acint\.net$/i,
   /(^|\.)tsyndicate\.com$/i,
   /(^|\.)histats\.com$/i,
+  /(^|\.)amung\.us$/i,
+  /(^|\.)clickadu\.com$/i,
+  /(^|\.)hilltopads\.net$/i,
+  /(^|\.)bidgear\.com$/i,
+  /(^|\.)clksite\.com$/i,
+  /(^|\.)ad-maven\.com$/i,
+  /(^|\.)admaven\.com$/i,
+  /(^|\.)adcash\.com$/i,
+  /(^|\.)scorecardresearch\.com$/i,
+  /(^|\.)quantserve\.com$/i,
   /(^|\.)yandex\.ru$/i,
 ];
 
@@ -37,6 +70,12 @@ export const AD_PATH_PATTERNS: RegExp[] = [
   /\/adserver/i,
   /\/pagead\//i,
   /\/ads\/(banner|pop|vast|vmap)/i,
+  /\/api\/stats\/(ads|atr)/i,
+  /\/youtubei\/v1\/player\/ad_break/i,
+  /\/get_midroll_info/i,
+  /\/ptracking/i,
+  /\/preroll/i,
+  /\/outstream/i,
   /vast\.xml/i,
   /click\.php\?.*zone/i,
 ];
@@ -64,12 +103,72 @@ export const EXTERNAL_INTENT_SCHEMES = [
   'sms:',
 ];
 
+const SECOND_LEVEL_SUFFIXES = new Set([
+  'co.id',
+  'ac.id',
+  'go.id',
+  'or.id',
+  'sch.id',
+  'web.id',
+  'net.id',
+  'my.id',
+  'co.uk',
+  'org.uk',
+  'ac.uk',
+  'com.au',
+  'net.au',
+  'org.au',
+  'co.jp',
+  'ne.jp',
+  'or.jp',
+  'com.sg',
+  'com.my',
+]);
+
+export function getRegistrableDomain(rawUrl: string): string {
+  try {
+    const host = new URL(rawUrl).hostname.toLowerCase().replace(/^www\./, '');
+    const parts = host.split('.');
+    if (parts.length <= 2) return host;
+    const lastTwo = `${parts[parts.length - 2]}.${parts[parts.length - 1]}`;
+    if (SECOND_LEVEL_SUFFIXES.has(lastTwo) && parts.length >= 3) {
+      return `${parts[parts.length - 3]}.${lastTwo}`;
+    }
+    return lastTwo;
+  } catch {
+    return '';
+  }
+}
+
+export function isSameSiteOrTrusted(baseUrl: string, targetUrl: string): boolean {
+  const a = getRegistrableDomain(baseUrl);
+  const b = getRegistrableDomain(targetUrl);
+  if (a && a === b) return true;
+  try {
+    const h = new URL(targetUrl).hostname.toLowerCase();
+    return (
+      h === 'accounts.google.com' ||
+      h === 'www.google.com' ||
+      h === 'youtube.com' ||
+      h.endsWith('.youtube.com')
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function isAdOrTrackerUrl(rawUrl: string): boolean {
   try {
     const u = new URL(rawUrl);
     const host = u.hostname.toLowerCase();
+    const full = `${u.pathname}${u.search}`.toLowerCase();
+    if (
+      host.endsWith('googlevideo.com') &&
+      /[?&](ctier=l|oad=|adformat=)/i.test(full)
+    ) {
+      return true;
+    }
     if (AD_DOMAIN_PATTERNS.some((re) => re.test(host))) return true;
-    const full = `${u.pathname}${u.search}`;
     if (AD_PATH_PATTERNS.some((re) => re.test(full))) return true;
     return false;
   } catch {

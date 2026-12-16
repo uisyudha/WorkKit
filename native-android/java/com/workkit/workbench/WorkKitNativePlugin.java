@@ -1145,6 +1145,7 @@ public class WorkKitNativePlugin extends Plugin {
     public void openEmbeddedBrowser(PluginCall call) {
         String url = call.getString("url", "https://www.google.com");
         boolean adShield = Boolean.TRUE.equals(call.getBoolean("adShield", true));
+        boolean desktopMode = Boolean.TRUE.equals(call.getBoolean("desktopMode", false));
         boolean visible = !Boolean.FALSE.equals(call.getBoolean("visible", true));
         float x = call.getFloat("x", 0f);
         float y = call.getFloat("y", 160f);
@@ -1158,6 +1159,7 @@ public class WorkKitNativePlugin extends Plugin {
             getActivity(),
             url != null ? url.trim() : "https://www.google.com",
             adShield,
+            desktopMode,
             x,
             y,
             width,
@@ -1246,6 +1248,16 @@ public class WorkKitNativePlugin extends Plugin {
     public void setEmbeddedBrowserAdShield(PluginCall call) {
         boolean adShield = Boolean.TRUE.equals(call.getBoolean("adShield", true));
         WorkKitSmartBrowser.setEmbeddedAdShield(adShield);
+        JSObject ret = new JSObject();
+        ret.put("ok", true);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void setEmbeddedDesktopMode(PluginCall call) {
+        boolean desktopMode = Boolean.TRUE.equals(call.getBoolean("desktopMode", false));
+        boolean manual = Boolean.TRUE.equals(call.getBoolean("manual", true));
+        WorkKitSmartBrowser.setEmbeddedDesktopMode(desktopMode, manual);
         JSObject ret = new JSObject();
         ret.put("ok", true);
         call.resolve(ret);

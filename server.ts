@@ -381,27 +381,59 @@ function buildBrowserShieldScript(pageUrl: string, adShieldEnabled: boolean): st
     post('WB_MEDIA_DETECTED', { url: s, mimeType: mime || '', kind: kind, title: document.title || '' });
   };
 
-  // Block popup / wild window.open
+  var REG_DOMAIN = function(u) {
+    try {
+      var h = new URL(u, CFG.pageUrl).hostname.toLowerCase().replace(/^www\\./, '');
+      var p = h.split('.');
+      if (p.length <= 2) return h;
+      var l2 = p[p.length - 2] + '.' + p[p.length - 1];
+      if (/^(co\\.id|ac\\.id|go\\.id|or\\.id|sch\\.id|web\\.id|co\\.uk|com\\.au|co\\.jp)$/.test(l2) && p.length >= 3) {
+        return p[p.length - 3] + '.' + l2;
+      }
+      return l2;
+    } catch (e) { return ''; }
+  };
+  var IS_SAME = function(u) {
+    var a = REG_DOMAIN(CFG.pageUrl), b = REG_DOMAIN(u);
+    return !!a && a === b;
+  };
+
+  // Smart window.open filter: allow same-domain new tab, block ads/app-intents/cross-domain popups
   var origOpen = window.open;
   window.open = function(u) {
-    var intent = checkIntent(u);
+    var raw = String(u || '');
+    var intent = checkIntent(raw);
     if (intent && CFG.adShieldEnabled) {
-      post('WB_BLOCKED_INTENT', { scheme: intent, url: String(u || '') });
+      post('WB_BLOCKED_INTENT', { scheme: intent, url: raw });
       return null;
     }
-    if (CFG.adShieldEnabled) {
-      post('WB_BLOCKED_POPUP', { url: String(u || '') });
+    try {
+      var abs = new URL(raw, document.baseURI || CFG.pageUrl).toString();
+      if (isAdUrl(abs)) {
+        post('WB_BLOCKED_POPUP', { url: abs, canAllow: false });
+        return null;
+      }
+      if (!CFG.adShieldEnabled || IS_SAME(abs)) {
+        post('WB_OPEN_NEW_TAB', { url: abs });
+        return null;
+      }
+      post('WB_BLOCKED_POPUP', { url: abs, canAllow: true });
       return null;
+    } catch (e) {
+      if (CFG.adShieldEnabled) {
+        post('WB_BLOCKED_POPUP', { url: raw, canAllow: false });
+        return null;
+      }
     }
     return origOpen ? origOpen.apply(window, arguments) : null;
   };
 
-  // Block wild target="_blank" & intent:// links on click
+  // Smart link & target="_blank" click guard
   document.addEventListener('click', function(ev) {
     var el = ev.target && ev.target.closest ? ev.target.closest('a, button, [data-href]') : null;
     if (!el) return;
     var href = el.getAttribute('href') || el.getAttribute('data-href') || '';
-    if (!href) return;
+    if (!href || href.charAt(0) === '#') return;
     var intent = checkIntent(href);
     if (intent && CFG.adShieldEnabled) {
       ev.preventDefault();
@@ -418,9 +450,26 @@ function buildBrowserShieldScript(pageUrl: string, adShieldEnabled: boolean): st
           post('WB_BLOCKED_AD', { url: resolved });
           return;
         }
-        if (el.getAttribute('target') === '_blank' && CFG.adShieldEnabled) {
+        if (CFG.adShieldEnabled) {
+          var cs = getComputedStyle(el);
+          var r = el.getBoundingClientRect();
+          var isTrap = (parseFloat(cs.opacity || '1') < 0.08) || (r.width * r.height > window.innerWidth * window.innerHeight * 0.45 && !(el.textContent || '').trim());
+          if (isTrap && !IS_SAME(resolved)) {
+            ev.preventDefault();
+            ev.stopImmediatePropagation();
+            el.remove();
+            post('WB_BLOCKED_POPUP', { url: resolved, canAllow: false });
+            return;
+          }
+        }
+        if (el.getAttribute('target') === '_blank') {
           ev.preventDefault();
-          post('WB_NAVIGATE', { url: resolved });
+          ev.stopImmediatePropagation();
+          if (!CFG.adShieldEnabled || IS_SAME(resolved)) {
+            post('WB_OPEN_NEW_TAB', { url: resolved });
+          } else {
+            post('WB_NAVIGATE', { url: resolved });
+          }
           return;
         }
         if (/^https?:/i.test(resolved)) {
@@ -567,11 +616,6 @@ function rewriteHtmlForBrowser(
     }
   });
 
-  // Neutralize target="_blank" to avoid popups when AdShield is active
-  if (adShieldEnabled) {
-    out = out.replace(/\btarget\s*=\s*["']_blank["']/gi, 'target="_self"');
-  }
-
   const baseTag = `<base href="${baseUrl.replace(/"/g, '&quot;')}">`;
   const shieldScript = buildBrowserShieldScript(baseUrl, adShieldEnabled);
 
@@ -587,6 +631,7 @@ function rewriteHtmlForBrowser(
 app.get('/api/browser/fetch', async (req, res) => {
   const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
   const adShieldEnabled = req.query.adShield !== '0';
+  const desktopMode = req.query.desktopMode === '1';
 
   if (!rawUrl) {
     return res.status(400).send('URL is required');
@@ -610,10 +655,13 @@ app.get('/api/browser/fetch', async (req, res) => {
   }
 
   try {
+    const ua = desktopMode
+      ? 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36'
+      : 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36';
+
     const { response: upstream, finalUrl } = await fetchWithSafeRedirects(rawUrl, {
       headers: {
-        'User-Agent':
-          'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36',
+        'User-Agent': ua,
         Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
         'Accept-Language': 'id-ID,id;q=0.9,en-US;q=0.8,en;q=0.7',
       },

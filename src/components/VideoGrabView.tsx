@@ -12,6 +12,8 @@ import {
 
 interface VideoGrabViewProps {
   onBack: () => void;
+  isDark?: boolean;
+  onToggleTheme?: () => void;
   settings: WorkKitSettings;
   queue: VideoGrabItem[];
   setQueue: React.Dispatch<React.SetStateAction<VideoGrabItem[]>>;
@@ -96,6 +98,8 @@ function formatOptionSize(opt: NativeFormatOption): string {
 
 export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
   onBack,
+  isDark,
+  onToggleTheme,
   settings,
   queue,
   setQueue,
@@ -696,32 +700,37 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
   const durationBadge = formatDurationBadge(inspected?.durationSec);
 
   return (
-    <div className="min-h-screen max-w-[420px] mx-auto flex flex-col bg-light-surface dark:bg-dark-surface sm:border-x sm:border-light-outline-variant/60 dark:sm:border-dark-outline-variant/60 transition-colors duration-200">
+    <div className="min-h-screen w-full max-w-[430px] mx-auto flex flex-col bg-light-surface dark:bg-dark-surface sm:border-x sm:border-light-outline-variant/60 dark:sm:border-dark-outline-variant/60 transition-colors duration-200">
       <TopBar
         title="VideoGrab"
         onBack={onBack}
+        isDark={isDark}
+        onToggleTheme={onToggleTheme}
         rightSlot={
-          <span className="font-mono text-mono-sm text-light-primary dark:text-dark-primary">
-            {nativeYtDlpReady ? 'YT-DLP ON-DEVICE' : 'YT / MP4'}
+          <span className="px-gutter-sm py-1 rounded-full bg-light-secondary-container dark:bg-dark-secondary-container text-light-on-secondary-container dark:text-dark-on-secondary-container font-label text-label-sm whitespace-nowrap">
+            {nativeYtDlpReady ? 'YT-DLP' : 'MP4 / MP3'}
           </span>
         }
       />
 
-      <main className="flex-1 px-page-margin py-gutter-lg flex flex-col gap-gutter-lg">
-        {/* Zone 1: URL Input + Inspect Action */}
+      <main className="flex-1 px-page-margin py-gutter-lg flex flex-col gap-gutter-lg pb-6">
+        {/* Step 1: URL Input + Inspect Action */}
         <section aria-label="Source URL" className="flex flex-col gap-gutter-sm">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-gutter-sm">
             <label
               className="font-label text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant"
               htmlFor="media-url-input"
             >
-              Media URL
+              1. Tautan Video
             </label>
+            <span className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+              YouTube / Tautan Langsung
+            </span>
           </div>
 
-          <div className="flex items-center gap-gutter-xs min-h-[48px] pl-gutter-md pr-gutter-xs rounded bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant focus-within:border-light-primary dark:focus-within:border-dark-primary focus-within:ring-1 focus-within:ring-light-primary dark:focus-within:ring-dark-primary">
+          <div className="flex items-center gap-gutter-xs min-h-[48px] pl-gutter-md pr-1 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant focus-within:border-light-primary dark:focus-within:border-dark-primary focus-within:ring-1 focus-within:ring-light-primary dark:focus-within:ring-dark-primary">
             <span
-              className="material-symbols-outlined text-[18px] text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0"
+              className="material-symbols-outlined text-[20px] text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0"
               aria-hidden="true"
             >
               link
@@ -741,7 +750,7 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
                 }
               }}
               placeholder="Paste video or YouTube URL..."
-              className="w-full bg-transparent border-0 p-0 font-mono text-mono-md text-light-on-surface dark:text-dark-on-surface placeholder:text-light-on-surface-variant dark:placeholder:text-dark-on-surface-variant focus:ring-0 focus:outline-none"
+              className="w-full min-w-0 bg-transparent border-0 p-0 font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface placeholder:text-light-on-surface-variant dark:placeholder:text-dark-on-surface-variant focus:ring-0 focus:outline-none"
             />
             {urlInput && (
               <button
@@ -753,7 +762,7 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
                   inputRef.current?.focus();
                 }}
                 aria-label="Clear URL"
-                className="inline-flex items-center justify-center w-7 h-7 rounded-sm text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface shrink-0"
+                className="inline-flex items-center justify-center w-9 h-9 rounded-md text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface shrink-0"
               >
                 <span className="material-symbols-outlined text-[16px]">close</span>
               </button>
@@ -762,7 +771,7 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
               type="button"
               onClick={handlePaste}
               aria-label="Paste URL from clipboard"
-              className="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-sm bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-primary dark:text-dark-primary font-label text-label-sm hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high shrink-0 transition-colors duration-100"
+              className="inline-flex items-center gap-1 min-h-[40px] px-gutter-md rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-primary dark:text-dark-primary font-label text-label-sm hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high shrink-0 transition-colors duration-100"
             >
               <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
                 content_paste
@@ -775,7 +784,7 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
             type="button"
             disabled={!urlInput.trim() || inspecting}
             onClick={() => void handleInspect()}
-            className="w-full inline-flex items-center justify-center gap-gutter-xs min-h-[42px] px-gutter-md py-gutter-xs rounded bg-light-secondary-container dark:bg-dark-secondary-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-secondary-container dark:text-dark-on-secondary-container font-label text-label-lg hover:opacity-90 disabled:opacity-40 transition-colors duration-100"
+            className="w-full inline-flex items-center justify-center gap-gutter-xs min-h-[44px] px-gutter-md py-gutter-xs rounded-md bg-light-secondary-container dark:bg-dark-secondary-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-secondary-container dark:text-dark-on-secondary-container font-label text-label-lg hover:opacity-90 active:scale-[0.99] disabled:opacity-40 transition-all duration-100"
           >
             <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
               {inspecting ? 'hourglass_top' : 'manage_search'}
@@ -791,10 +800,10 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
 
           {notice && (
             <p
-              className={`font-mono text-mono-sm text-pretty ${
+              className={`rounded-md px-gutter-md py-gutter-sm font-mono text-mono-sm text-pretty ${
                 notice.tone === 'error'
-                  ? 'text-light-error dark:text-dark-error'
-                  : 'text-light-warning dark:text-dark-warning'
+                  ? 'bg-light-error-container dark:bg-dark-error-container text-light-on-error-container dark:text-dark-on-error-container'
+                  : 'bg-light-warning-container dark:bg-dark-warning-container text-light-on-warning-container dark:text-dark-on-warning-container'
               }`}
             >
               {notice.text}
@@ -802,40 +811,49 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
           )}
         </section>
 
-        {/* Zone 2: Discovered Media Info + Quality & File Size Picker */}
+        {/* Step 2: Discovered Media Info + Format & Quality Picker */}
         {inspected ? (
-          <section aria-label="Available formats and sizes" className="flex flex-col gap-gutter-md">
-            <article className="bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-md p-gutter-md flex flex-col gap-gutter-xs">
-              <div className="flex items-start justify-between gap-gutter-sm">
+          <section aria-label="Available formats and sizes" className="flex flex-col gap-gutter-lg">
+            {/* Proportional Inspected Media Card */}
+            <article className="bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-md p-gutter-md flex items-center gap-gutter-md">
+              <div className="w-16 h-14 rounded-md bg-light-primary-container dark:bg-dark-secondary-container border border-light-outline-variant dark:border-dark-outline-variant flex items-center justify-center text-light-primary dark:text-dark-primary shrink-0">
+                <span className="material-symbols-outlined text-[24px]" aria-hidden="true">
+                  {inspected.sourceType === 'youtube' ? 'smart_display' : 'movie'}
+                </span>
+              </div>
+              <div className="flex flex-col gap-1 min-w-0 flex-1">
                 <h2 className="font-title text-title-md text-light-on-surface dark:text-dark-on-surface line-clamp-2">
                   {inspected.title}
                 </h2>
-                {durationBadge && (
-                  <span className="px-gutter-xs py-0.5 rounded bg-light-surface-container dark:bg-dark-surface-container font-mono text-mono-sm text-light-primary dark:text-dark-primary tabular-nums shrink-0">
-                    {durationBadge}
-                  </span>
-                )}
+                <div className="flex items-center gap-gutter-xs text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant min-w-0">
+                  <span className="truncate">{inspected.author}</span>
+                  {durationBadge && (
+                    <>
+                      <span aria-hidden="true">•</span>
+                      <span className="font-mono text-mono-sm text-light-primary dark:text-dark-primary tabular-nums shrink-0">
+                        {durationBadge}
+                      </span>
+                    </>
+                  )}
+                </div>
               </div>
-              <span className="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">
-                {inspected.author}
-              </span>
             </article>
 
-            <div className="flex flex-col gap-gutter-xs">
+            <div className="flex flex-col gap-gutter-sm">
               <span className="font-label text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                Format
+                2. Format Keluaran
               </span>
               <div
                 role="tablist"
                 aria-label="Format selector"
-                className="grid grid-cols-2 gap-gutter-xs p-gutter-xs rounded bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant"
+                className="grid grid-cols-2 gap-gutter-xs p-1 rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant"
               >
                 <button
                   type="button"
                   role="tab"
                   aria-selected={formatTab === 'mp4'}
                   onClick={() => handleFormatSwitch('mp4')}
-                  className={`min-h-[38px] px-gutter-sm py-gutter-xs rounded-sm font-label text-label-lg transition-colors duration-100 ${
+                  className={`min-h-[44px] px-gutter-sm rounded font-label text-label-lg transition-colors duration-100 ${
                     formatTab === 'mp4'
                       ? 'bg-light-primary-container dark:bg-dark-primary-container text-light-on-primary-container dark:text-dark-on-primary-container'
                       : 'bg-transparent text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface'
@@ -848,7 +866,7 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
                   role="tab"
                   aria-selected={formatTab === 'mp3'}
                   onClick={() => handleFormatSwitch('mp3')}
-                  className={`min-h-[38px] px-gutter-sm py-gutter-xs rounded-sm font-label text-label-lg transition-colors duration-100 ${
+                  className={`min-h-[44px] px-gutter-sm rounded font-label text-label-lg transition-colors duration-100 ${
                     formatTab === 'mp3'
                       ? 'bg-light-primary-container dark:bg-dark-primary-container text-light-on-primary-container dark:text-dark-on-primary-container'
                       : 'bg-transparent text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface'
@@ -865,7 +883,7 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
                 role="switch"
                 aria-checked={convertToMp3}
                 onClick={() => setConvertToMp3((v) => !v)}
-                className={`w-full flex items-center justify-between gap-gutter-sm px-gutter-md py-gutter-sm rounded border text-left transition-colors duration-100 ${
+                className={`w-full flex items-center justify-between gap-gutter-sm min-h-[48px] px-gutter-md py-gutter-sm rounded-md border text-left transition-colors duration-100 ${
                   convertToMp3
                     ? 'bg-light-secondary-container dark:bg-dark-secondary-container border-light-primary dark:border-dark-primary'
                     : 'bg-light-surface-container-low dark:bg-dark-surface-container-low border-light-outline-variant dark:border-dark-outline-variant'
@@ -873,7 +891,7 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
               >
                 <div className="flex items-center gap-gutter-sm min-w-0">
                   <span
-                    className={`material-symbols-outlined text-[18px] shrink-0 ${
+                    className={`material-symbols-outlined text-[20px] shrink-0 ${
                       convertToMp3
                         ? 'text-light-primary dark:text-dark-primary'
                         : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
@@ -893,15 +911,15 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
                     </span>
                   </div>
                 </div>
-                <span className="font-mono text-mono-sm text-light-primary dark:text-dark-primary shrink-0">
+                <span className="px-gutter-sm py-0.5 rounded-full bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-sm text-light-primary dark:text-dark-primary shrink-0">
                   {convertToMp3 ? 'MP3 ON' : 'ASLI'}
                 </span>
               </button>
             )}
 
-            <div className="flex flex-col gap-gutter-xs">
+            <div className="flex flex-col gap-gutter-sm">
               <span className="font-label text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                Pilih Kualitas &amp; Ukuran File
+                Kualitas &amp; Ukuran File
               </span>
               <div className="flex flex-col gap-gutter-xs" role="radiogroup" aria-label="Available qualities">
                 {filteredFormats.map((opt) => {
@@ -913,15 +931,15 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
                       role="radio"
                       aria-checked={checked}
                       onClick={() => setSelectedFormatId(opt.id)}
-                      className={`w-full flex items-center justify-between gap-gutter-sm px-gutter-md py-gutter-sm rounded border text-left transition-colors duration-100 ${
+                      className={`w-full flex items-center justify-between gap-gutter-sm min-h-[48px] px-gutter-md py-gutter-sm rounded-md border text-left transition-colors duration-100 ${
                         checked
                           ? 'bg-light-secondary-container dark:bg-dark-secondary-container border-light-primary dark:border-dark-primary text-light-on-surface dark:text-dark-on-surface'
-                          : 'bg-light-surface-container-low dark:bg-dark-surface-container-low border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface'
+                          : 'bg-light-surface-container-low dark:bg-dark-surface-container-low border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant hover:border-light-primary dark:hover:border-dark-primary hover:text-light-on-surface dark:hover:text-dark-on-surface'
                       }`}
                     >
                       <div className="flex items-center gap-gutter-sm min-w-0">
                         <span
-                          className={`material-symbols-outlined text-[18px] shrink-0 ${
+                          className={`material-symbols-outlined text-[20px] shrink-0 ${
                             checked
                               ? 'text-light-primary dark:text-dark-primary'
                               : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
@@ -940,7 +958,7 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
                           </span>
                         </div>
                       </div>
-                      <span className="font-mono text-mono-sm text-light-primary dark:text-dark-primary tabular-nums shrink-0">
+                      <span className="px-gutter-sm py-0.5 rounded-full bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-sm text-light-primary dark:text-dark-primary tabular-nums shrink-0">
                         {formatOptionSize(opt)}
                       </span>
                     </button>
@@ -952,10 +970,10 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
         ) : (
           <section
             aria-label="Inspection prompt"
-            className="bg-light-surface-container-low dark:bg-dark-surface-container-low border border-dashed border-light-outline-variant dark:border-dark-outline-variant rounded-md p-gutter-lg flex flex-col items-center justify-center text-center gap-gutter-xs"
+            className="bg-light-surface-container-low dark:bg-dark-surface-container-low border border-dashed border-light-outline-variant dark:border-dark-outline-variant rounded-md p-gutter-xl flex flex-col items-center justify-center text-center gap-gutter-xs"
           >
             <span
-              className="material-symbols-outlined text-[24px] text-light-primary dark:text-dark-primary"
+              className="material-symbols-outlined text-[26px] text-light-primary dark:text-dark-primary"
               aria-hidden="true"
             >
               {inspecting ? 'downloading' : 'tune'}
@@ -968,35 +986,13 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
           </section>
         )}
 
-        {/* Zone 3: Primary Download Action & Progress Card */}
-        <section aria-label="Download action and progress" className="flex flex-col gap-gutter-lg mt-auto">
-          <button
-            type="button"
-            disabled={!inspected || !selectedOption || inspecting || submitting}
-            onClick={handleDownload}
-            className="w-full inline-flex items-center justify-center gap-gutter-sm min-h-[48px] px-gutter-lg py-gutter-md rounded bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-lg hover:opacity-90 active:opacity-80 disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-light-primary dark:focus-visible:outline-dark-primary transition-colors duration-100"
-          >
-            <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
-              download
-            </span>
-            <span>
-              {submitting
-                ? 'Memulai download...'
-                : selectedOption
-                  ? `Download ${
-                      nativeAvailable && selectedOption.mode === 'mp3' && convertToMp3
-                        ? 'MP3'
-                        : selectedOption.label
-                    } (${formatOptionSize(selectedOption)})`
-                  : 'Pilih Kualitas untuk Download'}
-            </span>
-          </button>
-
+        {/* Progress Card */}
+        <section aria-label="Progres unduhan" className="mt-auto">
           <article className="bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-md p-gutter-lg flex flex-col gap-gutter-md">
             <header className="flex items-center justify-between gap-gutter-sm">
               <div className="flex items-center gap-gutter-sm min-w-0">
                 <span
-                  className={`material-symbols-outlined text-[18px] shrink-0 ${
+                  className={`material-symbols-outlined text-[20px] shrink-0 ${
                     latestItem?.status === 'failed'
                       ? 'text-light-error dark:text-dark-error'
                       : latestItem?.status === 'success'
@@ -1029,7 +1025,7 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
             </header>
 
             <div
-              className="w-full h-2 rounded-full bg-light-surface-container-high dark:bg-dark-surface-container-high overflow-hidden"
+              className="w-full h-2.5 rounded-full bg-light-surface-container-high dark:bg-dark-surface-container-high overflow-hidden"
               role="progressbar"
               aria-valuenow={latestItem ? latestItem.progress : 0}
               aria-valuemin={0}
@@ -1063,7 +1059,7 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
                   <button
                     type="button"
                     onClick={onOpenDownloadManager}
-                    className="font-label text-label-sm text-light-primary dark:text-dark-primary hover:underline whitespace-nowrap"
+                    className="min-h-[36px] px-2 rounded font-label text-label-sm text-light-primary dark:text-dark-primary hover:underline whitespace-nowrap"
                   >
                     Download Manager
                   </button>
@@ -1072,9 +1068,9 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
                   <button
                     type="button"
                     onClick={() => onCancelTask(latestItem.id)}
-                    className="inline-flex items-center gap-1 px-gutter-sm py-1 rounded bg-light-error-container dark:bg-dark-error-container text-light-on-error-container dark:text-dark-on-error-container font-label text-label-sm hover:opacity-90 shrink-0"
+                    className="inline-flex items-center gap-1 min-h-[36px] px-gutter-sm rounded-md bg-light-error-container dark:bg-dark-error-container text-light-on-error-container dark:text-dark-on-error-container font-label text-label-sm hover:opacity-90 shrink-0"
                   >
-                    <span className="material-symbols-outlined text-[14px]" aria-hidden="true">
+                    <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
                       cancel
                     </span>
                     <span>Batalkan</span>
@@ -1085,7 +1081,7 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
                     download={latestItem.filename}
                     target={latestItem.downloadUrl.startsWith('http') ? '_blank' : undefined}
                     rel="noopener noreferrer"
-                    className="font-label text-label-sm text-light-primary dark:text-dark-primary hover:underline shrink-0"
+                    className="min-h-[36px] inline-flex items-center px-2 rounded font-label text-label-sm text-light-primary dark:text-dark-primary hover:underline shrink-0"
                   >
                     Save File
                   </a>
@@ -1099,6 +1095,31 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
           </article>
         </section>
       </main>
+
+      {/* Thumb-Friendly Sticky Bottom Action */}
+      <div className="sticky bottom-0 z-20 px-page-margin py-gutter-md bg-light-surface-container-low/95 dark:bg-dark-surface-container-low/95 backdrop-blur border-t border-light-outline-variant dark:border-dark-outline-variant shrink-0">
+        <button
+          type="button"
+          disabled={!inspected || !selectedOption || inspecting || submitting}
+          onClick={handleDownload}
+          className="w-full inline-flex items-center justify-center gap-gutter-sm min-h-[48px] px-gutter-lg rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-lg hover:opacity-90 active:scale-[0.99] disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-light-primary dark:focus-visible:outline-dark-primary transition-all duration-100"
+        >
+          <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
+            download
+          </span>
+          <span className="truncate">
+            {submitting
+              ? 'Memulai download...'
+              : selectedOption
+                ? `Download ${
+                    nativeAvailable && selectedOption.mode === 'mp3' && convertToMp3
+                      ? 'MP3'
+                      : selectedOption.label
+                  } (${formatOptionSize(selectedOption)})`
+                : 'Pilih Kualitas untuk Download'}
+          </span>
+        </button>
+      </div>
     </div>
   );
 };

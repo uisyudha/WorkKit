@@ -4,42 +4,55 @@ WorkKit (ditampilkan sebagai **WorkBench** di antarmuka aplikasi) adalah aplikas
 
 ## Modul Utama
 
-1. **VideoGrab** — Inspeksi tautan media, pemilihan resolusi/format (MP4 / MP3), antrean unduhan, dan dukungan ekstraksi on-device (`yt-dlp` via Chaquopy pada Android APK).
+1. **VideoGrab** — Inspeksi tautan media, pemilihan resolusi/format (`MP4` / `MP3`), antrean unduhan paralel, dan dukungan ekstraksi on-device (`yt-dlp` via Chaquopy pada Android APK).
 2. **Video Compressor** — Kompresi video lokal dengan pilihan resolusi (`Original`, `720p`, `480p`, `360p`), preset target ukuran berbasis durasi (`Balanced ~50%`, `Small ~33%`, `Max ~20%`, `Custom MB`), pilihan codec `H.265 (HEVC)` / `H.264`, serta estimasi ukuran output.
-3. **Video Editor** — Timeline terpadu untuk melakukan trim per klip, duplikasi segmen, pengurutan ulang, dan merge menjadi satu file MP4.
-4. **SATUSEHAT & BPJS API Explorer** — Eksplorasi penuh **193 endpoint SATUSEHAT FHIR R4** (35 resource/grup) dari Postman Collection resmi serta endpoint **BPJS Kesehatan VClaim** dan **Custom Endpoint**.
+3. **Video Editor** — Timeline horizontal multi-klip terpadu untuk melakukan trim per klip (dengan *Precision Frame Scrubber*), duplikasi segmen, pengurutan ulang, kontrol resolusi (`Original` tertinggi / preset / `Custom`), target ukuran/bitrate, dan export MP4.
+4. **Smart Browser** — Peramban pintar tersemat (`WorkKitSmartBrowser` WebView di Android) dengan **AdShield** & bottom sheet diagnostik, strip chip pintasan (`BOOKMARKS`, `Desktop`/`Mobile`, `PiP`), pemutaran audio latar belakang, dan **Video Sniffer** yang terhubung langsung ke Download Manager.
+5. **Download Manager** — Manajer unduhan multi-thread HTTP Range (`IndexedDB` pause/resume), dukungan Magnet URI & file `.torrent`, serta antrean terpadu dengan VideoGrab dan Smart Browser.
+6. **SATUSEHAT & BPJS API Explorer** — Eksplorasi penuh **193 endpoint SATUSEHAT FHIR R4** (35 resource/grup) dari Postman Collection resmi, **87 endpoint BPJS Kesehatan VClaim (FKRTL)** dalam 8 modul dengan auto-signature `HMAC-SHA256` & dekripsi `AES-256-CBC + LZString`, serta **Custom Endpoint**.
 
-## Fitur Unggulan SATUSEHAT API Explorer
+## Antarmuka & Fitur Unggulan
 
-- **Katalog Postman Lengkap**: Data diekstrak ke `src/data/satusehatCatalog.json` (~306 KB) dan contoh respon resmi ke `public/data/satusehatExamples.json` (dimuat secara *lazy*).
-- **Input Parameter Dipermudah**: Pemisahan otomatis prefix sistem `identifier` (`NIK`, `NIK Ibu`, `Passport`, `IHS`), toggle `Female | Male` untuk `gender`, date picker untuk tanggal, checkbox aktif/nonaktif per query param, variabel sesi persisten (`{{Org_id}}`, `{{Patient_id}}`, `{{Encounter_uuid}}`, dll.), serta **Form Cepat** untuk payload `POST`/`PUT`/`PATCH`.
-- **Dual-Mode Response Viewer**:
-  - **Friendly View**: Ringkasan visual FHIR R4 (`Bundle`, Resource tunggal, `OperationOutcome`, `OAuth2 Token`) lengkap dengan tombol **Pakai ID** untuk chaining antar request.
-  - **Pretty JSON**: Penampil JSON terformat dengan *syntax highlighting*, nomor baris, pencarian baris, *word wrap*, salin ke clipboard, dan unduh `.json`.
-- **Production & Staging Terpisah (`Prod` Default)**: Konfigurasi `Base URL`, `Auth URL`, `Organization ID`, `Client ID`, `Client Secret`, dan auto-refresh OAuth2 Bearer token per environment dengan **Production** sebagai bawaan, pembersihan input otomatis saat simpan, diagnostik error `401`, serta eksekusi langsung bebas CORS di Android APK via native bridge `WorkKitNativePlugin.httpRequest`.
+- **Sistem Desain Google Stitch (*WorkKit Tactical Utility*)**: Mode Terang (*default*) dengan toggle Mode Gelap konsisten di seluruh `TopBar`, navigasi responsif ponsel (`360px–430px`) dengan target sentuh minimal `44×44px` & bilah aksi lengket, serta perluasan layout 2 kolom di desktop untuk API Explorer & Video Editor.
+- **Katalog Postman SATUSEHAT & VClaim Lengkap**: Data diekstrak ke `src/data/satusehatCatalog.json` (~306 KB), `src/data/bpjsVclaimCatalog.ts` (8 modul / 87 endpoint), dan contoh respon resmi ke `public/data/satusehatExamples.json` (dimuat secara *lazy*).
+- **Input Parameter & Workspace 4 Tab Mobile**: Pemisahan otomatis prefix sistem `identifier` (`NIK`, `NIK Ibu`, `Passport`, `IHS`), toggle `Female | Male` untuk `gender`, date picker untuk tanggal, variabel sesi persisten (`{{Org_id}}`, `{{Patient_id}}`, `{{Encounter_uuid}}`, dll.), **Form Cepat** untuk payload `POST`/`PUT`/`PATCH`, serta workspace 4 tab ponsel (`Params | Headers | Body | Response`).
+- **Dual/Tri-Mode Response Viewer**:
+  - **Friendly View**: Ringkasan visual FHIR R4 (`Bundle`, Resource tunggal, `OperationOutcome`, `OAuth2 Token`) lengkap dengan tombol **Pakai ID**, serta kartu ringkasan peserta/SEP/rujukan/list untuk BPJS VClaim.
+  - **Decrypted / Pretty JSON / Raw Response**: Penampil JSON terformat dengan *syntax highlighting*, nomor baris, pencarian baris, *word wrap*, salin ke clipboard, dan unduh `.json`.
+- **Production & Staging/Dev Terpisah (`Prod` Default)**: Konfigurasi `Base URL`, `Auth URL`, `Organization ID`, `Client ID`, `Client Secret`, serta kredensial VClaim per environment dengan **Production** sebagai bawaan dan eksekusi bebas CORS di Android APK via `WorkKitNativePlugin.httpRequest`.
 
 ## Build Android APK (CI/CD)
 
 Workflow `.github/workflows/build-apk.yml` membangun APK secara otomatis dengan:
 - `versionCode` monotonik & `versionName` (`<package.json version>+<run_number>`) via `.github/scripts/patch-android-gradle.mjs`.
-- Keystore penandatangan persisten (`.github/signing/debug.keystore` + fallback cache `actions/cache@v4` atau secret `ANDROID_KEYSTORE_BASE64`) serta *rebase retry* saat commit agar pembaruan APK di perangkat Android selalu berhasil tanpa konflik tanda tangan.
+- Keystore penandatangan persisten (disimpan/dipulihkan via `actions/cache@v4` atau secret `ANDROID_KEYSTORE_BASE64`) serta *rebase retry* saat commit agar pembaruan APK di perangkat Android selalu berhasil tanpa konflik tanda tangan.
 - Tag rilis `latest` yang selalu dipindahkan ke commit rilis terbaru.
 
 ## Struktur Proyek
 
 ```text
-├── server.ts                          # Express server + Vite middleware + /api/videograb/* & /api/health/* proxy
+├── server.ts                          # Express server + Vite middleware + /api/videograb/*, /api/downloads/* & /api/health/* proxy
+├── PRD.md / DESIGN.md / CHANGELOG.md  # Dokumentasi produk, sistem desain Stitch, dan riwayat perubahan
 ├── src/
 │   ├── App.tsx                        # Root state, navigasi history/back/swipe, manajemen tema & log
-│   ├── types.ts & src/types/          # Definisi tipe WorkKit & katalog SATUSEHAT
-│   ├── data/satusehatCatalog.json     # Katalog 193 operasi Postman SATUSEHAT FHIR R4
-│   ├── utils/                         # Helper media, native bridge Capacitor, & localStorage
+│   ├── index.css                      # Token warna Light/Dark Stitch, tipografi, & utilitas no-scrollbar
+│   ├── types.ts & src/types/          # Definisi tipe WorkKit, katalog SATUSEHAT, & BPJS VClaim
+│   ├── data/                          # Katalog Postman SATUSEHAT (193) & BPJS VClaim (87)
+│   ├── utils/                         # Helper media, adShield, downloadEngine, torrentParser, nativeBridge, & storage
 │   └── components/
-│       ├── DashboardGrid.tsx          # Home WorkBench (Tools, Queue, Logs)
+│       ├── TopBar.tsx                 # Header sticky 56px dengan navigasi kembali & toggle tema Terang/Gelap
+│       ├── DashboardGrid.tsx          # Home WorkBench terkelompok (Tools, Queue, Logs)
 │       ├── HealthApiView.tsx          # Shell API Explorer (SATUSEHAT, BPJS, Custom) & eksekusi OAuth2/Proxy
-│       ├── SatuSehatExplorer.tsx      # Explorer Postman SATUSEHAT + parameter helpers + body quick form
+│       ├── SatuSehatExplorer.tsx      # Explorer Postman SATUSEHAT + 4-tab mobile workspace + quick form
+│       ├── FhirResourceSheet.tsx      # Bottom sheet pencari 35 resource FHIR R4
 │       ├── FhirFriendlyViewer.tsx     # Parser ringkasan user-friendly FHIR R4
+│       ├── BpjsVclaimExplorer.tsx     # Explorer BPJS VClaim FKRTL (8 modul, 87 endpoint, HMAC & AES+LZ)
+│       ├── BpjsVclaimSheet.tsx        # Bottom sheet pencari modul & endpoint BPJS VClaim
+│       ├── BpjsFriendlyViewer.tsx     # Parser ringkasan user-friendly response BPJS VClaim
 │       ├── JsonPrettyViewer.tsx       # Syntax-highlighted Pretty JSON viewer
+│       ├── SmartBrowserView.tsx       # Smart Browser + AdShield bottom sheet + Video Sniffer
+│       ├── YouTubeMiniPlayer.tsx      # Mini player PiP pemutar latar belakang
+│       ├── DownloadManagerView.tsx    # Manajer unduhan HTTP multi-thread & Torrent
 │       ├── SettingsModal.tsx          # Pengaturan direktori output & kredensial BPJS/SATUSEHAT
 │       ├── VideoGrabView.tsx          # Modul VideoGrab
 │       ├── CompressorView.tsx         # Modul Video Compressor

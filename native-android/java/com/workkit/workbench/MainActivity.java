@@ -5,6 +5,8 @@ import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Rational;
 import android.webkit.WebView;
 import com.getcapacitor.BridgeActivity;
@@ -18,7 +20,10 @@ public class MainActivity extends BridgeActivity {
     public static volatile MainActivity currentInstance = null;
     public static volatile boolean keepWebViewActiveInBackground = false;
     public static volatile boolean autoEnterPipOnLeave = false;
+    public static volatile boolean isActivityInBackground = false;
+    public static volatile long lastBackgroundAtMs = 0L;
     private static volatile PipStateListener pipStateListener = null;
+    private final Handler lifecycleHandler = new Handler(Looper.getMainLooper());
 
     public static void setPipStateListener(PipStateListener listener) {
         pipStateListener = listener;
@@ -29,6 +34,21 @@ public class MainActivity extends BridgeActivity {
         currentInstance = this;
         registerPlugin(WorkKitNativePlugin.class);
         super.onCreate(savedInstanceState);
+    }
+
+    @Override
+    public void onStart() {
+        isActivityInBackground = false;
+        super.onStart();
+    }
+
+    @Override
+    public void onResume() {
+        isActivityInBackground = false;
+        super.onResume();
+        if (keepWebViewActiveInBackground || WorkKitSmartBrowser.shouldKeepBackgroundPlayback()) {
+            keepWebViewTimersAliveIfNeeded();
+        }
     }
 
     @Override
@@ -106,14 +126,28 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onPause() {
+        isActivityInBackground = true;
+        lastBackgroundAtMs = System.currentTimeMillis();
         super.onPause();
-        keepWebViewTimersAliveIfNeeded();
+        scheduleBackgroundKeepAliveBurst();
     }
 
     @Override
     public void onStop() {
+        isActivityInBackground = true;
+        lastBackgroundAtMs = System.currentTimeMillis();
         super.onStop();
+        scheduleBackgroundKeepAliveBurst();
+    }
+
+    private void scheduleBackgroundKeepAliveBurst() {
         keepWebViewTimersAliveIfNeeded();
+        if (!keepWebViewActiveInBackground && !WorkKitSmartBrowser.shouldKeepBackgroundPlayback()) {
+            return;
+        }
+        lifecycleHandler.postDelayed(this::keepWebViewTimersAliveIfNeeded, 80L);
+        lifecycleHandler.postDelayed(this::keepWebViewTimersAliveIfNeeded, 260L);
+        lifecycleHandler.postDelayed(() -> WorkKitSmartBrowser.enforceBackgroundPlaybackGuard(), 350L);
     }
 
     private void keepWebViewTimersAliveIfNeeded() {
@@ -124,7 +158,7 @@ public class MainActivity extends BridgeActivity {
             } catch (Throwable ignored) {
             }
         }
-        if (!keepWebViewActiveInBackground && !inPip) {
+        if (!keepWebViewActiveInBackground && !WorkKitSmartBrowser.shouldKeepBackgroundPlayback() && !inPip) {
             return;
         }
         try {

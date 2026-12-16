@@ -158,14 +158,14 @@ export const FhirResourceSheet: React.FC<FhirResourceSheetProps> = ({
               type="button"
               onClick={onClose}
               aria-label="Close resource selector"
-              className="inline-flex items-center justify-center w-8 h-8 rounded bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface transition-colors duration-100 shrink-0"
+              className="inline-flex items-center justify-center w-11 h-11 rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface hover:border-light-primary dark:hover:border-dark-primary transition-colors duration-100 shrink-0"
             >
-              <span className="material-symbols-outlined text-[18px]">close</span>
+              <span className="material-symbols-outlined text-[20px]">close</span>
             </button>
           </div>
 
           {/* Sticky Search Bar */}
-          <div className="flex items-center gap-gutter-sm min-h-10 px-gutter-md rounded bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant focus-within:border-light-primary dark:focus-within:border-dark-primary">
+          <div className="flex items-center gap-gutter-sm min-h-[44px] px-gutter-md rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant focus-within:border-light-primary dark:focus-within:border-dark-primary">
             <span
               className="material-symbols-outlined text-[18px] text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0"
               aria-hidden="true"
@@ -238,8 +238,8 @@ export const FhirResourceSheet: React.FC<FhirResourceSheetProps> = ({
                         }}
                         className={
                           isSelected
-                            ? 'w-full px-gutter-md py-gutter-sm rounded border border-light-primary dark:border-dark-primary bg-light-primary-container dark:bg-dark-secondary-container flex items-center justify-between gap-gutter-sm text-left transition-colors duration-100'
-                            : 'w-full px-gutter-md py-gutter-sm rounded border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container dark:bg-dark-surface-container hover:border-light-primary dark:hover:border-dark-primary flex items-center justify-between gap-gutter-sm text-left transition-colors duration-100'
+                            ? 'w-full min-h-[44px] px-gutter-md py-gutter-sm rounded-md border border-light-primary dark:border-dark-primary bg-light-primary-container dark:bg-dark-secondary-container flex items-center justify-between gap-gutter-sm text-left transition-colors duration-100'
+                            : 'w-full min-h-[44px] px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container dark:bg-dark-surface-container hover:border-light-primary dark:hover:border-dark-primary flex items-center justify-between gap-gutter-sm text-left transition-colors duration-100'
                         }
                       >
                         <div className="flex items-center gap-gutter-sm min-w-0">

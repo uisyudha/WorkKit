@@ -2166,6 +2166,8 @@ export function App() {
       {activeTool === 'videograb' && (
         <VideoGrabView
           onBack={handleBackFromUI}
+          isDark={isDark}
+          onToggleTheme={() => setIsDark((d) => !d)}
           settings={settings}
           queue={videoGrabQueue}
           setQueue={setVideoGrabQueue}
@@ -2181,6 +2183,8 @@ export function App() {
       {activeTool === 'compressor' && (
         <CompressorView
           onBack={handleBackFromUI}
+          isDark={isDark}
+          onToggleTheme={() => setIsDark((d) => !d)}
           settings={settings}
           session={compressorSession}
           setSession={setCompressorSession}
@@ -2192,6 +2196,8 @@ export function App() {
       {activeTool === 'editor' && (
         <EditorView
           onBack={handleBackFromUI}
+          isDark={isDark}
+          onToggleTheme={() => setIsDark((d) => !d)}
           settings={settings}
           session={editorSession}
           setSession={setEditorSession}
@@ -2208,6 +2214,8 @@ export function App() {
       {activeTool === 'health-api' && (
         <HealthApiView
           onBack={handleBackFromUI}
+          isDark={isDark}
+          onToggleTheme={() => setIsDark((d) => !d)}
           settings={settings}
           onUpdateSettings={handleSaveSettings}
           onOpenSettings={handleOpenSettings}
@@ -2220,6 +2228,8 @@ export function App() {
       {activeTool === 'smart-browser' && (
         <SmartBrowserView
           onBack={handleBackFromUI}
+          isDark={isDark}
+          onToggleTheme={() => setIsDark((d) => !d)}
           settings={settings}
           tabs={browserTabs}
           setTabs={setBrowserTabs}
@@ -2238,6 +2248,8 @@ export function App() {
       {activeTool === 'download-manager' && (
         <DownloadManagerView
           onBack={handleBackFromUI}
+          isDark={isDark}
+          onToggleTheme={() => setIsDark((d) => !d)}
           downloads={downloadQueue}
           dlSettings={dlSettings}
           onUpdateDlSettings={setDlSettings}

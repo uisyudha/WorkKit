@@ -244,6 +244,7 @@ export const SatuSehatExplorer: React.FC<SatuSehatExplorerProps> = ({
   const [bodyEditorMode, setBodyEditorMode] = useState<'quick' | 'raw'>('quick');
 
   const [responseTab, setResponseTab] = useState<'friendly' | 'json'>('friendly');
+  const [mobileSectionTab, setMobileSectionTab] = useState<'params' | 'headers' | 'body' | 'response'>('params');
   const [responseStatusBadge, setResponseStatusBadge] = useState<string>('Contoh Koleksi · 200 OK');
   const [responseTone, setResponseTone] = useState<'success' | 'warning' | 'error'>('success');
   const [responseSource, setResponseSource] = useState<'example' | 'live'>('example');
@@ -486,11 +487,13 @@ export const SatuSehatExplorer: React.FC<SatuSehatExplorerProps> = ({
       `${res.httpCode} ${res.ok ? 'TOKEN READY' : 'ERR'} · ${res.elapsedMs}ms`
     );
     setResponseData(res.data);
+    setMobileSectionTab('response');
   };
 
   const handleSend = async () => {
     if (currentOp.isExampleOnly) {
       await applyExampleForOp(currentOp, selectedExampleIdx);
+      setMobileSectionTab('response');
       return;
     }
 
@@ -521,6 +524,7 @@ export const SatuSehatExplorer: React.FC<SatuSehatExplorerProps> = ({
     setResponseTone(ok ? 'success' : 'error');
     setResponseStatusBadge(`${result.httpCode} ${ok ? 'OK' : 'ERR'} · ${result.elapsedMs}ms`);
     setResponseData(result.data);
+    setMobileSectionTab('response');
   };
 
   const formattedJson = useMemo(() => {
@@ -600,23 +604,23 @@ export const SatuSehatExplorer: React.FC<SatuSehatExplorerProps> = ({
             type="text"
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
-            placeholder="Cari 193 endpoint Postman (mis. nik ibu, encounter, ttv, vaksin, claim)..."
+            placeholder="Cari 193 endpoint Postman (mis. nik ibu, encounter, ttv, vaksin)..."
             aria-label="Cari endpoint SATUSEHAT"
-            className="w-full min-h-[40px] pl-9 pr-8 rounded bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant font-body text-body-sm text-light-on-surface dark:text-dark-on-surface focus:border-light-primary dark:focus:border-dark-primary focus:outline-none"
+            className="w-full min-h-[44px] pl-9 pr-9 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant font-body text-body-sm text-light-on-surface dark:text-dark-on-surface focus:border-light-primary dark:focus:border-dark-primary focus:outline-none"
           />
           {searchTerm && (
             <button
               type="button"
               onClick={() => setSearchTerm('')}
               aria-label="Hapus pencarian"
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface"
+              className="w-8 h-8 inline-flex items-center justify-center rounded right-1.5 top-1/2 -translate-y-1/2 absolute text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface"
             >
-              <span className="material-symbols-outlined text-[16px]">close</span>
+              <span className="material-symbols-outlined text-[18px]">close</span>
             </button>
           )}
 
           {searchResults.length > 0 && (
-            <div className="absolute left-0 right-0 top-[44px] z-30 max-h-72 overflow-y-auto rounded-md bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant shadow-lg divide-y divide-light-outline-variant/40 dark:divide-dark-outline-variant/40">
+            <div className="absolute left-0 right-0 top-[48px] z-30 max-h-72 overflow-y-auto rounded-md bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant shadow-lg divide-y divide-light-outline-variant/40 dark:divide-dark-outline-variant/40">
               {searchResults.map((op) => (
                 <button
                   key={op.id}
@@ -626,7 +630,7 @@ export const SatuSehatExplorer: React.FC<SatuSehatExplorerProps> = ({
                     setSelectedOpId(op.id);
                     setSearchTerm('');
                   }}
-                  className="w-full text-left px-gutter-md py-gutter-sm hover:bg-light-surface-container dark:hover:bg-dark-surface-container flex items-center justify-between gap-gutter-sm transition-colors"
+                  className="w-full min-h-[44px] text-left px-gutter-md py-gutter-sm hover:bg-light-surface-container dark:hover:bg-dark-surface-container flex items-center justify-between gap-gutter-sm transition-colors"
                 >
                   <div className="min-w-0">
                     <p className="font-body text-body-sm font-medium text-light-on-surface dark:text-dark-on-surface truncate">
@@ -649,12 +653,12 @@ export const SatuSehatExplorer: React.FC<SatuSehatExplorerProps> = ({
           )}
         </div>
 
-        <div className="flex items-center justify-between md:justify-end gap-gutter-sm shrink-0">
+        <div className="flex items-center justify-between md:justify-end gap-gutter-xs shrink-0">
           <button
             type="button"
             disabled={fetchingToken || sending}
             onClick={() => void handleFetchTokenWithViewer()}
-            className="min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1 rounded bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant text-light-primary dark:text-dark-primary hover:border-light-primary dark:hover:border-dark-primary font-label text-[12px] whitespace-nowrap shrink-0 transition-colors disabled:opacity-50"
+            className="min-h-[40px] inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant text-light-primary dark:text-dark-primary hover:border-light-primary dark:hover:border-dark-primary font-label text-[12px] whitespace-nowrap shrink-0 transition-colors disabled:opacity-50"
           >
             <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
               sync
@@ -665,7 +669,7 @@ export const SatuSehatExplorer: React.FC<SatuSehatExplorerProps> = ({
           <button
             type="button"
             onClick={() => setShowVarsDrawer((s) => !s)}
-            className="min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1 rounded bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant hover:border-light-primary dark:hover:border-dark-primary font-label text-[12px] whitespace-nowrap shrink-0 transition-colors"
+            className="min-h-[40px] inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant hover:border-light-primary dark:hover:border-dark-primary font-label text-[12px] whitespace-nowrap shrink-0 transition-colors"
           >
             <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
               tune
@@ -676,7 +680,7 @@ export const SatuSehatExplorer: React.FC<SatuSehatExplorerProps> = ({
           <button
             type="button"
             onClick={onOpenSettings}
-            className="min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1 rounded bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant text-light-primary dark:text-dark-primary hover:border-light-primary dark:hover:border-dark-primary font-label text-[12px] whitespace-nowrap shrink-0 transition-colors"
+            className="min-h-[40px] inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant text-light-primary dark:text-dark-primary hover:border-light-primary dark:hover:border-dark-primary font-label text-[12px] whitespace-nowrap shrink-0 transition-colors"
           >
             <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
               key
@@ -774,10 +778,10 @@ export const SatuSehatExplorer: React.FC<SatuSehatExplorerProps> = ({
               aria-expanded={resourceSheetOpen}
               aria-controls="resource-sheet-modal"
               onClick={() => setResourceSheetOpen(true)}
-              className="w-full min-h-12 px-gutter-md py-gutter-sm rounded-md bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant hover:border-light-primary dark:hover:border-dark-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-light-primary dark:focus-visible:outline-dark-primary flex items-center justify-between gap-gutter-sm transition-colors duration-100"
+              className="w-full min-h-[48px] px-gutter-md py-gutter-sm rounded-md bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant hover:border-light-primary dark:hover:border-dark-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-light-primary dark:focus-visible:outline-dark-primary flex items-center justify-between gap-gutter-sm transition-colors duration-100"
             >
               <div className="flex items-center gap-gutter-sm min-w-0">
-                <span className="w-8 h-8 rounded bg-light-primary-container dark:bg-dark-secondary-container text-light-primary dark:text-dark-primary flex items-center justify-center shrink-0">
+                <span className="w-9 h-9 rounded-md bg-light-primary-container dark:bg-dark-secondary-container text-light-primary dark:text-dark-primary flex items-center justify-center shrink-0">
                   <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
                     folder_data
                   </span>
@@ -792,7 +796,7 @@ export const SatuSehatExplorer: React.FC<SatuSehatExplorerProps> = ({
               <div className="flex items-center gap-gutter-sm shrink-0">
                 <span
                   id="selected-resource-count"
-                  className="inline-flex items-center px-gutter-sm py-0.5 rounded-full bg-light-secondary-container dark:bg-dark-secondary-container text-light-on-secondary-container dark:text-dark-on-secondary-container font-mono text-mono-sm tabular-nums"
+                  className="inline-flex items-center px-gutter-sm py-1 rounded-full bg-light-secondary-container dark:bg-dark-secondary-container text-light-on-secondary-container dark:text-dark-on-secondary-container font-label text-label-sm tabular-nums"
                 >
                   {resourceOps.length} {resourceOps.length === 1 ? 'endpoint' : 'endpoints'}
                 </span>
@@ -809,7 +813,7 @@ export const SatuSehatExplorer: React.FC<SatuSehatExplorerProps> = ({
             <div className="bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-md p-gutter-md flex flex-col gap-gutter-sm">
               <div className="flex items-center justify-between gap-gutter-sm">
                 <span
-                  className={`px-gutter-sm py-0.5 rounded-sm font-mono text-mono-sm shrink-0 ${methodColor(
+                  className={`px-gutter-sm py-0.5 rounded-full font-mono text-mono-sm shrink-0 ${methodColor(
                     currentOp.method
                   )}`}
                 >
@@ -819,7 +823,7 @@ export const SatuSehatExplorer: React.FC<SatuSehatExplorerProps> = ({
                   aria-label="Pilih operasi Postman"
                   value={currentOp.id}
                   onChange={(e) => setSelectedOpId(e.target.value)}
-                  className="w-full bg-transparent border-0 p-0 font-title text-title-md text-light-on-surface dark:text-dark-on-surface focus:ring-0 focus:outline-none truncate"
+                  className="w-full min-h-[44px] bg-transparent border-0 p-0 font-title text-title-md text-light-on-surface dark:text-dark-on-surface focus:ring-0 focus:outline-none truncate"
                 >
                   {groupedOps.map((grp) =>
                     grp.label ? (
@@ -867,10 +871,46 @@ export const SatuSehatExplorer: React.FC<SatuSehatExplorerProps> = ({
             </div>
           </section>
 
+          {/* Mobile Segmented Control 4 Tab: Params | Headers | Body | Response */}
+          <div
+            role="tablist"
+            aria-label="Bagian permintaan FHIR"
+            className="lg:hidden grid grid-cols-4 gap-1 p-1 rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant"
+          >
+            {(
+              [
+                { id: 'params', label: 'Params' },
+                { id: 'headers', label: 'Headers' },
+                { id: 'body', label: 'Body' },
+                { id: 'response', label: 'Response' },
+              ] as const
+            ).map((tab) => {
+              const selected = mobileSectionTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  onClick={() => setMobileSectionTab(tab.id)}
+                  className={`min-h-[44px] px-1 rounded font-label text-label-sm transition-colors duration-100 ${
+                    selected
+                      ? 'bg-light-primary-container dark:bg-dark-primary-container text-light-on-primary-container dark:text-dark-on-primary-container'
+                      : 'bg-transparent text-light-on-surface-variant dark:text-dark-on-surface-variant'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
+
           {/* Zone 2: Easy Parameter Input Card */}
           <section
             aria-label="Parameter Input"
-            className="bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-md p-gutter-md flex flex-col gap-gutter-md"
+            className={`${
+              mobileSectionTab === 'params' ? 'flex' : 'hidden lg:flex'
+            } bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-md p-gutter-md flex-col gap-gutter-md`}
           >
             <div className="flex items-center justify-between gap-2">
               <span className="font-label text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">
@@ -1177,114 +1217,221 @@ export const SatuSehatExplorer: React.FC<SatuSehatExplorerProps> = ({
               </div>
             )}
 
-            {/* POST / PUT / PATCH Body Editor (Quick Form + Raw JSON) */}
-            {['POST', 'PUT', 'PATCH'].includes(currentOp.method) && !currentOp.isAuthEndpoint && (
-              <div className="flex flex-col gap-gutter-sm pt-gutter-sm border-t border-light-outline-variant dark:border-dark-outline-variant">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-label text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                    Request Body
-                  </span>
-                  <div className="inline-flex items-center gap-1 p-0.5 rounded bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant">
-                    <button
-                      type="button"
-                      onClick={() => setBodyEditorMode('quick')}
-                      className={`px-2 py-0.5 rounded-sm font-label text-[11px] whitespace-nowrap transition-colors ${
-                        bodyEditorMode === 'quick'
-                          ? 'bg-light-primary-container dark:bg-dark-primary-container text-light-on-primary-container dark:text-dark-on-primary-container'
-                          : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
-                      }`}
-                    >
-                      Form Cepat
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setBodyEditorMode('raw')}
-                      className={`px-2 py-0.5 rounded-sm font-label text-[11px] whitespace-nowrap transition-colors ${
-                        bodyEditorMode === 'raw'
-                          ? 'bg-light-primary-container dark:bg-dark-primary-container text-light-on-primary-container dark:text-dark-on-primary-container'
-                          : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
-                      }`}
-                    >
-                      JSON Body
-                    </button>
-                  </div>
-                </div>
-
-                {bodyEditorMode === 'quick' && quickBodyFields.length > 0 ? (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-sm">
-                    {quickBodyFields.map((field) => (
-                      <label key={field.path} className="flex flex-col gap-1">
-                        <span className="font-body text-[12px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                          {field.label}
-                        </span>
-                        {field.inputType === 'select' && field.options ? (
-                          <select
-                            value={field.value}
-                            onChange={(e) => handleQuickBodyChange(field.path, e.target.value)}
-                            className="w-full min-h-[36px] px-2 rounded bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface focus:border-light-primary dark:focus:border-dark-primary focus:outline-none"
-                          >
-                            {field.options.map((opt) => (
-                              <option key={opt} value={opt}>
-                                {opt}
-                              </option>
-                            ))}
-                          </select>
-                        ) : (
-                          <input
-                            type="text"
-                            value={field.value}
-                            onChange={(e) => handleQuickBodyChange(field.path, e.target.value)}
-                            className="w-full min-h-[36px] px-2 rounded bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface focus:border-light-primary dark:focus:border-dark-primary focus:outline-none"
-                          />
-                        )}
-                      </label>
-                    ))}
-                  </div>
-                ) : (
-                  <div className="flex flex-col gap-1.5">
-                    <div className="flex items-center justify-end gap-2">
-                      {currentOp.templateVars.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={handleApplyVarsToBody}
-                          className="font-mono text-[11px] text-light-primary dark:text-dark-primary hover:underline"
-                        >
-                          Isi Variabel
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={handleFormatBody}
-                        className="font-mono text-[11px] text-light-primary dark:text-dark-primary hover:underline"
-                      >
-                        Rapikan JSON
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setBodyText(currentOp.bodyTemplate || '')}
-                        className="font-mono text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant hover:underline"
-                      >
-                        Reset
-                      </button>
-                    </div>
-                    <textarea
-                      aria-label="JSON Request Body"
-                      rows={9}
-                      value={bodyText}
-                      onChange={(e) => setBodyText(e.target.value)}
-                      className="w-full p-gutter-sm rounded bg-light-surface-container dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface focus:border-light-primary dark:focus:border-dark-primary focus:outline-none"
-                    />
-                  </div>
-                )}
-              </div>
-            )}
-
             {currentOp.isExampleOnly && (
               <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
                 Folder ini berisi contoh struktur response error resmi dari SATUSEHAT Postman Collection. Pilih salah satu skenario contoh di bawah untuk melihat format OperationOutcome.
               </p>
             )}
+
+            {!currentOp.isExampleOnly &&
+              !currentOp.isAuthEndpoint &&
+              currentOp.pathVars.length === 0 &&
+              queryRows.length === 0 &&
+              currentOp.templateVars.length === 0 && (
+                <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                  Operasi ini tidak memerlukan parameter URL tambahan.
+                </p>
+              )}
           </section>
+
+          {/* Mobile Headers & Session Variables Panel */}
+          <section
+            aria-label="Headers dan OAuth2 SATUSEHAT"
+            className={`${
+              mobileSectionTab === 'headers' ? 'flex' : 'hidden'
+            } lg:hidden bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-md p-gutter-md flex-col gap-gutter-md`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-label text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                Headers &amp; OAuth2
+              </span>
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                className="font-label text-[12px] text-light-primary dark:text-dark-primary hover:underline"
+              >
+                Atur Keys
+              </button>
+            </div>
+
+            <div className="flex flex-col gap-1">
+              <span className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                Authorization (Bearer Token)
+              </span>
+              <div className="min-h-[44px] px-gutter-md py-2 rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant flex items-center justify-between gap-2">
+                <span className="font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface truncate">
+                  {activeConfig.accessToken
+                    ? `Bearer ${activeConfig.accessToken.slice(0, 22)}...`
+                    : 'Belum ada token aktif'}
+                </span>
+                <button
+                  type="button"
+                  disabled={fetchingToken || sending}
+                  onClick={() => void handleFetchTokenWithViewer()}
+                  className="px-2.5 py-1 rounded bg-light-primary-container dark:bg-dark-primary-container text-light-on-primary-container dark:text-dark-on-primary-container font-label text-[11px] shrink-0"
+                >
+                  {fetchingToken ? '...' : tokenActive ? 'Refresh' : 'Ambil'}
+                </button>
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-1">
+              <span className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                Content-Type / Accept
+              </span>
+              <div className="min-h-[44px] px-gutter-md flex items-center rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface">
+                {currentOp.method === 'PATCH'
+                  ? 'application/json-patch+json'
+                  : 'application/fhir+json'}
+              </div>
+            </div>
+
+            <div className="pt-gutter-sm border-t border-light-outline-variant dark:border-dark-outline-variant grid grid-cols-1 sm:grid-cols-2 gap-gutter-sm">
+              {[
+                { key: 'Org_id', label: 'Org_id' },
+                { key: 'Patient_id', label: 'Patient_id' },
+                { key: 'Practitioner_id', label: 'Practitioner_id' },
+                { key: 'Location_id', label: 'Location_id' },
+                { key: 'Encounter_uuid', label: 'Encounter_uuid' },
+              ].map((item) => (
+                <label key={item.key} className="flex flex-col gap-1">
+                  <span className="font-mono text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                    {`{{${item.key}}}`}
+                  </span>
+                  <input
+                    type="text"
+                    value={effectiveVars[item.key] || ''}
+                    onChange={(e) => handleUpdateVar(item.key, e.target.value)}
+                    placeholder={`{{${item.key}}}`}
+                    className="w-full min-h-[40px] px-gutter-sm rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface focus:border-light-primary dark:focus:border-dark-primary focus:outline-none"
+                  />
+                </label>
+              ))}
+            </div>
+          </section>
+
+          {/* Body Editor Card (Visible in Body tab on mobile, always visible for write methods on desktop) */}
+          {['POST', 'PUT', 'PATCH'].includes(currentOp.method) && !currentOp.isAuthEndpoint ? (
+            <section
+              aria-label="Payload FHIR R4"
+              className={`${
+                mobileSectionTab === 'body' ? 'flex' : 'hidden lg:flex'
+              } bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-md p-gutter-md flex-col gap-gutter-sm`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-label text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                  Request Body
+                </span>
+                <div className="inline-flex items-center gap-1 p-0.5 rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant">
+                  <button
+                    type="button"
+                    onClick={() => setBodyEditorMode('quick')}
+                    className={`min-h-[32px] px-2.5 py-0.5 rounded font-label text-[11px] whitespace-nowrap transition-colors ${
+                      bodyEditorMode === 'quick'
+                        ? 'bg-light-primary-container dark:bg-dark-primary-container text-light-on-primary-container dark:text-dark-on-primary-container'
+                        : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
+                    }`}
+                  >
+                    Form Cepat
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setBodyEditorMode('raw')}
+                    className={`min-h-[32px] px-2.5 py-0.5 rounded font-label text-[11px] whitespace-nowrap transition-colors ${
+                      bodyEditorMode === 'raw'
+                        ? 'bg-light-primary-container dark:bg-dark-primary-container text-light-on-primary-container dark:text-dark-on-primary-container'
+                        : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
+                    }`}
+                  >
+                    JSON Body
+                  </button>
+                </div>
+              </div>
+
+              {bodyEditorMode === 'quick' && quickBodyFields.length > 0 ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-sm">
+                  {quickBodyFields.map((field) => (
+                    <label key={field.path} className="flex flex-col gap-1">
+                      <span className="font-body text-[12px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                        {field.label}
+                      </span>
+                      {field.inputType === 'select' && field.options ? (
+                        <select
+                          value={field.value}
+                          onChange={(e) => handleQuickBodyChange(field.path, e.target.value)}
+                          className="w-full min-h-[40px] px-2 rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface focus:border-light-primary dark:focus:border-dark-primary focus:outline-none"
+                        >
+                          {field.options.map((opt) => (
+                            <option key={opt} value={opt}>
+                              {opt}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <input
+                          type="text"
+                          value={field.value}
+                          onChange={(e) => handleQuickBodyChange(field.path, e.target.value)}
+                          className="w-full min-h-[40px] px-2 rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface focus:border-light-primary dark:focus:border-dark-primary focus:outline-none"
+                        />
+                      )}
+                    </label>
+                  ))}
+                </div>
+              ) : (
+                <div className="flex flex-col gap-1.5">
+                  <div className="flex items-center justify-end gap-3">
+                    {currentOp.templateVars.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={handleApplyVarsToBody}
+                        className="font-mono text-[11px] text-light-primary dark:text-dark-primary hover:underline"
+                      >
+                        Isi Variabel
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={handleFormatBody}
+                      className="font-mono text-[11px] text-light-primary dark:text-dark-primary hover:underline"
+                    >
+                      Rapikan JSON
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setBodyText(currentOp.bodyTemplate || '')}
+                      className="font-mono text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant hover:underline"
+                    >
+                      Reset
+                    </button>
+                  </div>
+                  <textarea
+                    aria-label="JSON Request Body"
+                    rows={9}
+                    value={bodyText}
+                    onChange={(e) => setBodyText(e.target.value)}
+                    className="w-full p-gutter-md rounded-md bg-light-surface-container dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface focus:border-light-primary dark:focus:border-dark-primary focus:outline-none"
+                  />
+                </div>
+              )}
+            </section>
+          ) : (
+            <section
+              aria-label="Payload FHIR R4"
+              className={`${
+                mobileSectionTab === 'body' ? 'flex' : 'hidden'
+              } lg:hidden bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-md p-gutter-md flex-col gap-gutter-sm`}
+            >
+              <span className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                Payload FHIR R4 (JSON)
+              </span>
+              <p className="p-gutter-md rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                {currentOp.isAuthEndpoint
+                  ? 'Permintaan OAuth2 mengirim client_id & client_secret sebagai application/x-www-form-urlencoded.'
+                  : `Tidak ada body JSON untuk metode ${currentOp.method}.`}
+              </p>
+            </section>
+          )}
 
           {/* Send Button + Postman Example Picker */}
           <div className="flex flex-col gap-gutter-sm">
@@ -1292,7 +1439,7 @@ export const SatuSehatExplorer: React.FC<SatuSehatExplorerProps> = ({
               type="button"
               disabled={sending || fetchingToken}
               onClick={handleSend}
-              className="w-full inline-flex items-center justify-center gap-gutter-sm min-h-[48px] px-gutter-lg py-gutter-md rounded bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-lg hover:opacity-90 active:opacity-80 disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-light-primary dark:focus-visible:outline-dark-primary transition-colors duration-100"
+              className="hidden lg:inline-flex w-full items-center justify-center gap-gutter-sm min-h-[48px] px-gutter-lg py-gutter-md rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-lg hover:opacity-90 active:opacity-80 disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-light-primary dark:focus-visible:outline-dark-primary transition-colors duration-100"
             >
               <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
                 {currentOp.isExampleOnly ? 'visibility' : 'send'}
@@ -1309,14 +1456,23 @@ export const SatuSehatExplorer: React.FC<SatuSehatExplorerProps> = ({
             </button>
 
             {currentOp.exampleRefs.length > 0 && (
-              <div className="flex items-center justify-between gap-2 px-gutter-sm py-2 rounded bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant">
+              <div
+                className={`${
+                  mobileSectionTab === 'params' || mobileSectionTab === 'response'
+                    ? 'flex'
+                    : 'hidden lg:flex'
+                } items-center justify-between gap-2 min-h-[44px] px-gutter-md py-2 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant`}
+              >
                 <span className="font-body text-[12px] text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0">
                   Contoh Postman:
                 </span>
                 <select
                   aria-label="Pilih contoh response Postman"
                   value={selectedExampleIdx}
-                  onChange={(e) => void applyExampleForOp(currentOp, Number(e.target.value))}
+                  onChange={(e) => {
+                    void applyExampleForOp(currentOp, Number(e.target.value));
+                    setMobileSectionTab('response');
+                  }}
                   className="w-full bg-transparent border-0 p-0 font-mono text-[12px] text-light-primary dark:text-dark-primary focus:ring-0 focus:outline-none truncate"
                 >
                   {currentOp.exampleRefs.map((ex) => (
@@ -1328,7 +1484,10 @@ export const SatuSehatExplorer: React.FC<SatuSehatExplorerProps> = ({
                 {responseSource === 'live' && (
                   <button
                     type="button"
-                    onClick={() => void applyExampleForOp(currentOp, selectedExampleIdx)}
+                    onClick={() => {
+                      void applyExampleForOp(currentOp, selectedExampleIdx);
+                      setMobileSectionTab('response');
+                    }}
                     className="font-label text-[11px] text-light-primary dark:text-dark-primary hover:underline whitespace-nowrap shrink-0"
                   >
                     Preview
@@ -1340,12 +1499,16 @@ export const SatuSehatExplorer: React.FC<SatuSehatExplorerProps> = ({
         </div>
 
         {/* RIGHT COLUMN: Zone 3 Dual-Mode Response Viewer */}
-        <article className="lg:col-span-7 bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-md p-gutter-md flex flex-col gap-gutter-md">
+        <article
+          className={`${
+            mobileSectionTab === 'response' ? 'flex' : 'hidden lg:flex'
+          } lg:col-span-7 bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-md p-gutter-md flex-col gap-gutter-md`}
+        >
           {/* Response Header: Status + Entry Count + Copy JSON */}
           <header className="flex flex-wrap items-center justify-between gap-gutter-sm">
             <div className="flex items-center gap-gutter-sm min-w-0">
               <span
-                className={`px-gutter-sm py-0.5 rounded-full font-mono text-mono-sm tabular-nums ${
+                className={`px-gutter-sm py-1 rounded-full font-mono text-mono-sm tabular-nums ${
                   responseTone === 'error'
                     ? 'bg-light-error-container dark:bg-dark-error-container text-light-on-error-container dark:text-dark-on-error-container'
                     : responseTone === 'warning'
@@ -1365,9 +1528,9 @@ export const SatuSehatExplorer: React.FC<SatuSehatExplorerProps> = ({
             <button
               type="button"
               onClick={handleCopyJson}
-              className="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-sm bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-primary dark:text-dark-primary font-label text-label-sm hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high whitespace-nowrap shrink-0 transition-colors"
+              className="inline-flex items-center gap-gutter-xs min-h-[40px] px-gutter-sm py-gutter-xs rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-primary dark:text-dark-primary font-label text-label-sm hover:border-light-primary dark:hover:border-dark-primary whitespace-nowrap shrink-0 transition-colors"
             >
-              <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
+              <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
                 content_copy
               </span>
               <span>{copiedJson ? 'Copied' : 'Copy JSON'}</span>
@@ -1377,7 +1540,7 @@ export const SatuSehatExplorer: React.FC<SatuSehatExplorerProps> = ({
           {varToast && (
             <div
               role="status"
-              className="px-gutter-sm py-1.5 rounded bg-light-primary-container dark:bg-dark-primary-container/20 text-light-on-primary-container dark:text-dark-primary font-mono text-mono-sm"
+              className="px-gutter-sm py-1.5 rounded-md bg-light-primary-container dark:bg-dark-primary-container/20 text-light-on-primary-container dark:text-dark-primary font-mono text-mono-sm"
             >
               {varToast}
             </div>
@@ -1387,14 +1550,14 @@ export const SatuSehatExplorer: React.FC<SatuSehatExplorerProps> = ({
           <div
             role="tablist"
             aria-label="Mode tampilan response"
-            className="grid grid-cols-2 gap-gutter-xs p-gutter-xs rounded bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant"
+            className="grid grid-cols-2 gap-gutter-xs p-1 rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant"
           >
             <button
               type="button"
               role="tab"
               aria-selected={responseTab === 'friendly'}
               onClick={() => setResponseTab('friendly')}
-              className={`min-h-[36px] px-gutter-sm py-gutter-xs rounded-sm font-label text-label-sm whitespace-nowrap transition-colors ${
+              className={`min-h-[44px] px-gutter-sm py-gutter-xs rounded font-label text-label-sm whitespace-nowrap transition-colors ${
                 responseTab === 'friendly'
                   ? 'bg-light-primary-container dark:bg-dark-primary-container text-light-on-primary-container dark:text-dark-on-primary-container'
                   : 'bg-transparent text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface'
@@ -1407,7 +1570,7 @@ export const SatuSehatExplorer: React.FC<SatuSehatExplorerProps> = ({
               role="tab"
               aria-selected={responseTab === 'json'}
               onClick={() => setResponseTab('json')}
-              className={`min-h-[36px] px-gutter-sm py-gutter-xs rounded-sm font-label text-label-sm whitespace-nowrap transition-colors ${
+              className={`min-h-[44px] px-gutter-sm py-gutter-xs rounded font-label text-label-sm whitespace-nowrap transition-colors ${
                 responseTab === 'json'
                   ? 'bg-light-primary-container dark:bg-dark-primary-container text-light-on-primary-container dark:text-dark-on-primary-container'
                   : 'bg-transparent text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface'
@@ -1427,6 +1590,29 @@ export const SatuSehatExplorer: React.FC<SatuSehatExplorerProps> = ({
             <JsonPrettyViewer data={responseData} />
           )}
         </article>
+      </div>
+
+      {/* Mobile Thumb-Friendly Sticky Bottom Action */}
+      <div className="lg:hidden sticky bottom-0 z-20 -mx-page-margin px-page-margin py-gutter-md bg-light-surface-container-low/95 dark:bg-dark-surface-container-low/95 backdrop-blur border-t border-light-outline-variant dark:border-dark-outline-variant">
+        <button
+          type="button"
+          disabled={sending || fetchingToken}
+          onClick={handleSend}
+          className="w-full inline-flex items-center justify-center gap-gutter-sm min-h-[48px] px-gutter-lg rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-lg hover:opacity-90 active:scale-[0.99] disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-light-primary dark:focus-visible:outline-dark-primary transition-all duration-100"
+        >
+          <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
+            {currentOp.isExampleOnly ? 'visibility' : 'send'}
+          </span>
+          <span>
+            {sending || fetchingToken
+              ? 'Mengirim...'
+              : currentOp.isExampleOnly
+                ? 'Tampilkan Contoh Error'
+                : currentOp.isAuthEndpoint
+                  ? 'Generate OAuth2 Token'
+                  : 'Send FHIR Request'}
+          </span>
+        </button>
       </div>
 
       {/* Bottom Sheet Modal: 35 FHIR R4 Modules */}

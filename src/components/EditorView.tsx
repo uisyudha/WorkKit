@@ -41,6 +41,8 @@ interface EditorViewProps {
   onStartExport: (params: EditorExportParams) => void | Promise<void>;
   onCancelExport: () => void;
   onAddLog: (module: AppLogEntry['module'], message: string, level?: AppLogEntry['level']) => void;
+  isDark?: boolean;
+  onToggleTheme?: () => void;
 }
 
 interface HistorySnapshot {
@@ -120,6 +122,8 @@ export const EditorView: React.FC<EditorViewProps> = ({
   onStartExport,
   onCancelExport,
   onAddLog,
+  isDark,
+  onToggleTheme,
 }) => {
   const nativeAvailable = isNativeBridgeAvailable();
   const galleryInputRef = useRef<HTMLInputElement | null>(null);
@@ -768,12 +772,14 @@ export const EditorView: React.FC<EditorViewProps> = ({
         : `${Math.min(targetDims.width, targetDims.height)}p • MP4`;
 
   return (
-    <div className="min-h-screen w-full max-w-[420px] lg:max-w-5xl mx-auto flex flex-col bg-light-surface dark:bg-dark-surface sm:border-x sm:border-light-outline-variant/60 dark:sm:border-dark-outline-variant/60 transition-colors duration-200">
+    <div className="min-h-screen w-full max-w-[460px] lg:max-w-5xl mx-auto flex flex-col bg-light-surface dark:bg-dark-surface sm:border-x sm:border-light-outline-variant/60 dark:sm:border-dark-outline-variant/60 transition-colors duration-200">
       <TopBar
         title="Video Editor"
         onBack={onBack}
+        isDark={isDark}
+        onToggleTheme={onToggleTheme}
         rightSlot={
-          <span className="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">
+          <span className="px-gutter-sm py-1 rounded-full bg-light-secondary-container dark:bg-dark-secondary-container text-light-on-secondary-container dark:text-dark-on-secondary-container font-label text-label-sm tabular-nums whitespace-nowrap">
             {headerResolutionBadge}
           </span>
         }
@@ -803,7 +809,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
         }}
       />
 
-      <main className="flex-1 px-page-margin py-gutter-md flex flex-col gap-gutter-md lg:grid lg:grid-cols-[1.2fr_1fr] lg:gap-gutter-xl lg:items-start">
+      <main className="flex-1 px-page-margin py-gutter-md pb-24 lg:pb-gutter-lg flex flex-col gap-gutter-lg lg:grid lg:grid-cols-[1.2fr_1fr] lg:gap-gutter-xl lg:items-start">
         {/* Left Column (Preview + Transport + Filmstrip Timeline + Selected Clip Tools) */}
         <div className="flex flex-col gap-gutter-md min-w-0">
           {/* Zone 1: 16:9 Video Preview + Interactive Seek Bar */}
@@ -884,8 +890,8 @@ export const EditorView: React.FC<EditorViewProps> = ({
               )}
 
               {activeClip && (
-                <div className="absolute top-gutter-sm left-gutter-sm px-gutter-sm py-0.5 rounded bg-light-surface-container-low/90 dark:bg-dark-surface-container-lowest/90 border border-light-outline-variant dark:border-dark-outline-variant max-w-[78%] pointer-events-none">
-                  <span className="font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface tabular-nums block truncate">
+                <div className="absolute top-gutter-sm left-gutter-sm px-gutter-sm py-1 rounded-full bg-light-surface-container-low/95 dark:bg-dark-surface-container-lowest/90 border border-light-outline-variant dark:border-dark-outline-variant max-w-[78%] pointer-events-none">
+                  <span className="font-label text-label-sm text-light-on-surface dark:text-dark-on-surface tabular-nums block truncate">
                     #{safeIndex + 1} {activeClip.name}
                   </span>
                 </div>
@@ -897,7 +903,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
                     type="button"
                     onClick={togglePlay}
                     aria-label="Play or pause video"
-                    className="pointer-events-auto w-12 h-12 rounded-full bg-light-surface-container-low/95 dark:bg-dark-surface-container-low/90 border border-light-outline-variant dark:border-dark-outline-variant text-light-primary dark:text-dark-primary flex items-center justify-center hover:border-light-primary dark:hover:border-dark-primary transition-colors duration-100"
+                    className="pointer-events-auto w-12 h-12 rounded-full bg-light-surface-container-low/95 dark:bg-dark-surface-container-low/90 border border-light-outline-variant dark:border-dark-outline-variant text-light-primary dark:text-dark-primary flex items-center justify-center hover:border-light-primary dark:hover:border-dark-primary active:scale-95 transition-all duration-100"
                   >
                     <span
                       className="material-symbols-outlined text-[26px]"
@@ -918,7 +924,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
                   disabled={!activeClip}
                   onClick={togglePlay}
                   aria-label="Play from current position"
-                  className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] w-10 h-10 rounded bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-primary dark:text-dark-primary hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high disabled:opacity-40 transition-colors duration-100 shrink-0"
+                  className="inline-flex items-center justify-center w-11 h-11 rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-primary dark:text-dark-primary hover:border-light-primary dark:hover:border-dark-primary disabled:opacity-40 transition-colors duration-100 shrink-0"
                 >
                   <span
                     className="material-symbols-outlined text-[20px]"
@@ -944,18 +950,18 @@ export const EditorView: React.FC<EditorViewProps> = ({
                     disabled={historyPast.length === 0 || processing}
                     onClick={handleUndo}
                     aria-label="Undo edit"
-                    className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] w-10 h-10 rounded bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface disabled:opacity-35 transition-colors duration-100"
+                    className="inline-flex items-center justify-center w-11 h-11 rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface disabled:opacity-35 transition-colors duration-100"
                   >
-                    <span className="material-symbols-outlined text-[18px]">undo</span>
+                    <span className="material-symbols-outlined text-[20px]">undo</span>
                   </button>
                   <button
                     type="button"
                     disabled={historyFuture.length === 0 || processing}
                     onClick={handleRedo}
                     aria-label="Redo edit"
-                    className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] w-10 h-10 rounded bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface disabled:opacity-35 transition-colors duration-100"
+                    className="inline-flex items-center justify-center w-11 h-11 rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface disabled:opacity-35 transition-colors duration-100"
                   >
-                    <span className="material-symbols-outlined text-[18px]">redo</span>
+                    <span className="material-symbols-outlined text-[20px]">redo</span>
                   </button>
                 </div>
               </div>
@@ -991,7 +997,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
             {/* Continuous Horizontal Filmstrip */}
             <div
               data-no-swipe-back="true"
-              className="relative bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant rounded-md p-gutter-xs flex items-stretch gap-gutter-xs overflow-x-auto"
+              className="relative bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant rounded-md p-gutter-xs flex items-stretch gap-gutter-xs overflow-x-auto no-scrollbar"
             >
               {clips.map((c, idx) => {
                 const isSelected = idx === safeIndex;
@@ -1011,7 +1017,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
                       }
                     }}
                     style={{ width: `${cardWidth}px` }}
-                    className={`shrink-0 h-16 rounded-sm flex items-stretch overflow-hidden cursor-pointer transition-colors ${
+                    className={`shrink-0 h-16 rounded-md flex items-stretch overflow-hidden cursor-pointer transition-colors ${
                       isSelected
                         ? 'border-2 border-light-primary dark:border-dark-primary bg-light-surface-container-low dark:bg-dark-surface-container-low'
                         : 'border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-low'
@@ -1067,7 +1073,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
                 disabled={processing}
                 onClick={handleQuickAddFromTimeline}
                 aria-label="Add multiple clips"
-                className="shrink-0 w-16 h-16 rounded-sm bg-light-surface-container-low dark:bg-dark-surface-container-low border border-dashed border-light-primary dark:border-dark-primary text-light-primary dark:text-dark-primary flex flex-col items-center justify-center gap-0.5 hover:bg-light-primary-container dark:hover:bg-dark-secondary-container disabled:opacity-40 transition-colors duration-100"
+                className="shrink-0 w-16 h-16 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container-low border border-dashed border-light-primary dark:border-dark-primary text-light-primary dark:text-dark-primary flex flex-col items-center justify-center gap-0.5 hover:bg-light-primary-container dark:hover:bg-dark-secondary-container disabled:opacity-40 transition-colors duration-100"
               >
                 <span className="material-symbols-outlined text-[22px]" aria-hidden="true">
                   add
@@ -1097,7 +1103,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
                   type="button"
                   disabled={!activeClip || processing || activeTrimDuration < 0.7}
                   onClick={splitActiveClip}
-                  className="min-h-[48px] flex flex-col items-center justify-center gap-gutter-xs py-gutter-sm rounded bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface hover:border-light-primary dark:hover:border-dark-primary disabled:opacity-40 transition-colors duration-100"
+                  className="min-h-[52px] flex flex-col items-center justify-center gap-1 py-gutter-xs rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface hover:border-light-primary dark:hover:border-dark-primary disabled:opacity-40 transition-colors duration-100"
                 >
                   <span
                     className="material-symbols-outlined text-[18px] text-light-primary dark:text-dark-primary"
@@ -1112,7 +1118,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
                   type="button"
                   disabled={clips.length < 2 || processing}
                   onClick={() => setReorderOpen((v) => !v)}
-                  className={`min-h-[48px] flex flex-col items-center justify-center gap-gutter-xs py-gutter-sm rounded border disabled:opacity-40 transition-colors duration-100 ${
+                  className={`min-h-[52px] flex flex-col items-center justify-center gap-1 py-gutter-xs rounded-md border disabled:opacity-40 transition-colors duration-100 ${
                     reorderOpen && clips.length >= 2
                       ? 'bg-light-secondary-container dark:bg-dark-secondary-container border-light-primary dark:border-dark-primary text-light-on-secondary-container dark:text-dark-on-secondary-container'
                       : 'bg-light-surface-container dark:bg-dark-surface-container border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface hover:border-light-primary dark:hover:border-dark-primary'
@@ -1131,7 +1137,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
                   type="button"
                   disabled={!activeClip || processing}
                   onClick={() => duplicateClip(safeIndex)}
-                  className="min-h-[48px] flex flex-col items-center justify-center gap-gutter-xs py-gutter-sm rounded bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface hover:border-light-primary dark:hover:border-dark-primary disabled:opacity-40 transition-colors duration-100"
+                  className="min-h-[52px] flex flex-col items-center justify-center gap-1 py-gutter-xs rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface hover:border-light-primary dark:hover:border-dark-primary disabled:opacity-40 transition-colors duration-100"
                 >
                   <span
                     className="material-symbols-outlined text-[18px] text-light-primary dark:text-dark-primary"
@@ -1146,7 +1152,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
                   type="button"
                   disabled={!activeClip || processing}
                   onClick={() => removeClip(safeIndex)}
-                  className="min-h-[48px] flex flex-col items-center justify-center gap-gutter-xs py-gutter-sm rounded bg-light-error-container dark:bg-dark-error-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-error-container dark:text-dark-on-error-container hover:border-light-error dark:hover:border-dark-error disabled:opacity-40 transition-colors duration-100"
+                  className="min-h-[52px] flex flex-col items-center justify-center gap-1 py-gutter-xs rounded-md bg-light-error-container dark:bg-dark-error-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-error-container dark:text-dark-on-error-container hover:border-light-error dark:hover:border-dark-error disabled:opacity-40 transition-colors duration-100"
                 >
                   <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
                     delete
@@ -1855,12 +1861,12 @@ export const EditorView: React.FC<EditorViewProps> = ({
 
           {/* Zone 4: Multi-Add & Export Actions */}
           <section className="flex flex-col gap-gutter-sm">
-            <div className="grid grid-cols-2 gap-gutter-sm">
+            <div className="hidden lg:grid grid-cols-2 gap-gutter-sm">
               <button
                 type="button"
                 disabled={processing}
                 onClick={() => void handlePickFromGallery()}
-                className="inline-flex items-center justify-center gap-gutter-xs min-h-[44px] px-gutter-sm py-gutter-sm rounded bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface font-label text-label-lg hover:bg-light-surface-container dark:hover:bg-dark-surface-container disabled:opacity-40 transition-colors duration-100"
+                className="inline-flex items-center justify-center gap-gutter-xs min-h-[44px] px-gutter-sm py-gutter-sm rounded-md bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface font-label text-label-lg hover:border-light-primary dark:hover:border-dark-primary disabled:opacity-40 transition-colors duration-100"
               >
                 <span
                   className="material-symbols-outlined text-[18px] text-light-primary dark:text-dark-primary shrink-0"
@@ -1875,7 +1881,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
                 type="button"
                 disabled={processing}
                 onClick={() => void handlePickFromFiles()}
-                className="inline-flex items-center justify-center gap-gutter-xs min-h-[44px] px-gutter-sm py-gutter-sm rounded bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface font-label text-label-lg hover:bg-light-surface-container dark:hover:bg-dark-surface-container disabled:opacity-40 transition-colors duration-100"
+                className="inline-flex items-center justify-center gap-gutter-xs min-h-[44px] px-gutter-sm py-gutter-sm rounded-md bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface font-label text-label-lg hover:border-light-primary dark:hover:border-dark-primary disabled:opacity-40 transition-colors duration-100"
               >
                 <span
                   className="material-symbols-outlined text-[18px] text-light-primary dark:text-dark-primary shrink-0"
@@ -1906,7 +1912,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
                     </button>
                   </div>
                 </div>
-                <div className="w-full h-2 rounded-full bg-light-surface-container-high dark:bg-dark-surface-container-high overflow-hidden">
+                <div className="w-full h-2.5 rounded-full bg-light-surface-container-high dark:bg-dark-surface-container-high overflow-hidden">
                   <div
                     className="h-full bg-light-primary dark:bg-dark-primary rounded-full transition-all duration-150"
                     style={{ width: `${progress}%` }}
@@ -1916,13 +1922,13 @@ export const EditorView: React.FC<EditorViewProps> = ({
             )}
 
             {errorMsg && (
-              <p className="rounded bg-light-error-container dark:bg-dark-error-container px-gutter-md py-gutter-sm font-mono text-mono-sm text-light-on-error-container dark:text-dark-on-error-container">
+              <p className="rounded-md bg-light-error-container dark:bg-dark-error-container px-gutter-md py-gutter-sm font-mono text-mono-sm text-light-on-error-container dark:text-dark-on-error-container">
                 {errorMsg}
               </p>
             )}
 
             {savedPublicPath ? (
-              <div className="w-full flex flex-col gap-1 px-gutter-md py-gutter-sm rounded bg-light-success-container dark:bg-dark-success-container text-light-on-success-container dark:text-dark-on-success-container font-mono text-mono-sm">
+              <div className="w-full flex flex-col gap-1 px-gutter-md py-gutter-sm rounded-md bg-light-success-container dark:bg-dark-success-container text-light-on-success-container dark:text-dark-on-success-container font-mono text-mono-sm">
                 <div className="flex items-center gap-gutter-xs">
                   <span className="material-symbols-outlined text-[18px] shrink-0">check_circle</span>
                   <span className="break-all">
@@ -1936,7 +1942,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
                 <a
                   href={outputUrl}
                   download={outputFilename}
-                  className="w-full inline-flex items-center justify-center gap-gutter-sm min-h-[44px] px-gutter-lg py-gutter-sm rounded bg-light-success-container dark:bg-dark-success-container text-light-on-success-container dark:text-dark-on-success-container font-label text-label-lg"
+                  className="w-full inline-flex items-center justify-center gap-gutter-sm min-h-[44px] px-gutter-lg py-gutter-sm rounded-md bg-light-success-container dark:bg-dark-success-container text-light-on-success-container dark:text-dark-on-success-container font-label text-label-lg"
                 >
                   <span className="material-symbols-outlined text-[18px]">download</span>
                   <span>
@@ -1959,7 +1965,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
                   estimatedBytes: exportPlan.estimatedBytes,
                 })
               }
-              className="w-full inline-flex items-center justify-center gap-gutter-sm min-h-[48px] px-gutter-lg py-gutter-md rounded bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-lg hover:opacity-90 active:opacity-80 disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-light-primary dark:focus-visible:outline-dark-primary transition-colors duration-100"
+              className="hidden lg:inline-flex w-full items-center justify-center gap-gutter-sm min-h-[48px] px-gutter-lg py-gutter-md rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-lg hover:opacity-90 active:opacity-80 disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-light-primary dark:focus-visible:outline-dark-primary transition-colors duration-100"
             >
               <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
                 movie
@@ -1975,6 +1981,63 @@ export const EditorView: React.FC<EditorViewProps> = ({
           </section>
         </div>
       </main>
+
+      {/* Mobile Thumb-Friendly Sticky Bottom Action Bar */}
+      <div className="lg:hidden sticky bottom-0 z-20 px-page-margin py-gutter-md bg-light-surface-container-low/95 dark:bg-dark-surface-container-low/95 backdrop-blur border-t border-light-outline-variant dark:border-dark-outline-variant flex items-center gap-gutter-xs">
+        <button
+          type="button"
+          disabled={processing}
+          onClick={() => void handlePickFromGallery()}
+          className="inline-flex items-center justify-center gap-1.5 min-h-[48px] px-gutter-md rounded-md bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface font-label text-label-lg hover:border-light-primary dark:hover:border-dark-primary disabled:opacity-40 transition-colors duration-100 shrink-0"
+        >
+          <span
+            className="material-symbols-outlined text-[20px] text-light-primary dark:text-dark-primary"
+            aria-hidden="true"
+          >
+            library_add
+          </span>
+          <span className="whitespace-nowrap">Add Clips</span>
+        </button>
+
+        <button
+          type="button"
+          disabled={processing}
+          onClick={() => void handlePickFromFiles()}
+          aria-label="From Files"
+          title="From Files"
+          className="inline-flex items-center justify-center w-12 h-12 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant text-light-primary dark:text-dark-primary hover:border-light-primary dark:hover:border-dark-primary disabled:opacity-40 transition-colors duration-100 shrink-0"
+        >
+          <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
+            folder_open
+          </span>
+        </button>
+
+        <button
+          type="button"
+          disabled={processing || clips.length === 0}
+          onClick={() =>
+            void onStartExport({
+              targetWidth: targetDims.width,
+              targetHeight: targetDims.height,
+              videoBitrate: exportPlan.videoBitrate,
+              audioBitrate: exportPlan.audioBitrate,
+              estimatedBytes: exportPlan.estimatedBytes,
+            })
+          }
+          className="flex-1 min-w-0 inline-flex items-center justify-center gap-gutter-xs min-h-[48px] px-gutter-md rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-lg hover:opacity-90 active:scale-[0.99] disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-light-primary dark:focus-visible:outline-dark-primary transition-all duration-100"
+        >
+          <span className="material-symbols-outlined text-[20px] shrink-0" aria-hidden="true">
+            movie
+          </span>
+          <span className="truncate">
+            {processing
+              ? `Exporting (${progress}%)`
+              : clips.length >= 2
+                ? `Export (${clips.length})`
+                : 'Export Video'}
+          </span>
+        </button>
+      </div>
     </div>
   );
 };

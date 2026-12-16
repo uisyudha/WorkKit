@@ -19,7 +19,7 @@
   --color-light-surface-container-highest: #CBD5E1;
   --color-light-on-surface-variant: #475569;
   --color-light-outline: #64748B;
-  --color-light-outline-variant: #CBD5E1;
+  --color-light-outline-variant: #E2E8F0;
   --color-light-success: #16A34A;
   --color-light-on-success: #272727;
   --color-light-success-container: #DCFCE7;
@@ -111,6 +111,13 @@
   }
 }
 
+@utility text-headline-lg {
+  font-size: 24px;
+  line-height: 32px;
+  letter-spacing: -0.02em;
+  font-weight: 600;
+}
+
 @utility text-headline-lg-mobile {
   font-size: 20px;
   line-height: 28px;
@@ -166,4 +173,12 @@
   font-size: 12px;
   line-height: 16px;
   font-weight: 500;
+}
+
+@utility no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+  &::-webkit-scrollbar {
+    display: none;
+  }
 }

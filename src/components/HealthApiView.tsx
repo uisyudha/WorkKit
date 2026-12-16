@@ -20,6 +20,8 @@ export interface SatuSehatTokenResult {
 
 interface HealthApiViewProps {
   onBack: () => void;
+  isDark?: boolean;
+  onToggleTheme?: () => void;
   settings: WorkKitSettings;
   onUpdateSettings: (next: WorkKitSettings) => void;
   onOpenSettings: (ssEnv?: 'staging' | 'production', bpjsEnv?: 'dev' | 'production') => void;
@@ -74,6 +76,8 @@ async function decryptBpjsInBrowser(
 
 export const HealthApiView: React.FC<HealthApiViewProps> = ({
   onBack,
+  isDark,
+  onToggleTheme,
   settings,
   onUpdateSettings,
   onOpenSettings,
@@ -855,6 +859,8 @@ export const HealthApiView: React.FC<HealthApiViewProps> = ({
             : 'API Explorer'
         }
         onBack={onBack}
+        isDark={isDark}
+        onToggleTheme={onToggleTheme}
         rightSlot={
           <div
             className="inline-flex items-center p-0.5 rounded-full bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant"
@@ -865,19 +871,19 @@ export const HealthApiView: React.FC<HealthApiViewProps> = ({
               type="button"
               aria-pressed={env === 'production'}
               onClick={() => setEnv('production')}
-              className={`px-gutter-sm py-0.5 rounded-full font-label text-label-sm transition-colors duration-100 ${
+              className={`min-h-[36px] px-gutter-sm rounded-full font-label text-label-sm transition-colors duration-100 ${
                 env === 'production'
                   ? 'bg-light-primary-container dark:bg-dark-primary-container text-light-on-primary-container dark:text-dark-on-primary-container'
                   : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface'
               }`}
             >
-              {provider === 'satusehat' || provider === 'bpjs' ? 'Prod' : 'Production'}
+              {provider === 'satusehat' || provider === 'bpjs' ? 'Prod' : 'Prod'}
             </button>
             <button
               type="button"
               aria-pressed={env === 'sandbox'}
               onClick={() => setEnv('sandbox')}
-              className={`px-gutter-sm py-0.5 rounded-full font-label text-label-sm transition-colors duration-100 ${
+              className={`min-h-[36px] px-gutter-sm rounded-full font-label text-label-sm transition-colors duration-100 ${
                 env === 'sandbox'
                   ? 'bg-light-warning-container dark:bg-dark-warning-container text-light-on-warning-container dark:text-dark-on-warning-container'
                   : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface'
@@ -889,12 +895,16 @@ export const HealthApiView: React.FC<HealthApiViewProps> = ({
         }
       />
 
-      <main className="flex-1 px-page-margin py-gutter-lg flex flex-col gap-gutter-lg">
+      <main
+        className={`flex-1 px-page-margin py-gutter-lg flex flex-col gap-gutter-lg ${
+          provider !== 'custom' ? 'pb-24 lg:pb-gutter-lg' : ''
+        }`}
+      >
         {/* Provider Selector */}
         <div
           role="tablist"
           aria-label="API Provider"
-          className="grid grid-cols-3 gap-gutter-xs p-gutter-xs rounded bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant max-w-[460px] w-full"
+          className="grid grid-cols-3 gap-gutter-xs p-1 rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant max-w-[460px] w-full"
         >
           {(
             [
@@ -911,7 +921,7 @@ export const HealthApiView: React.FC<HealthApiViewProps> = ({
                 role="tab"
                 aria-selected={selected}
                 onClick={() => handleProviderChange(tab.id)}
-                className={`min-h-[36px] px-gutter-xs py-gutter-xs rounded-sm font-label text-label-sm truncate transition-colors duration-100 ${
+                className={`min-h-[40px] px-gutter-xs py-gutter-xs rounded font-label text-label-sm truncate transition-colors duration-100 ${
                   selected
                     ? 'bg-light-primary-container dark:bg-dark-primary-container text-light-on-primary-container dark:text-dark-on-primary-container'
                     : 'bg-transparent text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface'
@@ -955,11 +965,11 @@ export const HealthApiView: React.FC<HealthApiViewProps> = ({
           <>
             {/* Custom Endpoint Flow */}
             <section aria-label="Custom endpoint" className="flex flex-col gap-gutter-md">
-              <div className="flex items-center gap-gutter-sm min-h-[44px] px-gutter-md rounded bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant focus-within:border-light-primary dark:focus-within:border-dark-primary">
+              <div className="flex items-center gap-gutter-sm min-h-[48px] px-gutter-md rounded-md bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant focus-within:border-light-primary dark:focus-within:border-dark-primary">
                 <button
                   type="button"
                   onClick={() => setMethod((m) => (m === 'GET' ? 'POST' : 'GET'))}
-                  className="px-gutter-sm py-0.5 rounded-sm bg-light-secondary-container dark:bg-dark-secondary-container text-light-primary dark:text-dark-primary font-mono text-mono-sm shrink-0"
+                  className="min-h-[32px] px-gutter-sm py-0.5 rounded-full bg-light-secondary-container dark:bg-dark-secondary-container text-light-on-secondary-container dark:text-dark-on-secondary-container font-mono text-mono-sm shrink-0"
                 >
                   {method}
                 </button>
@@ -976,10 +986,10 @@ export const HealthApiView: React.FC<HealthApiViewProps> = ({
                 <textarea
                   aria-label="JSON request body"
                   placeholder='{"resourceType": "..."}'
-                  rows={3}
+                  rows={4}
                   value={requestBody}
                   onChange={(e) => setRequestBody(e.target.value)}
-                  className="w-full p-gutter-sm rounded bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface focus:border-light-primary dark:focus:border-dark-primary focus:outline-none"
+                  className="w-full p-gutter-md rounded-md bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface focus:border-light-primary dark:focus:border-dark-primary focus:outline-none"
                 />
               )}
             </section>
@@ -988,7 +998,7 @@ export const HealthApiView: React.FC<HealthApiViewProps> = ({
               type="button"
               disabled={sending || fetchingToken}
               onClick={handleSendCustomRequest}
-              className="w-full inline-flex items-center justify-center gap-gutter-sm min-h-[48px] px-gutter-lg py-gutter-md rounded bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-lg hover:opacity-90 active:opacity-80 disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-light-primary dark:focus-visible:outline-dark-primary transition-colors duration-100"
+              className="w-full inline-flex items-center justify-center gap-gutter-sm min-h-[48px] px-gutter-lg py-gutter-md rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-lg hover:opacity-90 active:scale-[0.99] disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-light-primary dark:focus-visible:outline-dark-primary transition-all duration-100"
             >
               <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
                 send
@@ -1010,7 +1020,7 @@ export const HealthApiView: React.FC<HealthApiViewProps> = ({
                 <button
                   type="button"
                   onClick={handleCopyJson}
-                  className="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-sm bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-primary dark:text-dark-primary font-label text-label-sm hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high transition-colors duration-100"
+                  className="inline-flex items-center gap-gutter-xs min-h-[36px] px-gutter-sm py-gutter-xs rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-primary dark:text-dark-primary font-label text-label-sm hover:border-light-primary dark:hover:border-dark-primary transition-colors duration-100"
                 >
                   <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
                     content_copy

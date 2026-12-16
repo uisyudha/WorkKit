@@ -105,13 +105,13 @@ export const BpjsModuleSheet: React.FC<BpjsModuleSheetProps> = ({
               type="button"
               onClick={onClose}
               aria-label="Close module selector"
-              className="inline-flex items-center justify-center w-8 h-8 rounded bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface shrink-0"
+              className="inline-flex items-center justify-center w-11 h-11 rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface hover:border-light-primary dark:hover:border-dark-primary transition-colors duration-100 shrink-0"
             >
-              <span className="material-symbols-outlined text-[18px]">close</span>
+              <span className="material-symbols-outlined text-[20px]">close</span>
             </button>
           </div>
 
-          <div className="flex items-center gap-gutter-sm min-h-10 px-gutter-md rounded bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant focus-within:border-light-primary dark:focus-within:border-dark-primary">
+          <div className="flex items-center gap-gutter-sm min-h-[44px] px-gutter-md rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant focus-within:border-light-primary dark:focus-within:border-dark-primary">
             <span
               className="material-symbols-outlined text-[18px] text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0"
               aria-hidden="true"
@@ -173,8 +173,8 @@ export const BpjsModuleSheet: React.FC<BpjsModuleSheetProps> = ({
                   }}
                   className={
                     isSelected
-                      ? 'w-full px-gutter-md py-gutter-sm rounded border border-light-primary dark:border-dark-primary bg-light-primary-container dark:bg-dark-secondary-container flex items-center justify-between gap-gutter-sm text-left transition-colors duration-100'
-                      : 'w-full px-gutter-md py-gutter-sm rounded border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container dark:bg-dark-surface-container hover:border-light-primary dark:hover:border-dark-primary flex items-center justify-between gap-gutter-sm text-left transition-colors duration-100'
+                      ? 'w-full min-h-[44px] px-gutter-md py-gutter-sm rounded-md border border-light-primary dark:border-dark-primary bg-light-primary-container dark:bg-dark-secondary-container flex items-center justify-between gap-gutter-sm text-left transition-colors duration-100'
+                      : 'w-full min-h-[44px] px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container dark:bg-dark-surface-container hover:border-light-primary dark:hover:border-dark-primary flex items-center justify-between gap-gutter-sm text-left transition-colors duration-100'
                   }
                 >
                   <div className="flex items-start gap-gutter-sm min-w-0">
@@ -306,13 +306,13 @@ export const BpjsEndpointSheet: React.FC<BpjsEndpointSheetProps> = ({
               type="button"
               onClick={onClose}
               aria-label="Close endpoint selector"
-              className="inline-flex items-center justify-center w-8 h-8 rounded bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface shrink-0"
+              className="inline-flex items-center justify-center w-11 h-11 rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface hover:border-light-primary dark:hover:border-dark-primary transition-colors duration-100 shrink-0"
             >
-              <span className="material-symbols-outlined text-[18px]">close</span>
+              <span className="material-symbols-outlined text-[20px]">close</span>
             </button>
           </div>
 
-          <div className="flex items-center gap-gutter-sm min-h-10 px-gutter-md rounded bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant focus-within:border-light-primary dark:focus-within:border-dark-primary">
+          <div className="flex items-center gap-gutter-sm min-h-[44px] px-gutter-md rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant focus-within:border-light-primary dark:focus-within:border-dark-primary">
             <span
               className="material-symbols-outlined text-[18px] text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0"
               aria-hidden="true"
@@ -349,11 +349,11 @@ export const BpjsEndpointSheet: React.FC<BpjsEndpointSheetProps> = ({
             <span className="font-mono text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
               Scope pencarian
             </span>
-            <div className="inline-flex items-center p-0.5 rounded bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant">
+            <div className="inline-flex items-center p-1 rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant">
               <button
                 type="button"
                 onClick={() => setSearchAllModules(false)}
-                className={`px-2 py-0.5 rounded-sm font-label text-[11px] whitespace-nowrap transition-colors ${
+                className={`min-h-[34px] px-2.5 py-0.5 rounded font-label text-[11px] whitespace-nowrap transition-colors ${
                   !searchAllModules
                     ? 'bg-light-primary-container dark:bg-dark-primary-container text-light-on-primary-container dark:text-dark-on-primary-container'
                     : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
@@ -364,7 +364,7 @@ export const BpjsEndpointSheet: React.FC<BpjsEndpointSheetProps> = ({
               <button
                 type="button"
                 onClick={() => setSearchAllModules(true)}
-                className={`px-2 py-0.5 rounded-sm font-label text-[11px] whitespace-nowrap transition-colors ${
+                className={`min-h-[34px] px-2.5 py-0.5 rounded font-label text-[11px] whitespace-nowrap transition-colors ${
                   searchAllModules
                     ? 'bg-light-primary-container dark:bg-dark-primary-container text-light-on-primary-container dark:text-dark-on-primary-container'
                     : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
@@ -414,8 +414,8 @@ export const BpjsEndpointSheet: React.FC<BpjsEndpointSheetProps> = ({
                   }}
                   className={
                     isSelected
-                      ? 'w-full px-gutter-md py-gutter-sm rounded border border-light-primary dark:border-dark-primary bg-light-primary-container dark:bg-dark-secondary-container flex flex-col gap-1 text-left transition-colors duration-100'
-                      : 'w-full px-gutter-md py-gutter-sm rounded border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container dark:bg-dark-surface-container hover:border-light-primary dark:hover:border-dark-primary flex flex-col gap-1 text-left transition-colors duration-100'
+                      ? 'w-full min-h-[44px] px-gutter-md py-gutter-sm rounded-md border border-light-primary dark:border-dark-primary bg-light-primary-container dark:bg-dark-secondary-container flex flex-col gap-1 text-left transition-colors duration-100'
+                      : 'w-full min-h-[44px] px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container dark:bg-dark-surface-container hover:border-light-primary dark:hover:border-dark-primary flex flex-col gap-1 text-left transition-colors duration-100'
                   }
                 >
                   <div className="flex items-center justify-between gap-gutter-xs w-full">
