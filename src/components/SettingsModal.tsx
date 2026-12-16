@@ -6,6 +6,7 @@ interface SettingsModalProps {
   onSave: (next: WorkKitSettings) => void;
   onClose: () => void;
   initialSatuSehatEnv?: 'staging' | 'production';
+  initialBpjsEnv?: 'dev' | 'production';
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
@@ -13,10 +14,30 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onSave,
   onClose,
   initialSatuSehatEnv = 'production',
+  initialBpjsEnv = 'production',
 }) => {
   const [draft, setDraft] = useState<WorkKitSettings>(settings);
   const [showSecrets, setShowSecrets] = useState(false);
+  const [bpjsEnv, setBpjsEnv] = useState<'dev' | 'production'>(initialBpjsEnv);
   const [ssEnv, setSsEnv] = useState<'staging' | 'production'>(initialSatuSehatEnv);
+
+  const updateBpjsField = (
+    field: 'baseUrl' | 'consId' | 'secretKey' | 'userKey' | 'kodePpk' | 'userWs',
+    value: string
+  ) => {
+    setDraft((prev) => ({
+      ...prev,
+      bpjs: {
+        ...prev.bpjs,
+        [bpjsEnv]: {
+          ...prev.bpjs[bpjsEnv],
+          [field]: value,
+        },
+      },
+    }));
+  };
+
+  const activeBpjsDraft = draft.bpjs[bpjsEnv];
 
   const updateSatuSehatField = (
     field: 'baseUrl' | 'authUrl' | 'organizationId' | 'clientId' | 'clientSecret' | 'accessToken',
@@ -38,6 +59,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    const cleanBpjs = (cfg: WorkKitSettings['bpjs']['production'], fallbackUrl: string) => ({
+      baseUrl: cfg.baseUrl.trim().replace(/\/+$/, '') || fallbackUrl,
+      consId: cfg.consId.trim(),
+      secretKey: cfg.secretKey.trim(),
+      userKey: cfg.userKey.trim(),
+      kodePpk: cfg.kodePpk.trim(),
+      userWs: cfg.userWs.trim(),
+    });
     const cleanSs = (cfg: WorkKitSettings['satuSehat']['production']) => ({
       ...cfg,
       baseUrl: cfg.baseUrl.trim().replace(/\/+$/, ''),
@@ -51,16 +80,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       ...draft,
       apiBaseUrl: draft.apiBaseUrl.trim().replace(/\/+$/, ''),
       bpjs: {
-        ...draft.bpjs,
-        baseUrl: draft.bpjs.baseUrl.trim().replace(/\/+$/, ''),
-        prodBaseUrl: (draft.bpjs.prodBaseUrl || 'https://apijkn.bpjs-kesehatan.go.id/vclaim-rest')
-          .trim()
-          .replace(/\/+$/, ''),
-        consId: draft.bpjs.consId.trim(),
-        secretKey: draft.bpjs.secretKey.trim(),
-        userKey: draft.bpjs.userKey.trim(),
-        kodePpk: (draft.bpjs.kodePpk || '').trim(),
-        userWs: (draft.bpjs.userWs || '').trim(),
+        dev: cleanBpjs(
+          draft.bpjs.dev,
+          'https://apijkn-dev.bpjs-kesehatan.go.id/vclaim-rest-dev'
+        ),
+        production: cleanBpjs(
+          draft.bpjs.production,
+          'https://apijkn.bpjs-kesehatan.go.id/vclaim-rest'
+        ),
       },
       satuSehat: {
         staging: cleanSs(draft.satuSehat.staging),
@@ -78,6 +105,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     typeof __APP_BUILD__ !== 'undefined'
       ? __APP_BUILD__
       : import.meta.env.VITE_APP_BUILD || 'local';
+
+  const hasBpjsCreds = (cfg: WorkKitSettings['bpjs']['production']) =>
+    Boolean(cfg.consId.trim() && cfg.secretKey.trim() && cfg.userKey.trim());
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs">
@@ -101,80 +131,106 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="space-y-2.5">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <span className="font-label text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                BPJS Kesehatan VClaim
+                BPJS VClaim
               </span>
-              <button
-                type="button"
-                onClick={() => setShowSecrets((s) => !s)}
-                className="font-mono text-mono-sm text-light-primary dark:text-dark-primary"
-              >
-                {showSecrets ? 'Hide Keys' : 'Show Keys'}
-              </button>
+              <div className="flex items-center gap-2">
+                <div
+                  role="group"
+                  aria-label="BPJS environment"
+                  className="inline-flex items-center p-0.5 rounded bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setBpjsEnv('production')}
+                    className={`px-2 py-0.5 rounded-sm font-label text-label-sm transition-colors ${
+                      bpjsEnv === 'production'
+                        ? 'bg-light-primary-container dark:bg-dark-primary-container text-light-on-primary-container dark:text-dark-on-primary-container'
+                        : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
+                    }`}
+                  >
+                    Production{hasBpjsCreds(draft.bpjs.production) ? ' ✓' : ''}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setBpjsEnv('dev')}
+                    className={`px-2 py-0.5 rounded-sm font-label text-label-sm transition-colors ${
+                      bpjsEnv === 'dev'
+                        ? 'bg-light-warning-container dark:bg-dark-warning-container text-light-on-warning-container dark:text-dark-on-warning-container'
+                        : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
+                    }`}
+                  >
+                    Dev{hasBpjsCreds(draft.bpjs.dev) ? ' ✓' : ''}
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowSecrets((s) => !s)}
+                  className="font-mono text-[11px] text-light-primary dark:text-dark-primary whitespace-nowrap"
+                >
+                  {showSecrets ? 'Hide' : 'Show'}
+                </button>
+              </div>
             </div>
 
             <label className="block space-y-1">
               <span className="block font-mono text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                Dev Base URL
+                Base URL Endpoint ({bpjsEnv === 'dev' ? 'Dev' : 'Production'})
               </span>
               <input
                 type="url"
-                placeholder="https://apijkn-dev.bpjs-kesehatan.go.id/vclaim-rest-dev"
-                value={draft.bpjs.baseUrl}
-                onChange={(e) =>
-                  setDraft({ ...draft, bpjs: { ...draft.bpjs, baseUrl: e.target.value } })
+                placeholder={
+                  bpjsEnv === 'dev'
+                    ? 'https://apijkn-dev.bpjs-kesehatan.go.id/vclaim-rest-dev'
+                    : 'https://apijkn.bpjs-kesehatan.go.id/vclaim-rest'
                 }
-                className="w-full min-h-[40px] px-gutter-sm rounded bg-light-surface-container dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-sm"
-              />
-            </label>
-
-            <label className="block space-y-1">
-              <span className="block font-mono text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                Prod Base URL
-              </span>
-              <input
-                type="url"
-                placeholder="https://apijkn.bpjs-kesehatan.go.id/vclaim-rest"
-                value={draft.bpjs.prodBaseUrl ?? 'https://apijkn.bpjs-kesehatan.go.id/vclaim-rest'}
-                onChange={(e) =>
-                  setDraft({ ...draft, bpjs: { ...draft.bpjs, prodBaseUrl: e.target.value } })
-                }
+                value={activeBpjsDraft.baseUrl}
+                onChange={(e) => updateBpjsField('baseUrl', e.target.value)}
                 className="w-full min-h-[40px] px-gutter-sm rounded bg-light-surface-container dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-sm"
               />
             </label>
 
             <div className="grid grid-cols-3 gap-gutter-sm">
-              <input
-                type="text"
-                placeholder="ConsID"
-                aria-label="BPJS ConsID"
-                value={draft.bpjs.consId}
-                onChange={(e) =>
-                  setDraft({ ...draft, bpjs: { ...draft.bpjs, consId: e.target.value } })
-                }
-                className="w-full min-h-[40px] px-gutter-sm rounded bg-light-surface-container dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-sm"
-              />
-              <input
-                type={showSecrets ? 'text' : 'password'}
-                placeholder="SecretKey"
-                aria-label="BPJS SecretKey"
-                value={draft.bpjs.secretKey}
-                onChange={(e) =>
-                  setDraft({ ...draft, bpjs: { ...draft.bpjs, secretKey: e.target.value } })
-                }
-                className="w-full min-h-[40px] px-gutter-sm rounded bg-light-surface-container dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-sm"
-              />
-              <input
-                type={showSecrets ? 'text' : 'password'}
-                placeholder="UserKey"
-                aria-label="BPJS UserKey"
-                value={draft.bpjs.userKey}
-                onChange={(e) =>
-                  setDraft({ ...draft, bpjs: { ...draft.bpjs, userKey: e.target.value } })
-                }
-                className="w-full min-h-[40px] px-gutter-sm rounded bg-light-surface-container dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-sm"
-              />
+              <label className="block space-y-1">
+                <span className="block font-mono text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                  ConsID
+                </span>
+                <input
+                  type="text"
+                  placeholder="ConsID"
+                  aria-label="BPJS ConsID"
+                  value={activeBpjsDraft.consId}
+                  onChange={(e) => updateBpjsField('consId', e.target.value)}
+                  className="w-full min-h-[40px] px-gutter-sm rounded bg-light-surface-container dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-sm"
+                />
+              </label>
+              <label className="block space-y-1">
+                <span className="block font-mono text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                  SecretKey
+                </span>
+                <input
+                  type={showSecrets ? 'text' : 'password'}
+                  placeholder="SecretKey"
+                  aria-label="BPJS SecretKey"
+                  value={activeBpjsDraft.secretKey}
+                  onChange={(e) => updateBpjsField('secretKey', e.target.value)}
+                  className="w-full min-h-[40px] px-gutter-sm rounded bg-light-surface-container dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-sm"
+                />
+              </label>
+              <label className="block space-y-1">
+                <span className="block font-mono text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                  UserKey
+                </span>
+                <input
+                  type={showSecrets ? 'text' : 'password'}
+                  placeholder="UserKey"
+                  aria-label="BPJS UserKey"
+                  value={activeBpjsDraft.userKey}
+                  onChange={(e) => updateBpjsField('userKey', e.target.value)}
+                  className="w-full min-h-[40px] px-gutter-sm rounded bg-light-surface-container dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-sm"
+                />
+              </label>
             </div>
 
             <div className="grid grid-cols-2 gap-gutter-sm">
@@ -185,10 +241,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <input
                   type="text"
                   placeholder="0301R001"
-                  value={draft.bpjs.kodePpk ?? ''}
-                  onChange={(e) =>
-                    setDraft({ ...draft, bpjs: { ...draft.bpjs, kodePpk: e.target.value } })
-                  }
+                  value={activeBpjsDraft.kodePpk}
+                  onChange={(e) => updateBpjsField('kodePpk', e.target.value)}
                   className="w-full min-h-[40px] px-gutter-sm rounded bg-light-surface-container dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-sm"
                 />
               </label>
@@ -199,10 +253,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <input
                   type="text"
                   placeholder="Coba Ws"
-                  value={draft.bpjs.userWs ?? ''}
-                  onChange={(e) =>
-                    setDraft({ ...draft, bpjs: { ...draft.bpjs, userWs: e.target.value } })
-                  }
+                  value={activeBpjsDraft.userWs}
+                  onChange={(e) => updateBpjsField('userWs', e.target.value)}
                   className="w-full min-h-[40px] px-gutter-sm rounded bg-light-surface-container dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-sm"
                 />
               </label>

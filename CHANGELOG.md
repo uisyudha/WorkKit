@@ -2,9 +2,18 @@
 
 All notable changes to **WorkKit / WorkBench** are documented in this file.
 
-## [1.2.0] - 2026-12-14
+## [1.2.0] - 2026-12-16
 
 ### Added
+- **Smart Browser (`SmartBrowserView`, `DynamicIslandPlayer`, `YouTubeMiniPlayer`, `adShield`, `WorkKitSmartBrowser`, `server.ts`)**:
+  - Added the 5th **Utilities** module (**Smart Browser**, badge `Shield`) with address/search bar, history Back/Forward/Refresh, Tab Manager, and `AdShield Active` toggle (updating Utilities counter from `4 modules` to `6 modules`).
+  - Implemented aggressive network & DOM ad/tracker filtering (`/api/browser/fetch`, `/api/browser/asset`, `WorkKitSmartBrowser.shouldInterceptRequest`), auto-popup / wild `window.open` / `target="_blank"` blocking, and external deep-link/app-intent blocking (`intent://`, `market://`, `shopee://`, `tokopedia://`, `lazada://`, `gojek://`, `grab://`, etc.) with live toast alerts.
+  - Added **YouTube Ad-Free & Background Mode**: `youtube-nocookie.com` embed with ad CSS/skip-ad cleanup, `MediaSession` lock-screen controls, persistent **Floating Mini-Player (PiP)** draggable across modules/tabs, and interactive top **Dynamic Island** capsule controller (thumbnail, equalizer animation, Play/Pause, Next, Expand).
+  - Added **Video Sniffer** (`.mp4`, `.m3u8`, `.webm`, `<video>`, and YouTube links) with a floating **Unduh Video** picker (`MP4 1080p/720p/480p` / `MP3 192kbps`) dispatching directly into **Download Manager**.
+- **Download Manager & Torrent Integration (`DownloadManagerView`, `downloadEngine`, `torrentParser`, `DashboardGrid`, `App`, `VideoGrabView`, `server.ts`)**:
+  - Added the 6th **Utilities** module (**Download Manager**, badge `Active`) supporting **4 filter tabs** (`Semua`, `Berjalan`, `Selesai`, `Torrent`), direct URL probe (`/api/downloads/probe`), Magnet URI (`magnet:?xt=urn:btih:...`), and `.torrent` file Bencode parsing + SHA-1 InfoHash calculation with live HTTP BitTorrent tracker inspection (`Seeds` / `Peers`) and selective file checklists.
+  - Built 3-thread bounded `512 KB` HTTP `Range` downloading (`/api/downloads/chunk`) with **IndexedDB** chunk persistence for genuine **Pause (Jeda)** / **Continue (Lanjutkan)** / **Cancel** / **Retry**, live EMA speed & ETA telemetry, configurable concurrent slot limit (`1–5`), Wi-Fi Only gating, and Android MediaStore folder saving (`targetDir`).
+  - Unified Smart Browser sniffed downloads and **VideoGrab** jobs inside **Download Manager** and the **Queue** tab without duplicating queue entries.
 - **BPJS Kesehatan VClaim (FKRTL) Full API Client (`BpjsVclaimExplorer`, `BpjsVclaimSheet`, `BpjsFriendlyViewer`, `bpjsVclaimCatalog`, `HealthApiView`, `SettingsModal`, `http_bridge.py`)**:
   - Added full **VClaim (FKRTL)** Trust Mark catalog covering **8 modules** (**Peserta [2]**, **SEP [23]**, **Rujukan [19]**, **Rencana Kontrol / SPRI [13]**, **Monitoring [4]**, **LPK [4]**, **PRB [6]**, **Referensi [16]**) with **87 endpoints**, searchable Module & Endpoint bottom sheets (including an cross-module "Semua (87)" search filter), dynamic `GET` parameter forms (`yyyy-MM-dd` date inputs & dropdown enums), live resolved URL preview + copy, and `POST`/`PUT`/`DELETE` JSON payload editor with `Format JSON`, `Reset Template`, and real-time syntax validation.
   - Implemented automatic Dev (`vclaim-rest-dev`) / Prod (`vclaim-rest`) Base URL toggling, configurable `cons_id`, `secret_key`, `user_key`, `kode_ppk`, and `user_ws` defaults in Settings, automatic UTC Unix `X-timestamp` & `HMAC-SHA256` Base64 `X-signature` generation, method-exact `Content-Type` headers (`application/json; charset=utf-8` for `GET`, `Application/x-www-form-urlencoded` raw JSON string body for `POST`/`PUT`/`DELETE`), and automatic **AES-256-CBC + `LZString.decompressFromEncodedURIComponent()`** decryption with **Friendly View / Decrypted JSON / Raw Response** tabs.

@@ -117,12 +117,12 @@ export const BpjsVclaimExplorer: React.FC<BpjsVclaimExplorerProps> = ({
   }, [userKey]);
 
   useEffect(() => {
-    if (kodePpk) setKodePpkInput(kodePpk);
-  }, [kodePpk]);
+    setKodePpkInput(kodePpk || '0301R001');
+  }, [kodePpk, env]);
 
   useEffect(() => {
-    if (userWs) setUserWsInput(userWs);
-  }, [userWs]);
+    setUserWsInput(userWs || 'Coba Ws');
+  }, [userWs, env]);
 
   const activeModule: VClaimModule = useMemo(
     () => VCLAIM_MODULES.find((m) => m.id === selectedModuleId) ?? DEFAULT_MODULE,
@@ -317,12 +317,12 @@ export const BpjsVclaimExplorer: React.FC<BpjsVclaimExplorerProps> = ({
                   className="inline-flex items-center gap-1 px-gutter-sm py-0.5 rounded-full bg-light-warning-container dark:bg-dark-warning-container text-light-on-warning-container dark:text-dark-on-warning-container font-label text-label-sm shrink-0 hover:opacity-90"
                 >
                   <span className="w-1.5 h-1.5 rounded-full bg-light-warning dark:bg-dark-warning" aria-hidden="true" />
-                  <span>Set BPJS Keys</span>
+                  <span>Set Keys ({env === 'production' ? 'Prod' : 'Dev'})</span>
                 </button>
               ) : (
                 <span className="inline-flex items-center gap-1 px-gutter-sm py-0.5 rounded-full bg-light-success-container dark:bg-dark-success-container text-light-on-success-container dark:text-dark-on-success-container font-label text-label-sm shrink-0">
                   <span className="w-1.5 h-1.5 rounded-full bg-light-success dark:bg-dark-success" aria-hidden="true" />
-                  <span>HMAC-SHA256 Ready</span>
+                  <span>{env === 'production' ? 'Prod' : 'Dev'} · HMAC-SHA256</span>
                 </span>
               )}
             </div>

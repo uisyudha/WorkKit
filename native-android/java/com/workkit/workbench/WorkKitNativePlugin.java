@@ -1087,4 +1087,42 @@ public class WorkKitNativePlugin extends Plugin {
             }
         });
     }
+
+    @PluginMethod
+    public void openSmartBrowser(PluginCall call) {
+        String url = call.getString("url", "");
+        boolean adShield = Boolean.TRUE.equals(call.getBoolean("adShield", true));
+        if (url == null || url.trim().isEmpty()) {
+            call.reject("URL is required");
+            return;
+        }
+        final String cleanUrl = url.trim();
+        WorkKitSmartBrowser.open(
+            getActivity(),
+            cleanUrl,
+            adShield,
+            new WorkKitSmartBrowser.EventSink() {
+                @Override
+                public void onEvent(String type, JSObject payload) {
+                    JSObject ev = payload != null ? payload : new JSObject();
+                    ev.put("type", type);
+                    notifyListeners("smartBrowserEvent", ev);
+                }
+
+                @Override
+                public void onClosed(String finalUrl, String title, JSArray detectedMedia) {
+                    JSObject ret = new JSObject();
+                    ret.put("finalUrl", finalUrl != null ? finalUrl : cleanUrl);
+                    ret.put("title", title != null ? title : "");
+                    ret.put("detectedMedia", detectedMedia != null ? detectedMedia : new JSArray());
+                    call.resolve(ret);
+                }
+
+                @Override
+                public void onError(String message) {
+                    call.reject(message != null ? message : "Native Smart Browser failed");
+                }
+            }
+        );
+    }
 }

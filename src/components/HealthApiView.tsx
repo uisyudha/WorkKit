@@ -22,7 +22,7 @@ interface HealthApiViewProps {
   onBack: () => void;
   settings: WorkKitSettings;
   onUpdateSettings: (next: WorkKitSettings) => void;
-  onOpenSettings: (ssEnv?: 'staging' | 'production') => void;
+  onOpenSettings: (ssEnv?: 'staging' | 'production', bpjsEnv?: 'dev' | 'production') => void;
   onTaskStateChange: (running: boolean) => void;
   onAddLog: (module: AppLogEntry['module'], message: string, level?: AppLogEntry['level']) => void;
   onUpdateRecentTask: (summary: RecentTaskSummary) => void;
@@ -86,6 +86,8 @@ export const HealthApiView: React.FC<HealthApiViewProps> = ({
   const [method, setMethod] = useState<'GET' | 'POST'>('GET');
   const [endpointPath, setEndpointPath] = useState('https://jsonplaceholder.typicode.com/todos/1');
   const [requestBody, setRequestBody] = useState('');
+  const bpjsEnv: 'dev' | 'production' = env === 'production' ? 'production' : 'dev';
+  const activeBpjs = settings.bpjs[bpjsEnv];
   const ssEnv: 'staging' | 'production' = env === 'production' ? 'production' : 'staging';
   const activeSatuSehat = settings.satuSehat[ssEnv];
   const [orgIdInput, setOrgIdInput] = useState(() => activeSatuSehat.organizationId || '');
@@ -124,15 +126,12 @@ export const HealthApiView: React.FC<HealthApiViewProps> = ({
   }, [endpointPath, provider, effectiveOrgId]);
 
   const bpjsActiveBaseUrl = useMemo(() => {
-    const devBase =
-      settings.bpjs.baseUrl.trim().replace(/\/+$/, '') ||
-      'https://apijkn-dev.bpjs-kesehatan.go.id/vclaim-rest-dev';
-    const prodBase =
-      (settings.bpjs.prodBaseUrl || 'https://apijkn.bpjs-kesehatan.go.id/vclaim-rest')
-        .trim()
-        .replace(/\/+$/, '');
-    return env === 'production' ? prodBase : devBase;
-  }, [env, settings.bpjs.baseUrl, settings.bpjs.prodBaseUrl]);
+    const fallback =
+      bpjsEnv === 'production'
+        ? 'https://apijkn.bpjs-kesehatan.go.id/vclaim-rest'
+        : 'https://apijkn-dev.bpjs-kesehatan.go.id/vclaim-rest-dev';
+    return activeBpjs.baseUrl.trim().replace(/\/+$/, '') || fallback;
+  }, [bpjsEnv, activeBpjs.baseUrl]);
 
   const fullTargetUrl = useMemo(() => {
     if (resolvedEndpointPath.startsWith('http://') || resolvedEndpointPath.startsWith('https://')) {
@@ -451,16 +450,16 @@ export const HealthApiView: React.FC<HealthApiViewProps> = ({
     onUpdateRecentTask({ label: `${provider.toUpperCase()} API query`, status: 'running' });
 
     const ts = String(Math.floor(Date.now() / 1000));
-    const effectiveConsId = settings.bpjs.consId;
+    const effectiveConsId = activeBpjs.consId;
     const headers: Record<string, string> = { Accept: 'application/json' };
 
     try {
       if (provider === 'bpjs') {
-        const sig = await computeBpjsSignature(effectiveConsId, settings.bpjs.secretKey, ts);
+        const sig = await computeBpjsSignature(effectiveConsId, activeBpjs.secretKey, ts);
         if (effectiveConsId) headers['X-cons-id'] = effectiveConsId;
         headers['X-timestamp'] = ts;
         if (sig) headers['X-signature'] = sig;
-        if (settings.bpjs.userKey) headers['user_key'] = settings.bpjs.userKey;
+        if (activeBpjs.userKey) headers['user_key'] = activeBpjs.userKey;
       } else if (provider === 'satusehat') {
         headers['Accept'] = 'application/fhir+json';
         if (method === 'POST') {
@@ -513,12 +512,12 @@ export const HealthApiView: React.FC<HealthApiViewProps> = ({
         typeof finalData === 'object' &&
         typeof (finalData as { response?: unknown }).response === 'string' &&
         effectiveConsId &&
-        settings.bpjs.secretKey
+        activeBpjs.secretKey
       ) {
         try {
           const decrypted = await decryptBpjsInBrowser(
             effectiveConsId,
-            settings.bpjs.secretKey,
+            activeBpjs.secretKey,
             ts,
             (finalData as { response: string }).response
           );
@@ -649,9 +648,9 @@ export const HealthApiView: React.FC<HealthApiViewProps> = ({
     onUpdateRecentTask({ label: `VClaim · ${endpoint.title}`, status: 'running' });
 
     const ts = overrideTimestamp?.trim() || String(Math.floor(Date.now() / 1000));
-    const effectiveConsId = overrideConsId?.trim() || settings.bpjs.consId.trim();
-    const effectiveSecretKey = settings.bpjs.secretKey.trim();
-    const effectiveUserKey = overrideUserKey?.trim() || settings.bpjs.userKey.trim();
+    const effectiveConsId = overrideConsId?.trim() || activeBpjs.consId.trim();
+    const effectiveSecretKey = activeBpjs.secretKey.trim();
+    const effectiveUserKey = overrideUserKey?.trim() || activeBpjs.userKey.trim();
 
     const sig = await computeBpjsSignature(effectiveConsId, effectiveSecretKey, ts);
     const headers: Record<string, string> = {
@@ -935,20 +934,20 @@ export const HealthApiView: React.FC<HealthApiViewProps> = ({
             sending={sending}
             fetchingToken={fetchingToken}
             onFetchToken={fetchSatuSehatToken}
-            onOpenSettings={() => onOpenSettings(ssEnv)}
+            onOpenSettings={() => onOpenSettings(ssEnv, bpjsEnv)}
             onExecuteRequest={executeSatuSehatRequest}
           />
         ) : provider === 'bpjs' ? (
           <BpjsVclaimExplorer
             env={env}
             baseUrl={bpjsActiveBaseUrl}
-            consId={settings.bpjs.consId}
-            secretKey={settings.bpjs.secretKey}
-            userKey={settings.bpjs.userKey}
-            kodePpk={settings.bpjs.kodePpk || '0301R001'}
-            userWs={settings.bpjs.userWs || 'Coba Ws'}
+            consId={activeBpjs.consId}
+            secretKey={activeBpjs.secretKey}
+            userKey={activeBpjs.userKey}
+            kodePpk={activeBpjs.kodePpk || '0301R001'}
+            userWs={activeBpjs.userWs || 'Coba Ws'}
             sending={sending}
-            onOpenSettings={() => onOpenSettings()}
+            onOpenSettings={() => onOpenSettings(ssEnv, bpjsEnv)}
             onComputePreviewSignature={computeBpjsSignature}
             onExecuteRequest={executeBpjsVclaimRequest}
           />

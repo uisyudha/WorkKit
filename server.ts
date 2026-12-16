@@ -10,19 +10,29 @@ const __dirname = path.dirname(__filename);
 const app = express();
 app.use(express.json({ limit: '5mb' }));
 
+import { isAdOrTrackerUrl, isExternalAppIntent } from './src/utils/adShield';
+
 function isPublicHttpUrl(rawUrl: string): URL | null {
   try {
     const parsed = new URL(rawUrl);
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
-    const host = parsed.hostname.toLowerCase();
+    const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
     if (
+      !host ||
       host === 'localhost' ||
       host === '127.0.0.1' ||
       host === '0.0.0.0' ||
       host === '::1' ||
+      host === '::' ||
+      host === 'metadata.google.internal' ||
+      host.startsWith('127.') ||
       host.startsWith('10.') ||
       host.startsWith('192.168.') ||
+      host.startsWith('169.254.') ||
       /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
+      /^(fe80|fc00|fd[0-9a-f]{2}):/i.test(host) ||
+      /^0x[0-9a-f]+$/i.test(host) ||
+      /^\d+$/.test(host) ||
       host.endsWith('.local') ||
       host.endsWith('.internal')
     ) {
@@ -32,6 +42,34 @@ function isPublicHttpUrl(rawUrl: string): URL | null {
   } catch {
     return null;
   }
+}
+
+async function fetchWithSafeRedirects(
+  rawUrl: string,
+  init: RequestInit & { timeoutMs?: number } = {},
+  maxHops = 5
+): Promise<{ response: Response; finalUrl: string }> {
+  let currentUrl = rawUrl;
+  const timeoutMs = init.timeoutMs ?? 15000;
+  for (let hop = 0; hop <= maxHops; hop++) {
+    const safe = isPublicHttpUrl(currentUrl);
+    if (!safe) {
+      throw new Error('Blocked unsafe or private target URL');
+    }
+    const resp = await fetch(safe.toString(), {
+      ...init,
+      redirect: 'manual',
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (resp.status >= 300 && resp.status < 400) {
+      const loc = resp.headers.get('location');
+      if (!loc) return { response: resp, finalUrl: safe.toString() };
+      currentUrl = new URL(loc, safe).toString();
+      continue;
+    }
+    return { response: resp, finalUrl: safe.toString() };
+  }
+  throw new Error('Too many redirects');
 }
 
 function detectSourceType(url: URL): 'youtube' | 'social' | 'direct' {
@@ -280,6 +318,695 @@ app.post('/api/health/decrypt-bpjs', (req, res) => {
       error: err instanceof Error ? err.message : 'AES-256-CBC decryption failed',
     });
   }
+});
+
+// ============================================================
+// Smart Browser Endpoints (AdShield Filter + Sniffer Proxy + YT)
+// ============================================================
+
+function buildBrowserShieldScript(pageUrl: string, adShieldEnabled: boolean): string {
+  const cfg = JSON.stringify({ pageUrl, adShieldEnabled });
+  return `
+<script>
+(function() {
+  var CFG = ${cfg};
+  var post = function(type, payload) {
+    try {
+      window.parent.postMessage(Object.assign({ __workbenchBrowser: true, type: type }, payload || {}), '*');
+    } catch (e) {}
+  };
+
+  var AD_PATTERNS = [
+    /doubleclick\\.net/i, /googlesyndication\\.com/i, /googleadservices\\.com/i,
+    /popads\\.net/i, /popcash\\.net/i, /propellerads/i, /adsterra/i,
+    /exoclick/i, /juicyads/i, /trafficjunky/i, /mgid\\.com/i, /taboola\\.com/i,
+    /outbrain\\.com/i, /adnxs\\.com/i, /criteo\\./i, /onclickalgo/i,
+    /betteradsystem/i, /histats\\.com/i, /\\/popunder/i, /\\/adserver/i, /vast\\.xml/i
+  ];
+  var INTENT_PREFIXES = [
+    'intent:', 'market:', 'shopee:', 'tokopedia:', 'lazada:', 'blibli:',
+    'bukalapak:', 'gojek:', 'grab:', 'dana:', 'ovo:', 'whatsapp:', 'tg:',
+    'fb:', 'instagram:', 'tiktok:', 'snssdk'
+  ];
+  var isAdUrl = function(u) {
+    if (!CFG.adShieldEnabled || !u) return false;
+    var s = String(u);
+    return AD_PATTERNS.some(function(re) { return re.test(s); });
+  };
+  var checkIntent = function(u) {
+    var s = String(u || '').trim().toLowerCase();
+    if (!s || s.startsWith('http://') || s.startsWith('https://') || s.startsWith('#') || s.startsWith('/')) return null;
+    for (var i = 0; i < INTENT_PREFIXES.length; i++) {
+      if (s.indexOf(INTENT_PREFIXES[i]) === 0) return INTENT_PREFIXES[i].replace(':', '');
+    }
+    if (/^[a-z][a-z0-9+.-]{1,24}:\\/\\//i.test(s)) return s.split(':')[0];
+    if (s.indexOf('javascript:') === 0) return 'javascript';
+    return null;
+  };
+  var reportedMedia = {};
+  var reportMedia = function(rawUrl, mime) {
+    if (!rawUrl) return;
+    var s = String(rawUrl);
+    if (s.indexOf('data:') === 0 || reportedMedia[s]) return;
+    var lower = s.toLowerCase().split('?')[0];
+    var mLower = String(mime || '').toLowerCase();
+    var kind = null;
+    if (/\\.m3u8$/.test(lower) || mLower.indexOf('mpegurl') !== -1) kind = 'm3u8';
+    else if (/\\.mp4$/.test(lower) || mLower.indexOf('video/mp4') !== -1) kind = 'mp4';
+    else if (/\\.webm$/.test(lower) || mLower.indexOf('video/webm') !== -1) kind = 'webm';
+    else if (/\\.(mp3|m4a|aac)$/.test(lower) || mLower.indexOf('audio/') === 0) kind = 'audio';
+    else if (mLower.indexOf('video/') === 0) kind = 'mp4';
+    if (!kind) return;
+    reportedMedia[s] = true;
+    post('WB_MEDIA_DETECTED', { url: s, mimeType: mime || '', kind: kind, title: document.title || '' });
+  };
+
+  // Block popup / wild window.open
+  var origOpen = window.open;
+  window.open = function(u) {
+    var intent = checkIntent(u);
+    if (intent && CFG.adShieldEnabled) {
+      post('WB_BLOCKED_INTENT', { scheme: intent, url: String(u || '') });
+      return null;
+    }
+    if (CFG.adShieldEnabled) {
+      post('WB_BLOCKED_POPUP', { url: String(u || '') });
+      return null;
+    }
+    return origOpen ? origOpen.apply(window, arguments) : null;
+  };
+
+  // Block wild target="_blank" & intent:// links on click
+  document.addEventListener('click', function(ev) {
+    var el = ev.target && ev.target.closest ? ev.target.closest('a, button, [data-href]') : null;
+    if (!el) return;
+    var href = el.getAttribute('href') || el.getAttribute('data-href') || '';
+    if (!href) return;
+    var intent = checkIntent(href);
+    if (intent && CFG.adShieldEnabled) {
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+      post('WB_BLOCKED_INTENT', { scheme: intent, url: href });
+      return;
+    }
+    if (el.tagName === 'A') {
+      try {
+        var resolved = new URL(href, CFG.pageUrl).toString();
+        if (isAdUrl(resolved)) {
+          ev.preventDefault();
+          ev.stopImmediatePropagation();
+          post('WB_BLOCKED_AD', { url: resolved });
+          return;
+        }
+        if (el.getAttribute('target') === '_blank' && CFG.adShieldEnabled) {
+          ev.preventDefault();
+          post('WB_NAVIGATE', { url: resolved });
+          return;
+        }
+        if (/^https?:/i.test(resolved)) {
+          ev.preventDefault();
+          post('WB_NAVIGATE', { url: resolved });
+        }
+      } catch (e) {}
+    }
+  }, true);
+
+  // Network Fetch & XHR interceptor
+  if (typeof window.fetch === 'function') {
+    var origFetch = window.fetch;
+    window.fetch = function(input, init) {
+      var u = typeof input === 'string' ? input : (input && input.url) || '';
+      var intent = checkIntent(u);
+      if (intent && CFG.adShieldEnabled) {
+        post('WB_BLOCKED_INTENT', { scheme: intent, url: u });
+        return Promise.reject(new Error('Blocked external scheme'));
+      }
+      if (isAdUrl(u)) {
+        post('WB_BLOCKED_AD', { url: u });
+        return Promise.resolve(new Response('', { status: 204 }));
+      }
+      reportMedia(u, '');
+      return origFetch.apply(window, arguments).then(function(resp) {
+        try {
+          var ct = resp.headers && resp.headers.get ? resp.headers.get('content-type') : '';
+          reportMedia(resp.url || u, ct);
+        } catch (e) {}
+        return resp;
+      });
+    };
+  }
+
+  if (window.XMLHttpRequest && XMLHttpRequest.prototype) {
+    var origXhrOpen = XMLHttpRequest.prototype.open;
+    XMLHttpRequest.prototype.open = function(method, url) {
+      var s = String(url || '');
+      if (isAdUrl(s)) {
+        post('WB_BLOCKED_AD', { url: s });
+        return origXhrOpen.call(this, method, 'about:blank');
+      }
+      reportMedia(s, '');
+      return origXhrOpen.apply(this, arguments);
+    };
+  }
+
+  // DOM video / media element sniffer + overlay cleaner
+  var scanDomMedia = function() {
+    document.querySelectorAll('video, source, audio').forEach(function(node) {
+      var src = node.currentSrc || node.getAttribute('src') || '';
+      if (src) reportMedia(src, node.getAttribute('type') || '');
+    });
+    if (CFG.adShieldEnabled) {
+      document.querySelectorAll('[id*="pop"], [class*="ad-overlay"], [class*="popup-ad"], ins.adsbygoogle').forEach(function(adNode) {
+        if (adNode && adNode.style) {
+          adNode.style.display = 'none';
+        }
+      });
+    }
+  };
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', function() {
+      post('WB_PAGE_META', { title: document.title || CFG.pageUrl, url: CFG.pageUrl });
+      scanDomMedia();
+    });
+  } else {
+    post('WB_PAGE_META', { title: document.title || CFG.pageUrl, url: CFG.pageUrl });
+    scanDomMedia();
+  }
+  setInterval(scanDomMedia, 1800);
+})();
+</script>`;
+}
+
+function rewriteHtmlForBrowser(
+  html: string,
+  baseUrl: string,
+  adShieldEnabled: boolean
+): { html: string; blockedCount: number } {
+  let blockedCount = 0;
+  let out = html;
+
+  if (adShieldEnabled) {
+    // Strip external ad scripts & ad iframes
+    out = out.replace(/<script\b[^>]*src\s*=\s*["']([^"']+)["'][^>]*>[\s\S]*?<\/script>/gi, (full, src) => {
+      try {
+        const abs = new URL(src, baseUrl).toString();
+        if (isAdOrTrackerUrl(abs)) {
+          blockedCount++;
+          return '<!-- blocked by AdShield -->';
+        }
+      } catch {
+        // ignore invalid URL
+      }
+      return full;
+    });
+  }
+
+  // Rewrite src / poster / action attributes on media/css/scripts cleanly through /api/browser/asset
+  const assetAttrRegex = /\b(src|poster)\s*=\s*["']([^"']+)["']/gi;
+  out = out.replace(assetAttrRegex, (full, attr, rawVal) => {
+    const trimmed = String(rawVal).trim();
+    if (!trimmed || trimmed.startsWith('data:') || trimmed.startsWith('blob:') || trimmed.startsWith('#')) {
+      return full;
+    }
+    const intent = isExternalAppIntent(trimmed);
+    if (intent.blocked) {
+      if (adShieldEnabled) blockedCount++;
+      return `${attr}="about:blank"`;
+    }
+    try {
+      const abs = new URL(trimmed, baseUrl).toString();
+      if (adShieldEnabled && isAdOrTrackerUrl(abs)) {
+        blockedCount++;
+        return `${attr}="about:blank"`;
+      }
+      const proxied = `/api/browser/asset?url=${encodeURIComponent(abs)}&adShield=${adShieldEnabled ? '1' : '0'}`;
+      return `${attr}="${proxied}"`;
+    } catch {
+      return full;
+    }
+  });
+
+  // Neutralize target="_blank" to avoid popups when AdShield is active
+  if (adShieldEnabled) {
+    out = out.replace(/\btarget\s*=\s*["']_blank["']/gi, 'target="_self"');
+  }
+
+  const baseTag = `<base href="${baseUrl.replace(/"/g, '&quot;')}">`;
+  const shieldScript = buildBrowserShieldScript(baseUrl, adShieldEnabled);
+
+  if (/<head\b[^>]*>/i.test(out)) {
+    out = out.replace(/<head\b[^>]*>/i, (m) => `${m}\n${baseTag}\n${shieldScript}`);
+  } else {
+    out = `${baseTag}\n${shieldScript}\n${out}`;
+  }
+
+  return { html: out, blockedCount };
+}
+
+app.get('/api/browser/fetch', async (req, res) => {
+  const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
+  const adShieldEnabled = req.query.adShield !== '0';
+
+  if (!rawUrl) {
+    return res.status(400).send('URL is required');
+  }
+
+  const intent = isExternalAppIntent(rawUrl);
+  if (intent.blocked) {
+    return res.status(403).json({
+      blocked: true,
+      reason: 'external_intent',
+      scheme: intent.scheme,
+    });
+  }
+
+  if (!isPublicHttpUrl(rawUrl)) {
+    return res.status(400).send('Invalid or restricted URL');
+  }
+
+  if (adShieldEnabled && isAdOrTrackerUrl(rawUrl)) {
+    return res.status(200).send('<!doctype html><html><body><p style="font-family:sans-serif;padding:24px;">Diblokir oleh WorkBench AdShield.</p></body></html>');
+  }
+
+  try {
+    const { response: upstream, finalUrl } = await fetchWithSafeRedirects(rawUrl, {
+      headers: {
+        'User-Agent':
+          'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36',
+        Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        'Accept-Language': 'id-ID,id;q=0.9,en-US;q=0.8,en;q=0.7',
+      },
+      timeoutMs: 18000,
+    });
+
+    const ct = upstream.headers.get('content-type') || 'text/html; charset=utf-8';
+    res.setHeader('X-WorkBench-Final-Url', finalUrl);
+
+    if (!ct.includes('text/html') && !ct.includes('application/xhtml')) {
+      res.setHeader('Content-Type', ct);
+      const buf = await upstream.arrayBuffer();
+      return res.send(Buffer.from(buf));
+    }
+
+    const rawHtml = await upstream.text();
+    const { html: safeHtml, blockedCount } = rewriteHtmlForBrowser(rawHtml, finalUrl, adShieldEnabled);
+
+    // Also inspect raw HTML for embedded MP4 / M3U8 links so sniffed media is immediately available
+    const m3u8Matches = Array.from(
+      new Set(
+        (rawHtml.match(/https?:\/\/[^\s"'<>\\]+?\.(?:m3u8|mp4|webm)(?:\?[^\s"'<>\\]*)?/gi) || []).slice(0, 12)
+      )
+    );
+
+    const extraMetaScript = m3u8Matches.length
+      ? `<script>try{window.parent.postMessage({__workbenchBrowser:true,type:'WB_HTML_MEDIA_LIST',urls:${JSON.stringify(m3u8Matches)},blockedCount:${blockedCount},finalUrl:${JSON.stringify(finalUrl)}},'*');}catch(e){}</script>`
+      : `<script>try{window.parent.postMessage({__workbenchBrowser:true,type:'WB_FETCH_DONE',blockedCount:${blockedCount},finalUrl:${JSON.stringify(finalUrl)}},'*');}catch(e){}</script>`;
+
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    return res.send(`${safeHtml}\n${extraMetaScript}`);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Failed to load page';
+    return res
+      .status(502)
+      .setHeader('Content-Type', 'text/html; charset=utf-8')
+      .send(
+        `<!doctype html><html><body style="font-family:sans-serif;padding:24px;color:#334155;"><h3>Gagal memuat halaman</h3><p>${msg.replace(/[<>&]/g, '')}</p></body></html>`
+      );
+  }
+});
+
+app.get('/api/browser/asset', async (req, res) => {
+  const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
+  const adShieldEnabled = req.query.adShield !== '0';
+
+  if (!isPublicHttpUrl(rawUrl)) {
+    return res.status(400).end();
+  }
+  if (adShieldEnabled && isAdOrTrackerUrl(rawUrl)) {
+    res.setHeader('X-WorkBench-Blocked', 'ad');
+    return res.status(204).end();
+  }
+
+  try {
+    const reqHeaders: Record<string, string> = {
+      'User-Agent':
+        'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36',
+    };
+    if (typeof req.headers.range === 'string') {
+      reqHeaders['Range'] = req.headers.range;
+    }
+
+    const { response: upstream } = await fetchWithSafeRedirects(rawUrl, {
+      headers: reqHeaders,
+      timeoutMs: 20000,
+    });
+
+    const ct = upstream.headers.get('content-type') || 'application/octet-stream';
+    const cl = upstream.headers.get('content-length');
+    const cr = upstream.headers.get('content-range');
+    const ar = upstream.headers.get('accept-ranges');
+
+    res.status(upstream.status);
+    res.setHeader('Content-Type', ct);
+    if (cl) res.setHeader('Content-Length', cl);
+    if (cr) res.setHeader('Content-Range', cr);
+    if (ar) res.setHeader('Accept-Ranges', ar);
+
+    const buf = await upstream.arrayBuffer();
+    return res.send(Buffer.from(buf));
+  } catch {
+    return res.status(502).end();
+  }
+});
+
+app.post('/api/browser/youtube-info', async (req, res) => {
+  const { url, videoId } = req.body as { url?: string; videoId?: string };
+  const targetUrl =
+    url && isPublicHttpUrl(url)
+      ? url
+      : videoId && /^[a-zA-Z0-9_-]{6,16}$/.test(videoId)
+        ? `https://www.youtube.com/watch?v=${videoId}`
+        : '';
+
+  if (!targetUrl) {
+    return res.status(400).json({ error: 'Valid YouTube URL or videoId required' });
+  }
+
+  let title = 'YouTube Video';
+  let channel = 'YouTube';
+  let thumbnailUrl = videoId ? `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` : '';
+  const playlist: Array<{ videoId: string; title: string; channel: string; thumbnailUrl: string; url: string }> = [];
+
+  try {
+    const oembedUrl = `https://www.youtube.com/oembed?url=${encodeURIComponent(targetUrl)}&format=json`;
+    const oResp = await fetch(oembedUrl, { signal: AbortSignal.timeout(5000) });
+    if (oResp.ok) {
+      const data = (await oResp.json()) as {
+        title?: string;
+        author_name?: string;
+        thumbnail_url?: string;
+      };
+      if (data.title) title = data.title;
+      if (data.author_name) channel = data.author_name;
+      if (data.thumbnail_url) thumbnailUrl = data.thumbnail_url;
+    }
+  } catch {
+    // Fallback below
+  }
+
+  // Fetch watch page metadata to extract suggested next videos cleanly
+  try {
+    const { response: watchResp } = await fetchWithSafeRedirects(targetUrl, {
+      headers: {
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+        'Accept-Language': 'en-US,en;q=0.9',
+      },
+      timeoutMs: 8000,
+    });
+    if (watchResp.ok) {
+      const html = await watchResp.text();
+      const vidMatches = html.matchAll(/"videoId":"([a-zA-Z0-9_-]{11})"[^}]{0,220}"title":\{"simpleText":"([^"]{3,90})"\}/g);
+      const seen = new Set<string>(videoId ? [videoId] : []);
+      for (const m of vidMatches) {
+        const nextId = m[1];
+        const nextTitle = m[2].replace(/\\u0026/g, '&');
+        if (!seen.has(nextId)) {
+          seen.add(nextId);
+          playlist.push({
+            videoId: nextId,
+            title: nextTitle,
+            channel: 'YouTube Suggested',
+            thumbnailUrl: `https://i.ytimg.com/vi/${nextId}/hqdefault.jpg`,
+            url: `https://www.youtube.com/watch?v=${nextId}`,
+          });
+          if (playlist.length >= 6) break;
+        }
+      }
+    }
+  } catch {
+    // Suggested videos optional
+  }
+
+  return res.json({
+    ok: true,
+    videoId: videoId || '',
+    title,
+    channel,
+    thumbnailUrl,
+    url: targetUrl,
+    playlist,
+  });
+});
+
+// ============================================================
+// Download Manager Endpoints (HTTP Range + Torrent Tracker)
+// ============================================================
+
+function parseFilenameFromHeaders(headers: Headers, fallbackUrl: URL): string {
+  const disp = headers.get('content-disposition') || '';
+  const utfMatch = /filename\*=UTF-8''([^;\n]+)/i.exec(disp);
+  if (utfMatch?.[1]) {
+    try {
+      return decodeURIComponent(utfMatch[1]).replace(/[\\/:*?"<>|]/g, '_');
+    } catch {
+      // ignore
+    }
+  }
+  const plainMatch = /filename=["']?([^"';\n]+)["']?/i.exec(disp);
+  if (plainMatch?.[1]) {
+    return plainMatch[1].trim().replace(/[\\/:*?"<>|]/g, '_');
+  }
+  const seg = fallbackUrl.pathname.split('/').filter(Boolean).pop() || 'download.bin';
+  try {
+    return decodeURIComponent(seg).replace(/[\\/:*?"<>|]/g, '_') || 'download.bin';
+  } catch {
+    return 'download.bin';
+  }
+}
+
+app.post('/api/downloads/probe', async (req, res) => {
+  const { url } = req.body as { url?: string };
+  if (!url || typeof url !== 'string') {
+    return res.status(400).json({ error: 'URL is required' });
+  }
+  const parsed = isPublicHttpUrl(url.trim());
+  if (!parsed) {
+    return res.status(400).json({ error: 'URL tidak valid atau mengarah ke jaringan lokal yang dibatasi.' });
+  }
+
+  try {
+    let { response: upstream, finalUrl } = await fetchWithSafeRedirects(parsed.toString(), {
+      method: 'HEAD',
+      headers: { 'User-Agent': 'WorkBench-Downloader/1.2' },
+      timeoutMs: 10000,
+    });
+
+    if (!upstream.ok || !upstream.headers.get('content-length')) {
+      const ranged = await fetchWithSafeRedirects(parsed.toString(), {
+        method: 'GET',
+        headers: {
+          'User-Agent': 'WorkBench-Downloader/1.2',
+          Range: 'bytes=0-0',
+        },
+        timeoutMs: 10000,
+      });
+      upstream = ranged.response;
+      finalUrl = ranged.finalUrl;
+    }
+
+    const finalParsed = new URL(finalUrl);
+    const filename = parseFilenameFromHeaders(upstream.headers, finalParsed);
+    const mimeType = upstream.headers.get('content-type') || 'application/octet-stream';
+    const contentRange = upstream.headers.get('content-range') || '';
+    const contentLengthHeader = upstream.headers.get('content-length');
+    const acceptRanges = (upstream.headers.get('accept-ranges') || '').toLowerCase();
+
+    let totalBytes = 0;
+    const rangeTotalMatch = /\/(\d+)$/.exec(contentRange);
+    if (rangeTotalMatch) {
+      totalBytes = Number(rangeTotalMatch[1]) || 0;
+    } else if (contentLengthHeader) {
+      totalBytes = Number(contentLengthHeader) || 0;
+    }
+
+    const supportsRange = upstream.status === 206 || acceptRanges.includes('bytes');
+
+    return res.json({
+      ok: upstream.ok || upstream.status === 206,
+      finalUrl,
+      filename,
+      mimeType,
+      totalBytes,
+      supportsRange,
+      status: upstream.status,
+    });
+  } catch (err) {
+    return res.status(502).json({
+      error: err instanceof Error ? err.message : 'Gagal memeriksa URL unduhan',
+    });
+  }
+});
+
+app.get('/api/downloads/chunk', async (req, res) => {
+  const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
+  const start = typeof req.query.start === 'string' ? Number(req.query.start) : null;
+  const end = typeof req.query.end === 'string' ? Number(req.query.end) : null;
+
+  if (!isPublicHttpUrl(rawUrl)) {
+    return res.status(400).json({ error: 'Invalid or restricted URL' });
+  }
+
+  const reqHeaders: Record<string, string> = {
+    'User-Agent': 'WorkBench-Downloader/1.2',
+  };
+  if (start !== null && Number.isFinite(start) && start >= 0) {
+    if (end !== null && Number.isFinite(end) && end >= start) {
+      reqHeaders['Range'] = `bytes=${Math.floor(start)}-${Math.floor(end)}`;
+    } else {
+      reqHeaders['Range'] = `bytes=${Math.floor(start)}-`;
+    }
+  } else if (typeof req.headers.range === 'string') {
+    reqHeaders['Range'] = req.headers.range;
+  }
+
+  try {
+    const { response: upstream } = await fetchWithSafeRedirects(rawUrl, {
+      method: 'GET',
+      headers: reqHeaders,
+      timeoutMs: 30000,
+    });
+
+    if (!upstream.ok && upstream.status !== 206) {
+      return res.status(upstream.status).json({ error: `Upstream HTTP ${upstream.status}` });
+    }
+
+    res.status(upstream.status);
+    const ct = upstream.headers.get('content-type') || 'application/octet-stream';
+    const cl = upstream.headers.get('content-length');
+    const cr = upstream.headers.get('content-range');
+    res.setHeader('Content-Type', ct);
+    if (cl) res.setHeader('Content-Length', cl);
+    if (cr) res.setHeader('Content-Range', cr);
+    res.setHeader('Accept-Ranges', 'bytes');
+
+    const buf = await upstream.arrayBuffer();
+    return res.send(Buffer.from(buf));
+  } catch (err) {
+    return res.status(502).json({
+      error: err instanceof Error ? err.message : 'Failed to fetch range chunk',
+    });
+  }
+});
+
+function percentEncodeHashHex(hex: string): string {
+  let out = '';
+  for (let i = 0; i < hex.length; i += 2) {
+    out += `%${hex.slice(i, i + 2).toUpperCase()}`;
+  }
+  return out;
+}
+
+function decodeSimpleBencodeDict(buf: Buffer, offset = 0): { val: unknown; next: number } {
+  const ch = buf[offset];
+  if (ch === 0x69) {
+    const end = buf.indexOf(0x65, offset + 1);
+    return { val: Number(buf.subarray(offset + 1, end).toString('utf8')), next: end + 1 };
+  }
+  if (ch === 0x6c) {
+    const list: unknown[] = [];
+    let cur = offset + 1;
+    while (cur < buf.length && buf[cur] !== 0x65) {
+      const item = decodeSimpleBencodeDict(buf, cur);
+      list.push(item.val);
+      cur = item.next;
+    }
+    return { val: list, next: cur + 1 };
+  }
+  if (ch === 0x64) {
+    const dict: Record<string, unknown> = {};
+    let cur = offset + 1;
+    while (cur < buf.length && buf[cur] !== 0x65) {
+      const k = decodeSimpleBencodeDict(buf, cur);
+      const v = decodeSimpleBencodeDict(buf, k.next);
+      dict[Buffer.isBuffer(k.val) ? k.val.toString('utf8') : String(k.val)] = v.val;
+      cur = v.next;
+    }
+    return { val: dict, next: cur + 1 };
+  }
+  if (ch >= 0x30 && ch <= 0x39) {
+    const colon = buf.indexOf(0x3a, offset);
+    const len = Number(buf.subarray(offset, colon).toString('utf8'));
+    const start = colon + 1;
+    return { val: buf.subarray(start, start + len), next: start + len };
+  }
+  throw new Error('Invalid bencode');
+}
+
+app.post('/api/downloads/torrent/inspect', async (req, res) => {
+  const { infoHash, trackers = [] } = req.body as {
+    infoHash?: string;
+    trackers?: string[];
+  };
+
+  if (!infoHash || !/^[a-fA-F0-9]{40}$/.test(infoHash.trim())) {
+    return res.status(400).json({ error: 'Valid 40-char infoHash required' });
+  }
+
+  const cleanHash = infoHash.trim().toLowerCase();
+  const encodedHash = percentEncodeHashHex(cleanHash);
+  const peerId = `-WB0120-${crypto.randomBytes(6).toString('hex')}`;
+
+  let bestSeeds = 0;
+  let bestPeers = 0;
+  let checkedTrackers = 0;
+  const peerEndpoints: string[] = [];
+
+  const httpTrackers = trackers.filter(
+    (tr) => typeof tr === 'string' && isPublicHttpUrl(tr.trim()) !== null
+  );
+
+  for (const tracker of httpTrackers.slice(0, 4)) {
+    try {
+      const sep = tracker.includes('?') ? '&' : '?';
+      const announceUrl = `${tracker}${sep}info_hash=${encodedHash}&peer_id=${encodeURIComponent(
+        peerId
+      )}&port=6881&uploaded=0&downloaded=0&left=1000&compact=1&numwant=20&event=started`;
+
+      const { response: trResp } = await fetchWithSafeRedirects(announceUrl, {
+        headers: { 'User-Agent': 'WorkBench-BitTorrent/1.2' },
+        timeoutMs: 4500,
+      });
+      if (!trResp.ok) continue;
+      checkedTrackers++;
+      const arr = Buffer.from(await trResp.arrayBuffer());
+      const parsed = decodeSimpleBencodeDict(arr, 0).val as Record<string, unknown>;
+      const complete = Number(parsed.complete || 0);
+      const incomplete = Number(parsed.incomplete || 0);
+      if (Number.isFinite(complete) && complete > bestSeeds) bestSeeds = complete;
+      if (Number.isFinite(incomplete) && incomplete > bestPeers) bestPeers = incomplete;
+
+      if (Buffer.isBuffer(parsed.peers)) {
+        const pBuf = parsed.peers;
+        for (let i = 0; i + 6 <= pBuf.length; i += 6) {
+          const ip = `${pBuf[i]}.${pBuf[i + 1]}.${pBuf[i + 2]}.${pBuf[i + 3]}`;
+          const port = pBuf.readUInt16BE(i + 4);
+          if (port > 0) peerEndpoints.push(`${ip}:${port}`);
+        }
+      }
+    } catch {
+      // Skip unreachable tracker
+    }
+  }
+
+  return res.json({
+    ok: true,
+    infoHash: cleanHash,
+    seeds: bestSeeds,
+    peers: bestPeers,
+    checkedTrackers,
+    peerEndpoints: peerEndpoints.slice(0, 15),
+  });
 });
 
 async function startServer() {

@@ -17,6 +17,18 @@ interface VideoGrabViewProps {
   setQueue: React.Dispatch<React.SetStateAction<VideoGrabItem[]>>;
   onCancelTask: (taskId: string) => void;
   onTaskStateChange: (running: boolean) => void;
+  onSyncDownloadItem?: (event: {
+    id: string;
+    action: 'start' | 'progress' | 'complete' | 'error';
+    item?: VideoGrabItem;
+    progress?: number;
+    downloadedBytes?: number;
+    totalBytes?: number;
+    publicPath?: string;
+    downloadUrl?: string;
+    errorMessage?: string;
+  }) => void;
+  onOpenDownloadManager?: () => void;
   onAddLog: (module: AppLogEntry['module'], message: string, level?: AppLogEntry['level']) => void;
   onUpdateRecentTask: (summary: RecentTaskSummary) => void;
 }
@@ -88,6 +100,8 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
   queue,
   setQueue,
   onCancelTask,
+  onSyncDownloadItem,
+  onOpenDownloadManager,
   onAddLog,
   onUpdateRecentTask,
 }) => {
@@ -443,6 +457,12 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
     };
 
     setQueue((prev) => [item, ...prev]);
+    onSyncDownloadItem?.({
+      id,
+      action: 'start',
+      item,
+      totalBytes: selectedOption.sizeBytes ?? undefined,
+    });
 
     // 1. On-device Chaquopy Python yt-dlp extractor + Foreground Service (Android APK)
     if (nativeAvailable) {
@@ -482,6 +502,15 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
               : q
           )
         );
+        onSyncDownloadItem?.({
+          id,
+          action: 'complete',
+          progress: 100,
+          downloadedBytes: dlResult.sizeBytes,
+          totalBytes: dlResult.sizeBytes,
+          publicPath: dlResult.publicPath,
+          downloadUrl: localWebUrl,
+        });
         if (!alreadyDone) {
           onAddLog('VideoGrab', `Saved to ${dlResult.publicPath} (${finalSize})`, 'success');
           onUpdateRecentTask({
@@ -509,6 +538,7 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
               : q
           )
         );
+        onSyncDownloadItem?.({ id, action: 'error', errorMessage: msg });
         if (!alreadyHandled) {
           onAddLog('VideoGrab', cancelled ? `Cancelled: ${initialName}` : `yt-dlp error: ${msg}`, cancelled ? 'warning' : 'error');
           onUpdateRecentTask({ label: cancelled ? 'Download cancelled' : 'Extraction failed', status: 'error' });
@@ -553,6 +583,13 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
                     q.id === id ? { ...q, progress: pct, sizeLabel: formatBytes(received) } : q
                   )
                 );
+                onSyncDownloadItem?.({
+                  id,
+                  action: 'progress',
+                  progress: pct,
+                  downloadedBytes: received,
+                  totalBytes: total,
+                });
               }
             }
           } else {
@@ -579,6 +616,14 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
                 : q
             )
           );
+          onSyncDownloadItem?.({
+            id,
+            action: 'complete',
+            progress: 100,
+            downloadedBytes: blob.size,
+            totalBytes: blob.size,
+            downloadUrl,
+          });
           onAddLog('VideoGrab', `Completed ${initialName} (${finalSize})`, 'success');
           onUpdateRecentTask({
             label: `${selectedOption.label} downloaded`,
@@ -600,6 +645,12 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
                   : q
               )
             );
+            onSyncDownloadItem?.({
+              id,
+              action: 'complete',
+              progress: 100,
+              downloadUrl: cleaned,
+            });
             onAddLog(
               'VideoGrab',
               `CORS restricted in-app buffering; use Save File to open direct link (${initialName})`,
@@ -620,6 +671,7 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
               : q
           )
         );
+        onSyncDownloadItem?.({ id, action: 'error', errorMessage: errMsg });
         onAddLog('VideoGrab', `Failed ${initialName}: ${errMsg}`, 'error');
         onUpdateRecentTask({ label: 'Stream extraction blocked', status: 'error' });
       }
@@ -630,6 +682,7 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
           q.id === id ? { ...q, progress: 0, status: 'failed', sizeLabel: 'Failed', errorMessage: msg } : q
         )
       );
+      onSyncDownloadItem?.({ id, action: 'error', errorMessage: msg });
       onAddLog('VideoGrab', msg, 'error');
       onUpdateRecentTask({ label: 'Download failed', status: 'error' });
     } finally {
@@ -1005,32 +1058,43 @@ export const VideoGrabView: React.FC<VideoGrabViewProps> = ({
                 {latestItem ? latestItem.sizeLabel : 'Est. 0 MB'}
                 {activeCount > 1 ? ` • ${activeCount} aktif` : ''}
               </span>
-              {latestItem?.status === 'downloading' || latestItem?.status === 'queued' ? (
-                <button
-                  type="button"
-                  onClick={() => onCancelTask(latestItem.id)}
-                  className="inline-flex items-center gap-1 px-gutter-sm py-1 rounded bg-light-error-container dark:bg-dark-error-container text-light-on-error-container dark:text-dark-on-error-container font-label text-label-sm hover:opacity-90 shrink-0"
-                >
-                  <span className="material-symbols-outlined text-[14px]" aria-hidden="true">
-                    cancel
+              <div className="flex items-center gap-gutter-xs shrink-0">
+                {onOpenDownloadManager && (
+                  <button
+                    type="button"
+                    onClick={onOpenDownloadManager}
+                    className="font-label text-label-sm text-light-primary dark:text-dark-primary hover:underline whitespace-nowrap"
+                  >
+                    Download Manager
+                  </button>
+                )}
+                {latestItem?.status === 'downloading' || latestItem?.status === 'queued' ? (
+                  <button
+                    type="button"
+                    onClick={() => onCancelTask(latestItem.id)}
+                    className="inline-flex items-center gap-1 px-gutter-sm py-1 rounded bg-light-error-container dark:bg-dark-error-container text-light-on-error-container dark:text-dark-on-error-container font-label text-label-sm hover:opacity-90 shrink-0"
+                  >
+                    <span className="material-symbols-outlined text-[14px]" aria-hidden="true">
+                      cancel
+                    </span>
+                    <span>Batalkan</span>
+                  </button>
+                ) : latestItem?.status === 'success' && latestItem.downloadUrl ? (
+                  <a
+                    href={latestItem.downloadUrl}
+                    download={latestItem.filename}
+                    target={latestItem.downloadUrl.startsWith('http') ? '_blank' : undefined}
+                    rel="noopener noreferrer"
+                    className="font-label text-label-sm text-light-primary dark:text-dark-primary hover:underline shrink-0"
+                  >
+                    Save File
+                  </a>
+                ) : (
+                  <span className="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">
+                    {formatTab === 'mp3' ? settings.audioOutputDir : settings.videoOutputDir}
                   </span>
-                  <span>Batalkan</span>
-                </button>
-              ) : latestItem?.status === 'success' && latestItem.downloadUrl ? (
-                <a
-                  href={latestItem.downloadUrl}
-                  download={latestItem.filename}
-                  target={latestItem.downloadUrl.startsWith('http') ? '_blank' : undefined}
-                  rel="noopener noreferrer"
-                  className="font-label text-label-sm text-light-primary dark:text-dark-primary hover:underline shrink-0"
-                >
-                  Save File
-                </a>
-              ) : (
-                <span className="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">
-                  {formatTab === 'mp3' ? settings.audioOutputDir : settings.videoOutputDir}
-                </span>
-              )}
+                )}
+              </div>
             </div>
           </article>
         </section>

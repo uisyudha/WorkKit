@@ -2,12 +2,14 @@ import React from 'react';
 import {
   ActiveTaskMap,
   AppLogEntry,
+  DownloadManagerItem,
   HomeTab,
   MediaQueueItem,
   RecentTaskSummary,
   ToolId,
   VideoGrabItem,
 } from '../types';
+import { formatBytes } from '../utils/media';
 
 interface DashboardGridProps {
   activeTab: HomeTab;
@@ -20,11 +22,17 @@ interface DashboardGridProps {
   compressorProgress?: number;
   editorProgress?: number;
   videoGrabProgress?: number;
+  downloadManagerProgress?: number;
   recentTask: RecentTaskSummary;
   queue: VideoGrabItem[];
   mediaQueue: MediaQueueItem[];
+  downloadQueue: DownloadManagerItem[];
   onCancelQueueTask: (id: string) => void;
   onCancelMediaTask: (id: string) => void;
+  onPauseDownloadTask: (id: string) => void;
+  onResumeDownloadTask: (id: string) => void;
+  onCancelDownloadTask: (id: string) => void;
+  onRemoveDownloadTask: (id: string) => void;
   onRemoveQueueTask: (id: string) => void;
   onRemoveMediaTask: (id: string) => void;
   onClearQueue: () => void;
@@ -74,6 +82,22 @@ const TOOLS: ToolCardDef[] = [
     badgeText: 'Modular',
     badgeVariant: 'outline-accent',
   },
+  {
+    id: 'smart-browser',
+    title: 'Smart Browser',
+    description: 'AdBlock, YT PiP & Video Sniffer',
+    icon: 'public',
+    badgeText: 'Shield',
+    badgeVariant: 'accent',
+  },
+  {
+    id: 'download-manager',
+    title: 'Download Manager',
+    description: 'Multi-thread, Pause/Resume & Torrent',
+    icon: 'downloading',
+    badgeText: 'Active',
+    badgeVariant: 'outline-accent',
+  },
 ];
 
 export const DashboardGrid: React.FC<DashboardGridProps> = ({
@@ -87,21 +111,36 @@ export const DashboardGrid: React.FC<DashboardGridProps> = ({
   compressorProgress,
   editorProgress,
   videoGrabProgress,
+  downloadManagerProgress,
   recentTask,
   queue,
   mediaQueue,
+  downloadQueue,
   onCancelQueueTask,
   onCancelMediaTask,
+  onPauseDownloadTask,
+  onResumeDownloadTask,
+  onCancelDownloadTask,
+  onRemoveDownloadTask,
   onRemoveQueueTask,
   onRemoveMediaTask,
   onClearQueue,
   logs,
   onClearLogs,
 }) => {
+  const linkedVgIds = new Set(
+    downloadQueue.map((d) => d.linkedVideoGrabId).filter((v): v is string => Boolean(v))
+  );
+  const unlinkedVideoGrabQueue = queue.filter((q) => !linkedVgIds.has(q.id));
   const runningQueueCount =
-    queue.filter((i) => i.status === 'queued' || i.status === 'downloading').length +
-    mediaQueue.filter((i) => i.status === 'running').length;
-  const totalQueueCount = queue.length + mediaQueue.length;
+    unlinkedVideoGrabQueue.filter((i) => i.status === 'queued' || i.status === 'downloading')
+      .length +
+    mediaQueue.filter((i) => i.status === 'running').length +
+    downloadQueue.filter(
+      (i) => i.status === 'downloading' || i.status === 'connecting' || i.status === 'queued'
+    ).length;
+  const totalQueueCount =
+    unlinkedVideoGrabQueue.length + mediaQueue.length + downloadQueue.length;
   return (
     <div className="min-h-screen max-w-[420px] mx-auto flex flex-col bg-light-surface dark:bg-dark-surface sm:border-x sm:border-light-outline-variant/60 dark:sm:border-dark-outline-variant/60 transition-colors duration-200">
       {/* Top Header */}
@@ -164,7 +203,7 @@ export const DashboardGrid: React.FC<DashboardGridProps> = ({
                   Utilities
                 </h2>
                 <span className="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">
-                  4 modules
+                  6 modules
                 </span>
               </div>
 
@@ -194,7 +233,7 @@ export const DashboardGrid: React.FC<DashboardGridProps> = ({
                         </div>
                         <span
                           role="status"
-                          className={`inline-flex items-center gap-1 px-gutter-sm py-0.5 rounded-full font-label text-label-sm ${badgeClasses}`}
+                          className={`inline-flex items-center gap-1 px-gutter-sm py-0.5 rounded-full font-label text-label-sm whitespace-nowrap shrink-0 ${badgeClasses}`}
                         >
                           {isRunning && (
                             <span className="w-1.5 h-1.5 rounded-full bg-light-warning dark:bg-dark-warning animate-pulse" />
@@ -207,7 +246,10 @@ export const DashboardGrid: React.FC<DashboardGridProps> = ({
                                   ? `${editorProgress}%`
                                   : tool.id === 'videograb' && typeof videoGrabProgress === 'number'
                                     ? `${videoGrabProgress}%`
-                                    : 'Active'
+                                    : tool.id === 'download-manager' &&
+                                        typeof downloadManagerProgress === 'number'
+                                      ? `${downloadManagerProgress}%`
+                                      : 'Active'
                               : tool.badgeText}
                           </span>
                         </span>
@@ -393,7 +435,137 @@ export const DashboardGrid: React.FC<DashboardGridProps> = ({
                   </article>
                 ))}
 
-                {queue.map((item) => {
+                {downloadQueue.map((dl) => {
+                  const isActive =
+                    dl.status === 'downloading' ||
+                    dl.status === 'connecting' ||
+                    dl.status === 'queued';
+                  const isPaused = dl.status === 'paused' || dl.status === 'waiting-wifi';
+                  const srcLabel =
+                    dl.source === 'torrent'
+                      ? 'Torrent'
+                      : dl.source === 'browser'
+                        ? 'Browser'
+                        : dl.source === 'videograb'
+                          ? 'VideoGrab'
+                          : 'Direct';
+                  const speedText =
+                    dl.status === 'downloading' && dl.speedBps > 0
+                      ? `${formatBytes(dl.speedBps)}/s`
+                      : dl.status === 'paused'
+                        ? 'Dijeda'
+                        : dl.status === 'waiting-wifi'
+                          ? 'Menunggu Wi-Fi'
+                          : dl.status === 'queued'
+                            ? 'Antre'
+                            : dl.status === 'completed'
+                              ? 'Selesai'
+                              : dl.status === 'cancelled'
+                                ? 'Dibatalkan'
+                                : 'Gagal';
+                  return (
+                    <article
+                      key={dl.id}
+                      className="bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-md p-gutter-md flex flex-col gap-gutter-sm"
+                    >
+                      <div className="flex items-center justify-between gap-gutter-sm">
+                        <div className="flex items-center gap-gutter-xs min-w-0">
+                          <span className="px-1.5 py-0.5 rounded bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-mono text-[10px] uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0">
+                            {srcLabel}
+                          </span>
+                          <span className="font-mono text-mono-md text-light-on-surface dark:text-dark-on-surface truncate">
+                            {dl.filename}
+                          </span>
+                        </div>
+                        <span className="font-mono text-mono-sm text-light-primary dark:text-dark-primary tabular-nums shrink-0">
+                          {dl.progress}%
+                        </span>
+                      </div>
+                      <div className="w-full h-1.5 rounded-full bg-light-surface-container-high dark:bg-dark-surface-container-high overflow-hidden">
+                        <div
+                          className={`h-full rounded-full transition-all duration-150 ${
+                            dl.status === 'failed' || dl.status === 'cancelled'
+                              ? 'bg-light-error dark:bg-dark-error'
+                              : dl.status === 'completed'
+                                ? 'bg-light-success dark:bg-dark-success'
+                                : isPaused
+                                  ? 'bg-light-warning dark:bg-dark-warning'
+                                  : 'bg-light-primary dark:bg-dark-primary'
+                          }`}
+                          style={{ width: `${dl.progress}%` }}
+                        />
+                      </div>
+                      <div className="flex items-center justify-between gap-gutter-sm">
+                        <span className="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant truncate tabular-nums">
+                          {speedText} · {formatBytes(dl.downloadedBytes)}
+                          {dl.totalBytes > 0 ? ` / ${formatBytes(dl.totalBytes)}` : ''}
+                        </span>
+                        <div className="flex items-center gap-gutter-sm shrink-0">
+                          {isActive && (
+                            <button
+                              type="button"
+                              onClick={() => onPauseDownloadTask(dl.id)}
+                              className="font-label text-label-sm text-light-warning dark:text-dark-warning hover:underline"
+                            >
+                              Pause
+                            </button>
+                          )}
+                          {(isPaused || dl.status === 'failed' || dl.status === 'cancelled') && (
+                            <button
+                              type="button"
+                              onClick={() => onResumeDownloadTask(dl.id)}
+                              className="font-label text-label-sm text-light-primary dark:text-dark-primary hover:underline"
+                            >
+                              {dl.status === 'failed' || dl.status === 'cancelled' ? 'Retry' : 'Continue'}
+                            </button>
+                          )}
+                          {(isActive || isPaused) && (
+                            <button
+                              type="button"
+                              onClick={() => onCancelDownloadTask(dl.id)}
+                              className="font-label text-label-sm text-light-error dark:text-dark-error hover:underline"
+                            >
+                              Batalkan
+                            </button>
+                          )}
+                          {dl.status === 'completed' && dl.downloadUrl && (
+                            <a
+                              href={dl.downloadUrl}
+                              download={dl.filename}
+                              className="font-label text-label-sm text-light-primary dark:text-dark-primary hover:underline"
+                            >
+                              Save File
+                            </a>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => onSelectTool('download-manager')}
+                            className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant hover:underline"
+                          >
+                            Detail
+                          </button>
+                          {!isActive && (
+                            <button
+                              type="button"
+                              onClick={() => onRemoveDownloadTask(dl.id)}
+                              aria-label="Remove download"
+                              className="inline-flex items-center justify-center w-6 h-6 rounded text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface"
+                            >
+                              <span className="material-symbols-outlined text-[15px]">close</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      {dl.status === 'failed' && dl.errorMessage && (
+                        <p className="font-mono text-mono-sm text-light-error dark:text-dark-error text-pretty">
+                          {dl.errorMessage}
+                        </p>
+                      )}
+                    </article>
+                  );
+                })}
+
+                {unlinkedVideoGrabQueue.map((item) => {
                   const extBadge = (item.filename.split('.').pop() || item.format).toUpperCase();
                   const isActive = item.status === 'downloading' || item.status === 'queued';
                   return (

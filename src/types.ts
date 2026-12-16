@@ -1,4 +1,10 @@
-export type ToolId = 'videograb' | 'compressor' | 'editor' | 'health-api';
+export type ToolId =
+  | 'videograb'
+  | 'compressor'
+  | 'editor'
+  | 'health-api'
+  | 'smart-browser'
+  | 'download-manager';
 
 export type HomeTab = 'tools' | 'queue' | 'logs';
 
@@ -7,6 +13,8 @@ export interface ActiveTaskMap {
   compressor: boolean;
   editor: boolean;
   'health-api': boolean;
+  'smart-browser': boolean;
+  'download-manager': boolean;
 }
 
 export interface VideoGrabItem {
@@ -27,7 +35,7 @@ export interface VideoGrabItem {
 
 export interface AppLogEntry {
   id: string;
-  module: 'VideoGrab' | 'Compressor' | 'Editor' | 'API Explorer' | 'System';
+  module: 'VideoGrab' | 'Compressor' | 'Editor' | 'API Explorer' | 'Smart Browser' | 'Download Manager' | 'System';
   message: string;
   level: 'info' | 'success' | 'warning' | 'error';
   timestamp: string;
@@ -37,6 +45,125 @@ export interface RecentTaskSummary {
   label: string;
   sizeLabel?: string;
   status: 'success' | 'running' | 'error';
+}
+
+export interface SniffedMediaItem {
+  id: string;
+  url: string;
+  pageUrl: string;
+  title: string;
+  mimeType: string;
+  kind: 'mp4' | 'm3u8' | 'webm' | 'youtube' | 'audio';
+  qualityLabel: string;
+  sizeBytes?: number | null;
+  detectedAt: string;
+}
+
+export interface BrowserTabItem {
+  id: string;
+  title: string;
+  url: string;
+  history: string[];
+  historyIndex: number;
+  loading: boolean;
+  isYoutube: boolean;
+  youtubeVideoId?: string | null;
+  blockedAds: number;
+  blockedPopups: number;
+  blockedRedirects: number;
+  detectedMedia: SniffedMediaItem[];
+  lastError?: string | null;
+}
+
+export interface YouTubeQueueEntry {
+  videoId: string;
+  title: string;
+  channel: string;
+  thumbnailUrl: string;
+  url: string;
+}
+
+export interface YouTubePlayerSession {
+  active: boolean;
+  mode: 'inline' | 'pip' | 'island';
+  videoId: string;
+  title: string;
+  channel: string;
+  thumbnailUrl: string;
+  url: string;
+  isPlaying: boolean;
+  currentTimeSec: number;
+  durationSec: number;
+  playlist: YouTubeQueueEntry[];
+  playlistIndex: number;
+}
+
+export type DownloadCategory = 'all' | 'active' | 'completed' | 'torrent';
+export type DownloadSource = 'direct' | 'browser' | 'videograb' | 'torrent';
+export type DownloadStatus =
+  | 'queued'
+  | 'connecting'
+  | 'downloading'
+  | 'paused'
+  | 'completed'
+  | 'failed'
+  | 'cancelled'
+  | 'waiting-wifi';
+
+export interface TorrentFileEntry {
+  index: number;
+  path: string;
+  sizeBytes: number;
+  selected: boolean;
+  downloadedBytes?: number;
+}
+
+export interface TorrentMetaInfo {
+  infoHash: string;
+  magnetUri?: string;
+  isMagnet: boolean;
+  name: string;
+  totalBytes: number;
+  seeds: number;
+  peers: number;
+  uploadSpeedBps: number;
+  pieceLength: number;
+  totalPieces: number;
+  files: TorrentFileEntry[];
+  trackers: string[];
+  webSeeds: string[];
+  note?: string;
+}
+
+export interface DownloadManagerItem {
+  id: string;
+  title: string;
+  filename: string;
+  url: string;
+  source: DownloadSource;
+  status: DownloadStatus;
+  progress: number;
+  downloadedBytes: number;
+  totalBytes: number;
+  speedBps: number;
+  etaSec: number | null;
+  mimeType: string;
+  supportsRange: boolean;
+  qualityLabel?: string;
+  formatMode?: 'mp4' | 'mp3' | 'file' | 'torrent';
+  targetDir: string;
+  downloadUrl?: string;
+  publicPath?: string;
+  errorMessage?: string;
+  createdAt: string;
+  linkedVideoGrabId?: string;
+  torrent?: TorrentMetaInfo;
+}
+
+export interface DownloadManagerSettings {
+  maxConcurrent: number;
+  wifiOnly: boolean;
+  targetDir: string;
 }
 
 export interface VideoMetadata {
@@ -124,6 +251,15 @@ export interface EditorSessionState {
   errorMsg: string | null;
 }
 
+export interface BpjsEnvConfig {
+  baseUrl: string;
+  consId: string;
+  secretKey: string;
+  userKey: string;
+  kodePpk: string;
+  userWs: string;
+}
+
 export interface SatuSehatEnvConfig {
   baseUrl: string;
   authUrl: string;
@@ -140,13 +276,8 @@ export interface WorkKitSettings {
   audioOutputDir: string;
   autoRegisterGallery: boolean;
   bpjs: {
-    baseUrl: string;
-    prodBaseUrl?: string;
-    consId: string;
-    secretKey: string;
-    userKey: string;
-    kodePpk?: string;
-    userWs?: string;
+    dev: BpjsEnvConfig;
+    production: BpjsEnvConfig;
   };
   satuSehat: {
     staging: SatuSehatEnvConfig;

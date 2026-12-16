@@ -147,6 +147,24 @@ export interface WorkKitNativePlugin {
       totalBytes: number;
     }) => void
   ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'smartBrowserEvent',
+    listenerFunc: (event: {
+      type: 'blocked_intent' | 'blocked_ad' | 'blocked_popup' | 'media_detected' | 'page_loaded';
+      detail?: string;
+      url?: string;
+      mimeType?: string;
+      title?: string;
+    }) => void
+  ): Promise<PluginListenerHandle>;
+  openSmartBrowser(options: {
+    url: string;
+    adShield?: boolean;
+  }): Promise<{
+    finalUrl: string;
+    title?: string;
+    detectedMedia?: Array<{ url: string; mimeType?: string }>;
+  }>;
   httpRequest(options: {
     url: string;
     method: string;
