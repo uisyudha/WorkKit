@@ -1214,9 +1214,33 @@ def download_media_ytdlp(
 
 def _build_missav_native_candidates(url: str, mode: str, quality: str, preferred_format_id: str, web_ctx: dict):
     missav_info, status_code, status_err = _extract_missav_info(url, web_ctx)
-    if status_code == "NEED_WEBVIEW":
-        return None, "NEED_WEBVIEW", status_err
     if not missav_info:
+        if preferred_format_id and (preferred_format_id.startswith("hls_url::") or preferred_format_id.startswith("hls_audio::")):
+            direct_hls_url = preferred_format_id.split("::", 1)[1]
+            if direct_hls_url.startswith("http"):
+                ctx = web_ctx or {}
+                origin = _origin_from_url(ctx.get("finalUrl") or url) or "https://missav.ws"
+                headers = {
+                    "User-Agent": ctx.get("userAgent") or _DEFAULT_BROWSER_UA,
+                    "Referer": origin + "/",
+                    "Origin": origin,
+                }
+                if ctx.get("cookies"):
+                    headers["Cookie"] = ctx.get("cookies")
+                vid_id = urllib.parse.urlparse(url).path.strip("/").split("/")[-1] or "missav"
+                safe_title = _safe_filename(ctx.get("title") or vid_id)
+                return [{
+                    "type": "hls_native",
+                    "formatId": preferred_format_id,
+                    "streamUrl": direct_hls_url,
+                    "headers": headers,
+                    "filename": f"{safe_title}_{vid_id}.mp4",
+                    "title": ctx.get("title") or safe_title,
+                    "mimeType": "video/mp4",
+                    "durationSec": 0.0,
+                }], "OK", ""
+        if status_code == "NEED_WEBVIEW":
+            return None, "NEED_WEBVIEW", status_err
         return [], status_code, status_err
 
     title = missav_info.get("title") or "MissAV Video"

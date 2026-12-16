@@ -101,6 +101,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.zip.GZIPInputStream;
 import javax.crypto.Cipher;
 import javax.crypto.spec.IvParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
@@ -559,7 +560,8 @@ public class WorkKitForegroundService extends Service {
 
             Python py = ensurePython(appCtx);
             PyObject mod = py.getModule("videograb_extractor");
-            File stagingDir = new File(appCtx.getCacheDir(), "videograb_dl");
+            pruneWorkTempFiles(appCtx, Collections.emptySet());
+            File stagingDir = getWorkSubdir(appCtx, "videograb_dl");
             if (!stagingDir.exists()) {
                 stagingDir.mkdirs();
             }
@@ -624,11 +626,16 @@ public class WorkKitForegroundService extends Service {
                     }
                 }
 
+                String lastFastErr = null;
+                boolean hasHlsFastCand = false;
                 for (JSONObject cand : fastList) {
                     if (isTaskCancelled(taskId)) {
                         throw new InterruptedException("Dibatalkan oleh pengguna");
                     }
                     String candType = cand.optString("type", "progressive");
+                    if ("hls_native".equals(candType) || "hls_ffmpeg".equals(candType)) {
+                        hasHlsFastCand = true;
+                    }
                     String filename = cand.optString("filename", "workkit_media.mp4")
                         .replaceAll("[^a-zA-Z0-9._-]", "_");
                     String mimeType = cand.optString("mimeType", "video/mp4");
@@ -755,6 +762,9 @@ public class WorkKitForegroundService extends Service {
                         completeJob("Download Selesai", publicPath, true);
                         return;
                     } catch (Throwable candErr) {
+                        if (candErr.getMessage() != null && !candErr.getMessage().isEmpty()) {
+                            lastFastErr = candErr.getMessage();
+                        }
                         if (tmpVid.exists()) tmpVid.delete();
                         if (tmpAud.exists()) tmpAud.delete();
                         if (outFile.exists()) outFile.delete();
@@ -762,6 +772,14 @@ public class WorkKitForegroundService extends Service {
                             throw new InterruptedException("Dibatalkan oleh pengguna");
                         }
                     }
+                }
+
+                if (hasHlsFastCand) {
+                    throw new IllegalStateException(
+                        lastFastErr != null && !lastFastErr.isEmpty()
+                            ? lastFastErr
+                            : "Gagal mengunduh stream HLS"
+                    );
                 }
 
                 // Fallback to yt-dlp native downloader if direct parallel range download could not complete
@@ -1459,6 +1477,7 @@ public class WorkKitForegroundService extends Service {
         final DownloadTaskSnapshot snapshot,
         final int maxPctSpan
     ) throws Exception {
+        String nativeErrMsg = null;
         try {
             downloadHlsNative(
                 appCtx,
@@ -1478,11 +1497,23 @@ public class WorkKitForegroundService extends Service {
             if (isTaskCancelled(taskId) || "Dibatalkan oleh pengguna".equals(nativeErr.getMessage())) {
                 throw new InterruptedException("Dibatalkan oleh pengguna");
             }
+            nativeErrMsg = nativeErr.getMessage();
             if (outFile.exists()) {
                 outFile.delete();
             }
         }
-        downloadHlsWithFfmpeg(appCtx, streamUrl, headersObj, outFile, durationSec, taskId, mediaTitle, snapshot);
+        try {
+            downloadHlsWithFfmpeg(appCtx, streamUrl, headersObj, outFile, durationSec, taskId, mediaTitle, snapshot);
+        } catch (Throwable ffErr) {
+            if (isTaskCancelled(taskId) || "Dibatalkan oleh pengguna".equals(ffErr.getMessage())) {
+                throw new InterruptedException("Dibatalkan oleh pengguna");
+            }
+            String ffMsg = ffErr.getMessage() != null ? ffErr.getMessage() : "FFmpeg failed";
+            if (nativeErrMsg != null && !nativeErrMsg.isEmpty()) {
+                throw new IllegalStateException("HLS native (" + nativeErrMsg + ") | " + ffMsg);
+            }
+            throw ffErr;
+        }
     }
 
     private void downloadHlsNative(
@@ -1697,11 +1728,14 @@ public class WorkKitForegroundService extends Service {
                 }
                 byte[] copyBuf = new byte[512 * 1024];
                 for (File pf : partFiles) {
-                    try (FileInputStream fis = new FileInputStream(pf)) {
-                        int n;
-                        while ((n = fis.read(copyBuf)) != -1) {
-                            outFos.write(copyBuf, 0, n);
+                    if (pf != null && pf.exists()) {
+                        try (FileInputStream fis = new FileInputStream(pf)) {
+                            int n;
+                            while ((n = fis.read(copyBuf)) != -1) {
+                                outFos.write(copyBuf, 0, n);
+                            }
                         }
+                        pf.delete();
                     }
                 }
             }
@@ -1893,9 +1927,19 @@ public class WorkKitForegroundService extends Service {
         }
     }
 
+    private static final class HttpBytesResult {
+        final String finalUrl;
+        final byte[] bytes;
+
+        HttpBytesResult(String finalUrl, byte[] bytes) {
+            this.finalUrl = finalUrl;
+            this.bytes = bytes;
+        }
+    }
+
     private HttpTextResult fetchTextInternal(String rawUrl, JSONObject headersObj, String taskId) throws Exception {
-        byte[] bytes = fetchBytesInternal(rawUrl, headersObj, -1L, -1L, taskId);
-        return new HttpTextResult(rawUrl, new String(bytes, StandardCharsets.UTF_8));
+        HttpBytesResult res = fetchBytesWithMetaInternal(rawUrl, headersObj, -1L, -1L, taskId);
+        return new HttpTextResult(res.finalUrl, new String(res.bytes, StandardCharsets.UTF_8));
     }
 
     private byte[] fetchBytesInternal(
@@ -1905,16 +1949,32 @@ public class WorkKitForegroundService extends Service {
         long rangeEnd,
         String taskId
     ) throws Exception {
+        return fetchBytesWithMetaInternal(rawUrl, headersObj, rangeStart, rangeEnd, taskId).bytes;
+    }
+
+    private HttpBytesResult fetchBytesWithMetaInternal(
+        String rawUrl,
+        JSONObject headersObj,
+        long rangeStart,
+        long rangeEnd,
+        String taskId
+    ) throws Exception {
         Exception lastErr = null;
-        for (int attempt = 0; attempt < 3; attempt++) {
+        JSONObject activeHeaders = headersObj;
+        boolean strippedCookie = false;
+        for (int attempt = 0; attempt < 4; attempt++) {
             if (isTaskCancelled(taskId)) {
                 throw new InterruptedException("Dibatalkan oleh pengguna");
             }
             HttpURLConnection conn = null;
             try {
-                conn = openGetConnection(rawUrl, headersObj, rangeStart, rangeEnd);
+                conn = openGetConnection(rawUrl, activeHeaders, rangeStart, rangeEnd);
                 registerHttpConnection(taskId, conn);
-                try (InputStream is = conn.getInputStream(); ByteArrayOutputStream baos = new ByteArrayOutputStream()) {
+                String finalUrl = conn.getURL() != null ? conn.getURL().toString() : rawUrl;
+                String contentEnc = conn.getContentEncoding();
+                InputStream rawIn = conn.getInputStream();
+                InputStream in = ("gzip".equalsIgnoreCase(contentEnc)) ? new GZIPInputStream(rawIn) : rawIn;
+                try (InputStream is = in; ByteArrayOutputStream baos = new ByteArrayOutputStream()) {
                     byte[] buf = new byte[64 * 1024];
                     int n;
                     while ((n = is.read(buf)) != -1) {
@@ -1923,12 +1983,30 @@ public class WorkKitForegroundService extends Service {
                         }
                         baos.write(buf, 0, n);
                     }
-                    return baos.toByteArray();
+                    return new HttpBytesResult(finalUrl, baos.toByteArray());
                 }
             } catch (InterruptedException ie) {
                 throw ie;
             } catch (Exception err) {
                 lastErr = err;
+                String msg = err.getMessage() != null ? err.getMessage() : "";
+                if (!strippedCookie && (msg.contains("403") || msg.contains("400")) && activeHeaders != null && activeHeaders.has("Cookie")) {
+                    strippedCookie = true;
+                    try {
+                        JSONObject noCookie = new JSONObject(activeHeaders.toString());
+                        noCookie.remove("Cookie");
+                        activeHeaders = noCookie;
+                    } catch (Throwable ignored) {
+                    }
+                }
+                if (attempt < 3) {
+                    try {
+                        Thread.sleep(350L * (attempt + 1));
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        throw new InterruptedException("Dibatalkan oleh pengguna");
+                    }
+                }
             } finally {
                 if (conn != null) {
                     unregisterHttpConnection(taskId, conn);
@@ -4850,7 +4928,9 @@ public class WorkKitForegroundService extends Service {
             conn.setReadTimeout(25000);
             conn.setRequestMethod("GET");
             conn.setRequestProperty("Accept", "*/*");
-            conn.setRequestProperty("Accept-Encoding", "identity");
+            if (rangeStart >= 0) {
+                conn.setRequestProperty("Accept-Encoding", "identity");
+            }
             if (rangeStart >= 0 && rangeEnd >= rangeStart) {
                 conn.setRequestProperty("Range", "bytes=" + rangeStart + "-" + rangeEnd);
             } else if (rangeStart >= 0) {
