@@ -9,9 +9,12 @@ export const DEFAULT_SETTINGS: WorkKitSettings = {
   autoRegisterGallery: true,
   bpjs: {
     baseUrl: 'https://apijkn-dev.bpjs-kesehatan.go.id/vclaim-rest-dev',
+    prodBaseUrl: 'https://apijkn.bpjs-kesehatan.go.id/vclaim-rest',
     consId: '',
     secretKey: '',
     userKey: '',
+    kodePpk: '0301R001',
+    userWs: 'Coba Ws',
   },
   satuSehat: {
     staging: {

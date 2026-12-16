@@ -171,7 +171,13 @@ public class WorkKitNativePlugin extends Plugin {
                 ).toString();
                 JSObject parsed = new JSObject(rawJson);
 
-                if (!parsed.optBoolean("ok", false) && parsed.optBoolean("needsWebView", false)) {
+                if (!parsed.optBoolean("ok", false) && cachedWebCtx != null && !cachedWebCtx.isEmpty()) {
+                    WorkKitWebExtractor.invalidateCache(cleanUrl);
+                }
+
+                if (!parsed.optBoolean("ok", false)
+                    && !parsed.optBoolean("cancelled", false)
+                    && (parsed.optBoolean("needsWebView", false) || (cachedWebCtx != null && !cachedWebCtx.isEmpty()))) {
                     String freshWebCtx = WorkKitWebExtractor.extractContextJson(
                         getActivity(),
                         appCtx,
@@ -996,6 +1002,26 @@ public class WorkKitNativePlugin extends Plugin {
 
         executor.execute(() -> {
             long started = System.currentTimeMillis();
+            if ("DELETE".equals(safeMethod) && body != null && !body.isEmpty()) {
+                try {
+                    Python py = WorkKitForegroundService.ensurePython(getContext().getApplicationContext());
+                    PyObject bridge = py.getModule("http_bridge");
+                    String headersJson = headersObj != null ? headersObj.toString() : "{}";
+                    String rawRes = bridge.callAttr(
+                        "http_request_bridge",
+                        targetUrl.trim(),
+                        safeMethod,
+                        headersJson,
+                        body
+                    ).toString();
+                    JSObject parsed = new JSObject(rawRes);
+                    parsed.put("elapsedMs", System.currentTimeMillis() - started);
+                    call.resolve(parsed);
+                    return;
+                } catch (Throwable ignored) {
+                    // Fall through to HttpURLConnection attempt below
+                }
+            }
             HttpURLConnection conn = null;
             try {
                 URL url = new URL(targetUrl.trim());

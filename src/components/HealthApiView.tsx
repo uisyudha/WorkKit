@@ -3,8 +3,10 @@ import { Capacitor } from '@capacitor/core';
 import LZString from 'lz-string';
 import { TopBar } from './TopBar';
 import { SatuSehatExplorer } from './SatuSehatExplorer';
+import { BpjsExecuteResult, BpjsVclaimExplorer } from './BpjsVclaimExplorer';
 import { JsonPrettyViewer } from './JsonPrettyViewer';
 import { AppLogEntry, RecentTaskSummary, WorkKitSettings } from '../types';
+import { VClaimEndpoint } from '../types/bpjsVclaim';
 import { isNativeBridgeAvailable, nativeHttpRequest } from '../utils/nativeBridge';
 
 export interface SatuSehatTokenResult {
@@ -82,10 +84,8 @@ export const HealthApiView: React.FC<HealthApiViewProps> = ({
   const [env, setEnv] = useState<'sandbox' | 'production'>('production');
   const [provider, setProvider] = useState<ProviderTab>('satusehat');
   const [method, setMethod] = useState<'GET' | 'POST'>('GET');
-  const [endpointPath, setEndpointPath] = useState('/Peserta/nik/3201012405900001/tglSEP/2026-12-10');
+  const [endpointPath, setEndpointPath] = useState('https://jsonplaceholder.typicode.com/todos/1');
   const [requestBody, setRequestBody] = useState('');
-  const [consIdInput, setConsIdInput] = useState(() => settings.bpjs.consId || '29481');
-  const [tglSepInput, setTglSepInput] = useState('2026-12-10');
   const ssEnv: 'staging' | 'production' = env === 'production' ? 'production' : 'staging';
   const activeSatuSehat = settings.satuSehat[ssEnv];
   const [orgIdInput, setOrgIdInput] = useState(() => activeSatuSehat.organizationId || '');
@@ -105,15 +105,14 @@ export const HealthApiView: React.FC<HealthApiViewProps> = ({
 
   const handleProviderChange = (next: ProviderTab) => {
     setProvider(next);
-    if (next === 'bpjs') {
-      setMethod('GET');
-      setEndpointPath(`/Peserta/nik/3201012405900001/tglSEP/${tglSepInput}`);
-    } else if (next === 'satusehat') {
+    if (next === 'satusehat') {
       setMethod('GET');
       setEndpointPath('/Patient?identifier=https://fhir.kemkes.go.id/id/nik|3201012405900001');
-    } else {
+    } else if (next === 'custom') {
       setMethod('GET');
-      setEndpointPath('https://jsonplaceholder.typicode.com/todos/1');
+      if (!endpointPath.startsWith('http://') && !endpointPath.startsWith('https://')) {
+        setEndpointPath('https://jsonplaceholder.typicode.com/todos/1');
+      }
     }
   };
 
@@ -124,26 +123,33 @@ export const HealthApiView: React.FC<HealthApiViewProps> = ({
     return endpointPath.replace(/\{\{org_id\}\}/gi, effectiveOrgId || '{org_id}');
   }, [endpointPath, provider, effectiveOrgId]);
 
+  const bpjsActiveBaseUrl = useMemo(() => {
+    const devBase =
+      settings.bpjs.baseUrl.trim().replace(/\/+$/, '') ||
+      'https://apijkn-dev.bpjs-kesehatan.go.id/vclaim-rest-dev';
+    const prodBase =
+      (settings.bpjs.prodBaseUrl || 'https://apijkn.bpjs-kesehatan.go.id/vclaim-rest')
+        .trim()
+        .replace(/\/+$/, '');
+    return env === 'production' ? prodBase : devBase;
+  }, [env, settings.bpjs.baseUrl, settings.bpjs.prodBaseUrl]);
+
   const fullTargetUrl = useMemo(() => {
     if (resolvedEndpointPath.startsWith('http://') || resolvedEndpointPath.startsWith('https://')) {
       return resolvedEndpointPath;
     }
     if (provider === 'bpjs') {
-      const base =
-        env === 'production'
-          ? 'https://apijkn.bpjs-kesehatan.go.id/vclaim-rest'
-          : settings.bpjs.baseUrl.replace(/\/$/, '');
       const normalizedPath = resolvedEndpointPath.startsWith('/')
         ? resolvedEndpointPath
         : `/${resolvedEndpointPath}`;
-      return `${base}${normalizedPath}`;
+      return `${bpjsActiveBaseUrl}${normalizedPath}`;
     }
     const ssBase = activeSatuSehat.baseUrl.trim().replace(/\/+$/, '');
     const normalizedPath = resolvedEndpointPath.startsWith('/')
       ? resolvedEndpointPath
       : `/${resolvedEndpointPath}`;
     return `${ssBase}${normalizedPath}`;
-  }, [resolvedEndpointPath, provider, env, settings.bpjs.baseUrl, activeSatuSehat.baseUrl]);
+  }, [resolvedEndpointPath, provider, bpjsActiveBaseUrl, activeSatuSehat.baseUrl]);
 
   const executeProxiedOrDirect = async (
     targetUrl: string,
@@ -445,7 +451,7 @@ export const HealthApiView: React.FC<HealthApiViewProps> = ({
     onUpdateRecentTask({ label: `${provider.toUpperCase()} API query`, status: 'running' });
 
     const ts = String(Math.floor(Date.now() / 1000));
-    const effectiveConsId = consIdInput.trim() || settings.bpjs.consId;
+    const effectiveConsId = settings.bpjs.consId;
     const headers: Record<string, string> = { Accept: 'application/json' };
 
     try {
@@ -623,6 +629,149 @@ export const HealthApiView: React.FC<HealthApiViewProps> = ({
     }
   };
 
+  const executeBpjsVclaimRequest = async ({
+    endpoint,
+    targetUrl,
+    bodyString,
+    overrideConsId,
+    overrideUserKey,
+    overrideTimestamp,
+  }: {
+    endpoint: VClaimEndpoint;
+    targetUrl: string;
+    bodyString?: string;
+    overrideConsId?: string;
+    overrideUserKey?: string;
+    overrideTimestamp?: string;
+  }): Promise<BpjsExecuteResult> => {
+    setSending(true);
+    onTaskStateChange(true);
+    onUpdateRecentTask({ label: `VClaim · ${endpoint.title}`, status: 'running' });
+
+    const ts = overrideTimestamp?.trim() || String(Math.floor(Date.now() / 1000));
+    const effectiveConsId = overrideConsId?.trim() || settings.bpjs.consId.trim();
+    const effectiveSecretKey = settings.bpjs.secretKey.trim();
+    const effectiveUserKey = overrideUserKey?.trim() || settings.bpjs.userKey.trim();
+
+    const sig = await computeBpjsSignature(effectiveConsId, effectiveSecretKey, ts);
+    const headers: Record<string, string> = {
+      Accept: 'application/json',
+      'X-timestamp': ts,
+      'Content-Type':
+        endpoint.method === 'GET'
+          ? 'application/json; charset=utf-8'
+          : 'Application/x-www-form-urlencoded',
+    };
+    if (effectiveConsId) headers['X-cons-id'] = effectiveConsId;
+    if (sig) headers['X-signature'] = sig;
+    if (effectiveUserKey) headers['user_key'] = effectiveUserKey;
+
+    try {
+      const { httpCode, elapsedMs, finalData } = await executeProxiedOrDirect(
+        targetUrl,
+        endpoint.method,
+        headers,
+        bodyString
+      );
+
+      const rawObj =
+        finalData && typeof finalData === 'object' && !Array.isArray(finalData)
+          ? (finalData as Record<string, unknown>)
+          : null;
+      const metaObj =
+        (rawObj?.metaData as { code?: string; message?: string } | undefined) ??
+        (rawObj?.metadata as { code?: string; message?: string } | undefined) ??
+        null;
+
+      let decryptedData: unknown = rawObj ? rawObj.response : finalData;
+      let decryptStatus: BpjsExecuteResult['decryptStatus'] = 'plain';
+      let decryptError: string | undefined = undefined;
+
+      if (
+        rawObj &&
+        typeof rawObj.response === 'string' &&
+        rawObj.response.trim().length > 0 &&
+        effectiveConsId &&
+        effectiveSecretKey
+      ) {
+        try {
+          const decrypted = await decryptBpjsInBrowser(
+            effectiveConsId,
+            effectiveSecretKey,
+            ts,
+            rawObj.response
+          );
+          const decompressed = LZString.decompressFromEncodedURIComponent(decrypted);
+          const candidateText = decompressed !== null && decompressed !== '' ? decompressed : decrypted;
+          if (decompressed === null) {
+            // Check if decrypted itself is already JSON or plain string
+            try {
+              decryptedData = JSON.parse(decrypted);
+              decryptStatus = 'decrypted';
+            } catch {
+              decryptedData = rawObj.response;
+              decryptStatus = 'decrypt-failed';
+              decryptError = 'LZString decompressFromEncodedURIComponent mengembalikan null.';
+            }
+          } else {
+            try {
+              decryptedData = JSON.parse(candidateText);
+            } catch {
+              decryptedData = candidateText;
+            }
+            decryptStatus = 'decrypted';
+          }
+        } catch (err) {
+          decryptStatus = 'decrypt-failed';
+          decryptError = err instanceof Error ? err.message : 'Gagal mendekripsi response VClaim';
+        }
+      } else if (!rawObj || rawObj.error) {
+        decryptStatus = 'none';
+      }
+
+      const ok = httpCode >= 200 && httpCode < 300;
+      onAddLog(
+        'API Explorer',
+        `BPJS ${endpoint.method} ${targetUrl} -> ${httpCode} (${elapsedMs}ms)`,
+        ok ? 'success' : 'error'
+      );
+      onUpdateRecentTask({
+        label: `VClaim ${httpCode}`,
+        sizeLabel: `${elapsedMs}ms`,
+        status: ok ? 'success' : 'error',
+      });
+
+      return {
+        httpCode,
+        elapsedMs,
+        rawData: finalData,
+        decryptedData,
+        metaData: metaObj,
+        decryptStatus,
+        decryptError,
+        sentHeaders: headers,
+        targetUrl,
+      };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'VClaim request failed';
+      onAddLog('API Explorer', msg, 'error');
+      onUpdateRecentTask({ label: 'VClaim request failed', status: 'error' });
+      return {
+        httpCode: 502,
+        elapsedMs: 0,
+        rawData: { error: msg, target: targetUrl },
+        decryptedData: null,
+        metaData: null,
+        decryptStatus: 'none',
+        sentHeaders: headers,
+        targetUrl,
+      };
+    } finally {
+      setSending(false);
+      onTaskStateChange(false);
+    }
+  };
+
   const formattedJson = useMemo(() => {
     return typeof responsePayload === 'string'
       ? responsePayload
@@ -639,16 +788,73 @@ export const HealthApiView: React.FC<HealthApiViewProps> = ({
     }
   };
 
-  const ssTokenReady = Boolean(activeSatuSehat.accessToken);
+  const handleSendCustomRequest = async () => {
+    if (sending || fetchingToken) return;
+    setSending(true);
+    onTaskStateChange(true);
+    onUpdateRecentTask({ label: 'Custom API query', status: 'running' });
+
+    const headers: Record<string, string> = { Accept: 'application/json' };
+    if (method === 'POST') {
+      headers['Content-Type'] = 'application/json';
+    }
+
+    try {
+      let parsedPostBody: unknown = undefined;
+      if (method === 'POST' && requestBody.trim()) {
+        try {
+          parsedPostBody = JSON.parse(requestBody);
+        } catch {
+          parsedPostBody = requestBody;
+        }
+      }
+
+      const { httpCode, elapsedMs, finalData } = await executeProxiedOrDirect(
+        fullTargetUrl,
+        method,
+        headers,
+        parsedPostBody
+      );
+      const elapsed = `${elapsedMs}ms`;
+      const ok = httpCode >= 200 && httpCode < 300;
+      setStatusOk(ok);
+      setStatusBadge(`${httpCode} ${ok ? 'OK' : 'ERR'} • ${elapsed}`);
+      setResponsePayload(finalData);
+      onAddLog('API Explorer', `${method} ${fullTargetUrl} -> ${httpCode} (${elapsed})`, ok ? 'success' : 'error');
+      onUpdateRecentTask({
+        label: `API ${httpCode}`,
+        sizeLabel: elapsed,
+        status: ok ? 'success' : 'error',
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Request failed';
+      setStatusOk(false);
+      setStatusBadge('ERR • Failed');
+      setResponsePayload({ error: msg, target: fullTargetUrl });
+      onAddLog('API Explorer', msg, 'error');
+      onUpdateRecentTask({ label: 'API request failed', status: 'error' });
+    } finally {
+      setSending(false);
+      onTaskStateChange(false);
+    }
+  };
 
   return (
     <div
       className={`min-h-screen ${
-        provider === 'satusehat' ? 'max-w-[480px] md:max-w-[920px] xl:max-w-[1180px]' : 'max-w-[460px]'
+        provider === 'satusehat' || provider === 'bpjs'
+          ? 'max-w-[480px] md:max-w-[920px] xl:max-w-[1180px]'
+          : 'max-w-[460px]'
       } mx-auto flex flex-col bg-light-surface dark:bg-dark-surface sm:border-x sm:border-light-outline-variant/60 dark:sm:border-dark-outline-variant/60 transition-colors duration-200`}
     >
       <TopBar
-        title={provider === 'satusehat' ? 'SATUSEHAT' : 'API Explorer'}
+        title={
+          provider === 'satusehat'
+            ? 'SATUSEHAT'
+            : provider === 'bpjs'
+            ? 'BPJS VClaim'
+            : 'API Explorer'
+        }
         onBack={onBack}
         rightSlot={
           <div
@@ -666,7 +872,7 @@ export const HealthApiView: React.FC<HealthApiViewProps> = ({
                   : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface'
               }`}
             >
-              {provider === 'satusehat' ? 'Prod' : 'Production'}
+              {provider === 'satusehat' || provider === 'bpjs' ? 'Prod' : 'Production'}
             </button>
             <button
               type="button"
@@ -678,7 +884,7 @@ export const HealthApiView: React.FC<HealthApiViewProps> = ({
                   : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface'
               }`}
             >
-              {provider === 'satusehat' ? 'Staging' : 'Sandbox'}
+              {provider === 'satusehat' ? 'Staging' : provider === 'bpjs' ? 'Dev' : 'Sandbox'}
             </button>
           </div>
         }
@@ -732,10 +938,24 @@ export const HealthApiView: React.FC<HealthApiViewProps> = ({
             onOpenSettings={() => onOpenSettings(ssEnv)}
             onExecuteRequest={executeSatuSehatRequest}
           />
+        ) : provider === 'bpjs' ? (
+          <BpjsVclaimExplorer
+            env={env}
+            baseUrl={bpjsActiveBaseUrl}
+            consId={settings.bpjs.consId}
+            secretKey={settings.bpjs.secretKey}
+            userKey={settings.bpjs.userKey}
+            kodePpk={settings.bpjs.kodePpk || '0301R001'}
+            userWs={settings.bpjs.userWs || 'Coba Ws'}
+            sending={sending}
+            onOpenSettings={() => onOpenSettings()}
+            onComputePreviewSignature={computeBpjsSignature}
+            onExecuteRequest={executeBpjsVclaimRequest}
+          />
         ) : (
           <>
-            {/* BPJS & Custom Endpoint Flow */}
-            <section aria-label="Provider and endpoint" className="flex flex-col gap-gutter-md">
+            {/* Custom Endpoint Flow */}
+            <section aria-label="Custom endpoint" className="flex flex-col gap-gutter-md">
               <div className="flex items-center gap-gutter-sm min-h-[44px] px-gutter-md rounded bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant focus-within:border-light-primary dark:focus-within:border-dark-primary">
                 <button
                   type="button"
@@ -765,46 +985,10 @@ export const HealthApiView: React.FC<HealthApiViewProps> = ({
               )}
             </section>
 
-            {provider === 'bpjs' && (
-              <section aria-label="Parameters and headers" className="grid grid-cols-2 gap-gutter-sm">
-                <label className="flex flex-col gap-gutter-xs">
-                  <div className="flex items-center justify-between">
-                    <span className="font-label text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                      X-cons-id
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => onOpenSettings()}
-                      className="font-mono text-[11px] text-light-primary dark:text-dark-primary hover:underline"
-                    >
-                      Keys
-                    </button>
-                  </div>
-                  <input
-                    type="text"
-                    value={consIdInput}
-                    onChange={(e) => setConsIdInput(e.target.value)}
-                    className="w-full min-h-[40px] px-gutter-sm py-gutter-xs rounded bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface focus:border-light-primary dark:focus:border-dark-primary focus:ring-1 focus:ring-light-primary dark:focus:ring-dark-primary focus:outline-none"
-                  />
-                </label>
-                <label className="flex flex-col gap-gutter-xs">
-                  <span className="font-label text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                    tglSEP
-                  </span>
-                  <input
-                    type="text"
-                    value={tglSepInput}
-                    onChange={(e) => setTglSepInput(e.target.value)}
-                    className="w-full min-h-[40px] px-gutter-sm py-gutter-xs rounded bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface tabular-nums focus:border-light-primary dark:focus:border-dark-primary focus:ring-1 focus:ring-light-primary dark:focus:ring-dark-primary focus:outline-none"
-                  />
-                </label>
-              </section>
-            )}
-
             <button
               type="button"
               disabled={sending || fetchingToken}
-              onClick={handleSendRequest}
+              onClick={handleSendCustomRequest}
               className="w-full inline-flex items-center justify-center gap-gutter-sm min-h-[48px] px-gutter-lg py-gutter-md rounded bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-lg hover:opacity-90 active:opacity-80 disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-light-primary dark:focus-visible:outline-dark-primary transition-colors duration-100"
             >
               <span className="material-symbols-outlined text-[20px]" aria-hidden="true">

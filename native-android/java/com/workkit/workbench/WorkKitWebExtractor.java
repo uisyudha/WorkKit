@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.Dialog;
 import android.content.Context;
 import android.content.DialogInterface;
+import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Handler;
@@ -26,7 +27,6 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
-import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -36,6 +36,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.regex.Pattern;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -49,6 +50,9 @@ public final class WorkKitWebExtractor {
 
     private static final long CACHE_TTL_MS = 15L * 60L * 1000L;
     private static final ConcurrentHashMap<String, CacheEntry> PAGE_CACHE = new ConcurrentHashMap<>();
+    private static final Pattern HTML_MEDIA_SIGNAL_PATTERN = Pattern.compile(
+        "(https?:|\\\\u002[fF]|//)[^\\s\"'<>\\\\]+\\.m3u8|function\\s*\\(\\s*p\\s*,\\s*a\\s*,\\s*c\\s*,\\s*k\\s*,\\s*e\\s*,|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+    );
 
     private static final class CacheEntry {
         final String json;
@@ -74,6 +78,11 @@ public final class WorkKitWebExtractor {
         return entry.json;
     }
 
+    public static void invalidateCache(String url) {
+        if (url == null) return;
+        PAGE_CACHE.remove(url.trim());
+    }
+
     public static String getCookiesForUrl(String url) {
         try {
             CookieManager cm = CookieManager.getInstance();
@@ -83,6 +92,22 @@ public final class WorkKitWebExtractor {
         } catch (Throwable ignored) {
             return "";
         }
+    }
+
+    private static boolean isAllowedNavigationHost(String host, String targetHost) {
+        if (host == null || host.isEmpty()) return false;
+        if (host.contains("cloudflare.com") || host.contains("challenges.cloudflare")) {
+            return true;
+        }
+        if (!targetHost.isEmpty() && (host.equals(targetHost) || host.endsWith("." + targetHost) || targetHost.endsWith("." + host))) {
+            return true;
+        }
+        return host.contains("missav") || host.contains("123av") || host.contains("njav") || host.contains("supjav");
+    }
+
+    private static boolean hasMediaPayload(String html) {
+        if (html == null || html.length() < 800) return false;
+        return HTML_MEDIA_SIGNAL_PATTERN.matcher(html).find();
     }
 
     public static String extractContextJson(
@@ -107,6 +132,7 @@ public final class WorkKitWebExtractor {
         final Handler mainHandler = new Handler(Looper.getMainLooper());
         final CountDownLatch latch = new CountDownLatch(1);
         final AtomicBoolean finished = new AtomicBoolean(false);
+        final AtomicBoolean userCancelled = new AtomicBoolean(false);
         final AtomicReference<String> resultJsonRef = new AtomicReference<>("");
         final CopyOnWriteArrayList<String> interceptedM3u8s = new CopyOnWriteArrayList<>();
         final ConcurrentHashMap<String, String> capturedHeaders = new ConcurrentHashMap<>();
@@ -116,7 +142,7 @@ public final class WorkKitWebExtractor {
         final AtomicBoolean dialogShown = new AtomicBoolean(false);
         final AtomicLong firstMediaSeenAtMs = new AtomicLong(0L);
         final long startedAtMs = System.currentTimeMillis();
-        final int totalTimeoutMs = allowInteractiveChallenge ? 45_000 : 18_000;
+        final int totalTimeoutMs = allowInteractiveChallenge ? 50_000 : 20_000;
 
         final String targetHost;
         String parsedHost = "";
@@ -190,6 +216,8 @@ public final class WorkKitWebExtractor {
                     JSONObject parsedProbe = parseEvalJson(rawPayload);
                     String html = parsedProbe != null ? parsedProbe.optString("html", "") : "";
                     String title = parsedProbe != null ? parsedProbe.optString("title", "") : "";
+                    boolean probeChallenge = parsedProbe != null && parsedProbe.optBoolean("isChallenge", false);
+                    boolean isChallenge = probeChallenge || isChallengeHtml(title, html);
 
                     JSONArray m3u8Arr = new JSONArray();
                     for (String mUrl : interceptedM3u8s) {
@@ -200,18 +228,22 @@ public final class WorkKitWebExtractor {
                         if (domUrls != null) {
                             for (int i = 0; i < domUrls.length(); i++) {
                                 String u = domUrls.optString(i, "");
-                                if (!u.isEmpty() && !interceptedM3u8s.contains(u)) {
+                                if (!u.isEmpty() && u.startsWith("http") && !interceptedM3u8s.contains(u)) {
+                                    interceptedM3u8s.addIfAbsent(u);
                                     m3u8Arr.put(u);
                                 }
                             }
                         }
                     }
 
+                    boolean hasMedia = m3u8Arr.length() > 0 || hasMediaPayload(html);
                     JSONObject out = new JSONObject();
-                    out.put("ok", !html.isEmpty() || m3u8Arr.length() > 0);
+                    out.put("ok", !isChallenge && (!html.isEmpty() || m3u8Arr.length() > 0));
+                    out.put("isChallenge", isChallenge);
+                    out.put("cancelled", userCancelled.get());
                     out.put("finalUrl", finalUrl);
                     out.put("title", title);
-                    out.put("html", html);
+                    out.put("html", isChallenge ? "" : html);
                     out.put("userAgent", ua != null ? ua : "");
                     out.put("cookies", cookies);
                     out.put("interceptedUrls", m3u8Arr);
@@ -219,7 +251,7 @@ public final class WorkKitWebExtractor {
 
                     String jsonStr = out.toString();
                     resultJsonRef.set(jsonStr);
-                    if (out.optBoolean("ok", false) && !isChallengeHtml(title, html)) {
+                    if (out.optBoolean("ok", false) && hasMedia && !isChallenge) {
                         PAGE_CACHE.put(cleanUrl, new CacheEntry(jsonStr, System.currentTimeMillis()));
                     }
                 } catch (Throwable ignored) {
@@ -229,6 +261,18 @@ public final class WorkKitWebExtractor {
                 }
             }
         };
+
+        final String snifferJs =
+            "(function(){"
+                + "if(window.__wkSnifferInstalled)return;"
+                + "window.__wkSnifferInstalled=true;"
+                + "window.__wkM3u8s=window.__wkM3u8s||[];"
+                + "function rec(u){"
+                    + "try{if(typeof u==='string'&&u.toLowerCase().indexOf('.m3u8')>=0&&u.indexOf('http')===0&&window.__wkM3u8s.indexOf(u)<0){window.__wkM3u8s.push(u);}}catch(e){}"
+                + "}"
+                + "if(window.fetch){var origFetch=window.fetch;window.fetch=function(res){try{rec(typeof res==='string'?res:(res&&res.url));}catch(e){}return origFetch.apply(this,arguments);};}"
+                + "if(window.XMLHttpRequest){var origOpen=XMLHttpRequest.prototype.open;XMLHttpRequest.prototype.open=function(m,u){try{rec(u);}catch(e){}return origOpen.apply(this,arguments);};}"
+            + "})();";
 
         mainHandler.post(new Runnable() {
             @Override
@@ -267,14 +311,19 @@ public final class WorkKitWebExtractor {
                         View root = activity.findViewById(android.R.id.content);
                         if (root instanceof ViewGroup) {
                             FrameLayout hiddenHost = new FrameLayout(activity);
-                            hiddenHost.setAlpha(0f);
+                            hiddenHost.setAlpha(0.01f);
+                            hiddenHost.setTranslationX(-10000f);
                             hiddenHost.setClickable(false);
                             hiddenHost.setFocusable(false);
+                            wv.setFocusable(false);
                             hiddenHost.addView(wv, new FrameLayout.LayoutParams(
                                 ViewGroup.LayoutParams.MATCH_PARENT,
                                 ViewGroup.LayoutParams.MATCH_PARENT
                             ));
-                            FrameLayout.LayoutParams hostLp = new FrameLayout.LayoutParams(2, 2);
+                            FrameLayout.LayoutParams hostLp = new FrameLayout.LayoutParams(
+                                dp(activity, 360),
+                                dp(activity, 480)
+                            );
                             ((ViewGroup) root).addView(hiddenHost, hostLp);
                             hiddenHostRef.set(hiddenHost);
                         }
@@ -283,14 +332,31 @@ public final class WorkKitWebExtractor {
                     wv.setWebChromeClient(new WebChromeClient());
                     wv.setWebViewClient(new WebViewClient() {
                         @Override
+                        public void onPageStarted(WebView view, String url, Bitmap favicon) {
+                            super.onPageStarted(view, url, favicon);
+                            try {
+                                view.evaluateJavascript(snifferJs, null);
+                            } catch (Throwable ignored) {
+                            }
+                        }
+
+                        @Override
+                        public void onPageFinished(WebView view, String url) {
+                            super.onPageFinished(view, url);
+                            try {
+                                view.evaluateJavascript(snifferJs, null);
+                            } catch (Throwable ignored) {
+                            }
+                        }
+
+                        @Override
                         public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                             Uri reqUri = request != null ? request.getUrl() : null;
                             String host = reqUri != null && reqUri.getHost() != null
                                 ? reqUri.getHost().toLowerCase(Locale.US)
                                 : "";
                             if (host.isEmpty()) return true;
-                            if (host.contains("cloudflare.com")
-                                || (!targetHost.isEmpty() && (host.equals(targetHost) || host.endsWith("." + targetHost) || targetHost.endsWith("." + host)))) {
+                            if (request.isRedirect() || isAllowedNavigationHost(host, targetHost)) {
                                 return false;
                             }
                             return true;
@@ -327,15 +393,26 @@ public final class WorkKitWebExtractor {
 
                     final String probeScript =
                         "(function(){"
+                            + snifferJs
                             + "var html=document.documentElement?document.documentElement.outerHTML:'';"
                             + "var t=document.title||'';"
+                            + "var rs=document.readyState||'';"
                             + "var lowT=t.toLowerCase();"
                             + "var lowH=html.toLowerCase();"
-                            + "var isCh=lowT.indexOf('just a moment')>=0||lowT.indexOf('attention required')>=0||lowH.indexOf('cf-turnstile')>=0||lowH.indexOf('challenges.cloudflare.com')>=0||lowH.indexOf('challenge-running')>=0;"
-                            + "var m3u8s=[];"
-                            + "var vs=document.querySelectorAll('video,source');"
-                            + "for(var i=0;i<vs.length;i++){var s=vs[i].src||vs[i].getAttribute('src')||'';if(s.indexOf('.m3u8')>=0)m3u8s.push(s);}"
-                            + "return JSON.stringify({title:t,isChallenge:isCh,htmlLen:html.length,m3u8s:m3u8s,html:(!isCh&&html.length>1500)?html:''});"
+                            + "var isCh=lowT.indexOf('just a moment')>=0||lowT.indexOf('tunggu sebentar')>=0||lowT.indexOf('attention required')>=0||lowT.indexOf('one more step')>=0||lowH.indexOf('cf-turnstile')>=0||lowH.indexOf('challenges.cloudflare.com')>=0||lowH.indexOf('challenge-running')>=0||lowH.indexOf('cdn-cgi/challenge-platform')>=0||lowH.indexOf('_cf_chl_opt')>=0||lowH.indexOf('enable javascript and cookies')>=0;"
+                            + "var m3u8s=(window.__wkM3u8s||[]).slice();"
+                            + "var pushM=function(u){if(u&&typeof u==='string'&&u.toLowerCase().indexOf('.m3u8')>=0&&u.indexOf('http')===0&&m3u8s.indexOf(u)<0)m3u8s.push(u);};"
+                            + "var vs=document.querySelectorAll('video,source,iframe');"
+                            + "for(var i=0;i<vs.length;i++){var s=vs[i].src||vs[i].currentSrc||vs[i].getAttribute('src')||'';pushM(s);}"
+                            + "try{if(performance&&performance.getEntriesByType){var ents=performance.getEntriesByType('resource');for(var j=0;j<ents.length;j++){pushM(ents[j].name);}}}catch(e){}"
+                            + "if(!isCh&&rs==='complete'){"
+                                + "var v=document.querySelector('video');if(v){try{v.muted=true;if(v.paused&&v.play)v.play().catch(function(){});}catch(e){}}"
+                                + "if(!window.__wkPlayClicked&&m3u8s.length===0){var pb=document.querySelector('.plyr__control--overlaid,[data-plyr=\"play\"]');if(pb){window.__wkPlayClicked=true;try{pb.click();}catch(e){}}}"
+                            + "}"
+                            + "var hasUrl=/(https?:|\\/\\/)[^\\s\"'<>\\\\]+\\.m3u8/i.test(html);"
+                            + "var hasPacker=/function\\s*\\(\\s*p\\s*,\\s*a\\s*,\\s*c\\s*,\\s*k\\s*,\\s*e\\s*,/.test(html);"
+                            + "var hasUuid=/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i.test(html);"
+                            + "return JSON.stringify({title:t,readyState:rs,isChallenge:isCh,htmlLen:html.length,m3u8s:m3u8s,hasSignal:(hasUrl||hasPacker||hasUuid),html:(!isCh&&html.length>1500)?html:''});"
                             + "})();";
 
                     final Runnable[] poller = new Runnable[1];
@@ -358,28 +435,25 @@ public final class WorkKitWebExtractor {
                                     if (finished.get()) return;
                                     JSONObject probe = parseEvalJson(value);
                                     boolean isChallenge = probe != null && probe.optBoolean("isChallenge", false);
+                                    String readyState = probe != null ? probe.optString("readyState", "") : "";
                                     int htmlLen = probe != null ? probe.optInt("htmlLen", 0) : 0;
-                                    String html = probe != null ? probe.optString("html", "") : "";
+                                    boolean hasSignal = probe != null && probe.optBoolean("hasSignal", false);
                                     JSONArray domM3u8 = probe != null ? probe.optJSONArray("m3u8s") : null;
                                     boolean hasDomM3u8 = domM3u8 != null && domM3u8.length() > 0;
                                     boolean hasIntercepted = !interceptedM3u8s.isEmpty();
-                                    boolean hasHtmlSignal = !isChallenge && htmlLen > 2000 && (
-                                        html.contains("surrit.com")
-                                            || html.contains("nineyu.com")
-                                            || html.contains(".m3u8")
-                                            || html.contains("eval(function(p,a,c,k,e,d)")
-                                    );
+                                    boolean docSettled = "complete".equalsIgnoreCase(readyState)
+                                        || ("interactive".equalsIgnoreCase(readyState) && elapsed >= 6500L);
 
-                                    if (hasIntercepted && !isChallenge && htmlLen > 1200) {
+                                    if ((hasIntercepted || hasDomM3u8) && !isChallenge && htmlLen > 1200) {
                                         completeWithPayload.onReceiveValue(value);
                                         return;
                                     }
 
-                                    if (!isChallenge && (hasDomM3u8 || hasHtmlSignal)) {
+                                    if (!isChallenge && docSettled && hasSignal && htmlLen > 1500) {
                                         long firstSeen = firstMediaSeenAtMs.get();
                                         if (firstSeen == 0L) {
                                             firstMediaSeenAtMs.set(System.currentTimeMillis());
-                                        } else if (System.currentTimeMillis() - firstSeen >= 900L) {
+                                        } else if (System.currentTimeMillis() - firstSeen >= 1800L) {
                                             completeWithPayload.onReceiveValue(value);
                                             return;
                                         }
@@ -398,6 +472,7 @@ public final class WorkKitWebExtractor {
                                             challengeDialogRef,
                                             dialogShown,
                                             finished,
+                                            userCancelled,
                                             cleanupAndFinish,
                                             latch
                                         );
@@ -435,6 +510,7 @@ public final class WorkKitWebExtractor {
         final AtomicReference<Dialog> dialogRef,
         final AtomicBoolean dialogShown,
         final AtomicBoolean finished,
+        final AtomicBoolean userCancelled,
         final Runnable cleanupAndFinish,
         final CountDownLatch latch
     ) {
@@ -446,6 +522,8 @@ public final class WorkKitWebExtractor {
             if (oldParent != null) {
                 oldParent.removeView(wv);
             }
+            wv.setFocusable(true);
+            wv.setFocusableInTouchMode(true);
 
             final Dialog dialog = new Dialog(activity);
             dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
@@ -500,6 +578,7 @@ public final class WorkKitWebExtractor {
             dialog.setOnCancelListener(new DialogInterface.OnCancelListener() {
                 @Override
                 public void onCancel(DialogInterface d) {
+                    userCancelled.set(true);
                     if (finished.compareAndSet(false, true)) {
                         cleanupAndFinish.run();
                         latch.countDown();
@@ -530,9 +609,15 @@ public final class WorkKitWebExtractor {
         String t = title != null ? title.toLowerCase(Locale.US) : "";
         String h = html != null ? html.toLowerCase(Locale.US) : "";
         return t.contains("just a moment")
+            || t.contains("tunggu sebentar")
             || t.contains("attention required")
+            || t.contains("one more step")
             || h.contains("cf-turnstile")
-            || h.contains("challenges.cloudflare.com");
+            || h.contains("challenges.cloudflare.com")
+            || h.contains("challenge-running")
+            || h.contains("cdn-cgi/challenge-platform")
+            || h.contains("_cf_chl_opt")
+            || h.contains("enable javascript and cookies");
     }
 
     private static JSONObject parseEvalJson(String rawEvalValue) {

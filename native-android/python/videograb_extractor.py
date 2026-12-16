@@ -201,13 +201,13 @@ def _encode_base_n(num: int, base: int) -> str:
 
 
 def _unpack_dean_edwards(raw_html: str) -> str:
-    if not raw_html or "function(p,a,c,k,e," not in raw_html:
+    if not raw_html or "function" not in raw_html:
         return ""
     unpacked_chunks = []
     for match in re.finditer(r"eval\s*\(\s*function\s*\(\s*p\s*,\s*a\s*,\s*c\s*,\s*k\s*,\s*e\s*,", raw_html):
         pos = match.end()
         body_start = raw_html.find("}(", pos)
-        if body_start < 0 or body_start - pos > 1200:
+        if body_start < 0 or body_start - pos > 3200:
             continue
         cursor = body_start + 2
         while cursor < len(raw_html) and raw_html[cursor].isspace():
@@ -215,7 +215,7 @@ def _unpack_dean_edwards(raw_html: str) -> str:
         p_str, cursor = _read_js_quoted_string(raw_html, cursor)
         if p_str is None:
             continue
-        rest = raw_html[cursor : cursor + 160000]
+        rest = raw_html[cursor : cursor + 180000]
         m_args = re.match(r"\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*(['\"])", rest)
         if not m_args:
             continue
@@ -238,9 +238,23 @@ def _unpack_dean_edwards(raw_html: str) -> str:
 
 def _is_cloudflare_challenge(html_text: str, status_code: int = 200) -> bool:
     low = (html_text or "").lower()
-    if "<title>just a moment...</title>" in low or "cf-turnstile" in low or "challenges.cloudflare.com" in low:
+    if any(
+        marker in low
+        for marker in (
+            "just a moment...",
+            "tunggu sebentar...",
+            "attention required",
+            "one more step",
+            "cf-turnstile",
+            "challenges.cloudflare.com",
+            "challenge-running",
+            "cdn-cgi/challenge-platform",
+            "_cf_chl_opt",
+            "enable javascript and cookies",
+        )
+    ):
         return True
-    if status_code in (403, 503) and ("cloudflare" in low or "cf-ray" in low or "__cf_chl" in low):
+    if status_code in (403, 429, 503) and ("cloudflare" in low or "cf-ray" in low or "__cf_chl" in low):
         return True
     return False
 
@@ -357,6 +371,11 @@ def _fetch_m3u8_variants(m3u8_url: str, headers: dict):
 
 def _extract_missav_info(url: str, web_ctx: dict = None):
     ctx = web_ctx or {}
+    if ctx.get("cancelled"):
+        return None, "CANCELLED", "Verifikasi Cloudflare dibatalkan oleh pengguna"
+    if ctx.get("isChallenge"):
+        return None, "NEED_WEBVIEW", "Verifikasi Cloudflare belum selesai. Silakan coba lagi."
+
     page_url = ctx.get("finalUrl") or url
     origin = _origin_from_url(page_url) or _origin_from_url(url) or "https://missav.ws"
     ua = ctx.get("userAgent") or _DEFAULT_BROWSER_UA
@@ -374,7 +393,7 @@ def _extract_missav_info(url: str, web_ctx: dict = None):
         headers["Cookie"] = cookies
 
     raw_html = ctx.get("html") or ""
-    if not raw_html:
+    if not raw_html and not intercepted:
         try:
             resp = requests.get(page_url, headers=headers, timeout=12, allow_redirects=True)
             if _is_cloudflare_challenge(resp.text, resp.status_code) or resp.status_code in (403, 503):
@@ -389,7 +408,7 @@ def _extract_missav_info(url: str, web_ctx: dict = None):
         except Exception as exc:
             return None, "FETCH_ERROR", str(exc)
 
-    if _is_cloudflare_challenge(raw_html, 200):
+    if raw_html and _is_cloudflare_challenge(raw_html, 200):
         return None, "NEED_WEBVIEW", "Cloudflare challenge active"
 
     # Extract title
@@ -422,32 +441,44 @@ def _extract_missav_info(url: str, web_ctx: dict = None):
                 break
 
     unpacked = _unpack_dean_edwards(raw_html)
-    corpus = f"{unpacked}\n{raw_html}".replace("\\/", "/")
+    corpus = (
+        f"{unpacked}\n{raw_html}"
+        .replace("\\/", "/")
+        .replace("\\u002f", "/")
+        .replace("\\u002F", "/")
+        .replace("\\x2f", "/")
+        .replace("\\x2F", "/")
+    )
 
     candidate_m3u8s = []
     seen_m3u8 = set()
 
     def _add_m3u8(cand_u: str):
-        if not cand_u or not cand_u.startswith("http"):
+        if not cand_u:
             return
         clean_u = cand_u.strip().rstrip("\\'\",;)")
+        if clean_u.startswith("//"):
+            clean_u = "https:" + clean_u
+        if not clean_u.startswith("http"):
+            return
         if ".m3u8" not in clean_u.lower() or clean_u in seen_m3u8:
             return
         seen_m3u8.add(clean_u)
         candidate_m3u8s.append(clean_u)
 
-    # 1. Prioritize playlist.m3u8 intercepted from real WebView network traffic
+    # 1. Prioritize playlist.m3u8 intercepted from real WebView network traffic / JS hooks
     for u in intercepted:
         if "playlist.m3u8" in u.lower():
             _add_m3u8(u)
     for u in intercepted:
         _add_m3u8(u)
 
-    # 2. Extract explicit .m3u8 URLs from unpacked JS and HTML
-    for m_u in re.findall(r'https?://[^\s"\'<>\\]+\.m3u8[^\s"\'<>\\]*', corpus, re.IGNORECASE):
+    # 2. Extract explicit .m3u8 URLs (including protocol-relative) from unpacked JS and HTML
+    m3u8_matches = re.findall(r'(?:https?:)?//[^\s"\'<>\\]+\.m3u8[^\s"\'<>\\]*', corpus, re.IGNORECASE)
+    for m_u in m3u8_matches:
         if "playlist.m3u8" in m_u.lower() or "surrit.com" in m_u.lower() or "nineyu.com" in m_u.lower():
             _add_m3u8(m_u)
-    for m_u in re.findall(r'https?://[^\s"\'<>\\]+\.m3u8[^\s"\'<>\\]*', corpus, re.IGNORECASE):
+    for m_u in m3u8_matches:
         _add_m3u8(m_u)
 
     # 3. Extract UUIDs from unpacked player JS / surrit hints as fallback
@@ -1088,6 +1119,13 @@ def inspect_url_with_context(url: str, js_bridge=None, web_context_json: str = "
                     "extractor": "MissAV",
                     "filename": _safe_filename(title),
                     "formats": options,
+                })
+            if status_code == "CANCELLED":
+                return json.dumps({
+                    "ok": False,
+                    "cancelled": True,
+                    "needsWebView": False,
+                    "error": status_err or "Dibatalkan oleh pengguna",
                 })
             if status_code == "NEED_WEBVIEW":
                 return json.dumps({

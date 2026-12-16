@@ -10,51 +10,49 @@ import { SatuSehatEnvConfig } from '../types';
 import type { SatuSehatTokenResult } from './HealthApiView';
 import { FhirFriendlyViewer } from './FhirFriendlyViewer';
 import { JsonPrettyViewer } from './JsonPrettyViewer';
+import {
+  FHIR_GROUP_DEFINITIONS,
+  FhirResourceGroup,
+  FhirResourceSheet,
+} from './FhirResourceSheet';
 
 const CATALOG = catalogData as SatuSehatCatalog;
 
-const PRIORITY_RESOURCES = [
-  'Patient',
-  'Practitioner',
-  'Organization',
-  'Location',
-  'Encounter',
-  'Condition',
-  'Observation - TTV',
-  'Composition',
-  'Procedure',
-  'Medication',
-  'MedicationRequest',
-  'MedicationDispense',
-  'DiagnosticReport',
-  'AllergyIntolerance',
-  'ClinicalImpression',
-  'Immunization',
-  'ServiceRequest',
-  'Specimen',
-  'RelatedPerson',
-  'CarePlan',
-  'EpisodeOfCare',
-  'ImagingStudy',
-  'QuestionnaireResponse',
-  'Coverage',
-  'CoverageEligibilityRequest',
-  'CoverageEligibilityResponse',
-  'Account',
-  'ChargeItem',
-  'Invoice',
-  'Claim',
-  'ClaimResponse',
-  'PaymentReconciliation',
-  'PaymentNotice',
-  'O-Auth2',
-  'Error Response',
-];
+const RESOURCE_ENDPOINT_COUNTS: Record<string, number> = (() => {
+  const counts: Record<string, number> = {};
+  for (const op of CATALOG.operations) {
+    counts[op.resource] = (counts[op.resource] || 0) + 1;
+  }
+  return counts;
+})();
 
-const ORDERED_RESOURCES: string[] = [
-  ...PRIORITY_RESOURCES.filter((r) => CATALOG.resources.includes(r)),
-  ...CATALOG.resources.filter((r) => !PRIORITY_RESOURCES.includes(r)),
-];
+const FHIR_RESOURCE_GROUPS: FhirResourceGroup[] = (() => {
+  const seen = new Set<string>();
+  const groups: FhirResourceGroup[] = [];
+
+  for (const def of FHIR_GROUP_DEFINITIONS) {
+    const items = def.resources
+      .filter((res) => (RESOURCE_ENDPOINT_COUNTS[res] || 0) > 0)
+      .map((res) => {
+        seen.add(res);
+        return { name: res, endpoints: RESOURCE_ENDPOINT_COUNTS[res] };
+      });
+    if (items.length > 0) {
+      groups.push({ category: def.category, items });
+    }
+  }
+
+  const remaining = CATALOG.resources
+    .filter((res) => !seen.has(res) && (RESOURCE_ENDPOINT_COUNTS[res] || 0) > 0)
+    .map((res) => ({ name: res, endpoints: RESOURCE_ENDPOINT_COUNTS[res] }));
+  if (remaining.length > 0) {
+    groups.push({ category: 'Other Resources', items: remaining });
+  }
+
+  return groups;
+})();
+
+const TOTAL_FHIR_MODULES = FHIR_RESOURCE_GROUPS.reduce((sum, g) => sum + g.items.length, 0);
 
 const IDENTIFIER_PREFIX_OPTIONS = [
   { label: 'NIK', prefix: 'https://fhir.kemkes.go.id/id/nik|' },
@@ -235,6 +233,7 @@ export const SatuSehatExplorer: React.FC<SatuSehatExplorerProps> = ({
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedResource, setSelectedResource] = useState<string>('Patient');
   const [selectedOpId, setSelectedOpId] = useState<string>('005-patient-patient-bayi-search-nik-ibu');
+  const [resourceSheetOpen, setResourceSheetOpen] = useState(false);
 
   const [sessionVars, setSessionVars] = useState<SessionVarsMap>(() => loadSessionVars());
   const [showVarsDrawer, setShowVarsDrawer] = useState(false);
@@ -259,6 +258,7 @@ export const SatuSehatExplorer: React.FC<SatuSehatExplorerProps> = ({
   const [varToast, setVarToast] = useState<string | null>(null);
 
   const examplesFetchRef = useRef<Promise<Record<string, SatuSehatExampleItem[]>> | null>(null);
+  const resourcePickerBtnRef = useRef<HTMLButtonElement | null>(null);
 
   // Sync Org_id from Settings whenever it changes
   const effectiveVars = useMemo<SessionVarsMap>(() => {
@@ -650,28 +650,17 @@ export const SatuSehatExplorer: React.FC<SatuSehatExplorerProps> = ({
         </div>
 
         <div className="flex items-center justify-between md:justify-end gap-gutter-sm shrink-0">
-          <div className="flex items-center gap-1.5 text-body-sm">
-            <span
-              className={`font-label text-label-sm ${
-                tokenActive
-                  ? 'text-light-success dark:text-dark-success'
-                  : 'text-light-warning dark:text-dark-warning'
-              }`}
-            >
-              {tokenActive ? 'OAuth2 Active' : 'OAuth2 Belum Aktif'}
+          <button
+            type="button"
+            disabled={fetchingToken || sending}
+            onClick={() => void handleFetchTokenWithViewer()}
+            className="min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1 rounded bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant text-light-primary dark:text-dark-primary hover:border-light-primary dark:hover:border-dark-primary font-label text-[12px] whitespace-nowrap shrink-0 transition-colors disabled:opacity-50"
+          >
+            <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
+              sync
             </span>
-            <span aria-hidden="true" className="text-light-outline dark:text-dark-outline">
-              ·
-            </span>
-            <button
-              type="button"
-              disabled={fetchingToken || sending}
-              onClick={() => void handleFetchTokenWithViewer()}
-              className="font-label text-label-sm text-light-primary dark:text-dark-primary hover:underline whitespace-nowrap shrink-0 disabled:opacity-50"
-            >
-              {fetchingToken ? 'Mengambil...' : tokenActive ? 'Refresh Token' : 'Ambil Token'}
-            </button>
-          </div>
+            <span>{fetchingToken ? 'Mengambil...' : tokenActive ? 'Refresh Token' : 'Ambil Token'}</span>
+          </button>
 
           <button
             type="button"
@@ -746,98 +735,137 @@ export const SatuSehatExplorer: React.FC<SatuSehatExplorerProps> = ({
         </section>
       )}
 
-      {/* Horizontal FHIR Resource Chips */}
-      <section aria-label="FHIR Resource selector" className="flex flex-col gap-gutter-sm">
-        <div className="flex items-center justify-between text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-          <span className="font-label text-label-sm uppercase">FHIR R4 Resource</span>
-          <span className="font-mono text-mono-sm tabular-nums">
-            {ORDERED_RESOURCES.length} modul · {CATALOG.operations.length} endpoint
-          </span>
-        </div>
-
-        <div
-          className="flex items-center gap-gutter-xs overflow-x-auto pb-gutter-xs"
-          role="tablist"
-          aria-label="FHIR Resources"
-        >
-          {ORDERED_RESOURCES.map((res) => {
-            const active = selectedResource === res;
-            return (
-              <button
-                key={res}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => handleSelectResource(res)}
-                className={`shrink-0 px-gutter-md py-1.5 rounded-full border font-label text-label-sm whitespace-nowrap transition-colors duration-100 ${
-                  active
-                    ? 'bg-light-primary-container dark:bg-dark-primary-container text-light-on-primary-container dark:text-dark-on-primary-container border-light-primary dark:border-dark-primary'
-                    : 'bg-light-surface-container-low dark:bg-dark-surface-container-low text-light-on-surface-variant dark:text-dark-on-surface-variant border-light-outline-variant dark:border-dark-outline-variant hover:text-light-on-surface dark:hover:text-dark-on-surface'
+      {/* Main Responsive Split: Left = Zone 1 & 2 Request Builder, Right = Zone 3 Dual-Mode Response Viewer */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-gutter-lg items-start">
+        {/* LEFT COLUMN: Zone 1 (FHIR Resource & Operation Picker) + Zone 2 (Parameters & Send) */}
+        <div className="lg:col-span-5 flex flex-col gap-gutter-md">
+          {/* Zone 1: FHIR Resource & Operation Picker */}
+          <section aria-label="FHIR Resource selector" className="flex flex-col gap-gutter-sm">
+            <div className="flex items-center justify-between gap-gutter-sm">
+              <span className="font-label text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                FHIR R4 Resource
+              </span>
+              <span
+                role="status"
+                className={`inline-flex items-center gap-gutter-xs px-gutter-sm py-0.5 rounded-full font-label text-label-sm ${
+                  tokenActive
+                    ? 'bg-light-success-container dark:bg-dark-success-container text-light-on-success-container dark:text-dark-on-success-container'
+                    : 'bg-light-warning-container dark:bg-dark-warning-container text-light-on-warning-container dark:text-dark-on-warning-container'
                 }`}
               >
-                {res}
-              </button>
-            );
-          })}
-        </div>
-      </section>
-
-      {/* Main Responsive Split: Left = Request Builder, Right = Dual-Mode Response Viewer */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-gutter-lg items-start">
-        {/* LEFT COLUMN: Operation Picker + Easy Parameter Inputs + Send */}
-        <div className="lg:col-span-5 flex flex-col gap-gutter-md">
-          {/* Operation Selector + Endpoint Preview */}
-          <div className="bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-md p-gutter-md flex flex-col gap-gutter-sm">
-            <div className="flex items-center justify-between gap-gutter-sm">
-              <span
-                className={`px-gutter-sm py-0.5 rounded-sm font-mono text-mono-sm shrink-0 ${methodColor(
-                  currentOp.method
-                )}`}
-              >
-                {currentOp.method}
+                <span
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    tokenActive
+                      ? 'bg-light-success dark:bg-dark-success'
+                      : 'bg-light-warning dark:bg-dark-warning'
+                  }`}
+                  aria-hidden="true"
+                />
+                <span>{tokenActive ? 'OAuth2 Active' : 'OAuth2 Belum Aktif'}</span>
               </span>
-              <select
-                aria-label="Pilih operasi Postman"
-                value={currentOp.id}
-                onChange={(e) => setSelectedOpId(e.target.value)}
-                className="w-full bg-transparent border-0 p-0 font-title text-title-md text-light-on-surface dark:text-dark-on-surface focus:ring-0 focus:outline-none truncate"
-              >
-                {groupedOps.map((grp) =>
-                  grp.label ? (
-                    <optgroup key={grp.label} label={grp.label}>
-                      {grp.ops.map((op) => (
-                        <option key={op.id} value={op.id} className="bg-light-surface dark:bg-dark-surface-container">
+            </div>
+
+            {/* Full-Width Resource Selector Trigger */}
+            <button
+              ref={resourcePickerBtnRef}
+              type="button"
+              id="resource-picker-btn"
+              aria-haspopup="dialog"
+              aria-expanded={resourceSheetOpen}
+              aria-controls="resource-sheet-modal"
+              onClick={() => setResourceSheetOpen(true)}
+              className="w-full min-h-12 px-gutter-md py-gutter-sm rounded-md bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant hover:border-light-primary dark:hover:border-dark-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-light-primary dark:focus-visible:outline-dark-primary flex items-center justify-between gap-gutter-sm transition-colors duration-100"
+            >
+              <div className="flex items-center gap-gutter-sm min-w-0">
+                <span className="w-8 h-8 rounded bg-light-primary-container dark:bg-dark-secondary-container text-light-primary dark:text-dark-primary flex items-center justify-center shrink-0">
+                  <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                    folder_data
+                  </span>
+                </span>
+                <span
+                  id="selected-resource-name"
+                  className="font-title text-title-md text-light-on-surface dark:text-dark-on-surface truncate"
+                >
+                  {selectedResource}
+                </span>
+              </div>
+              <div className="flex items-center gap-gutter-sm shrink-0">
+                <span
+                  id="selected-resource-count"
+                  className="inline-flex items-center px-gutter-sm py-0.5 rounded-full bg-light-secondary-container dark:bg-dark-secondary-container text-light-on-secondary-container dark:text-dark-on-secondary-container font-mono text-mono-sm tabular-nums"
+                >
+                  {resourceOps.length} {resourceOps.length === 1 ? 'endpoint' : 'endpoints'}
+                </span>
+                <span
+                  className="material-symbols-outlined text-[20px] text-light-on-surface-variant dark:text-dark-on-surface-variant"
+                  aria-hidden="true"
+                >
+                  expand_more
+                </span>
+              </div>
+            </button>
+
+            {/* Operation Selector + Endpoint Preview */}
+            <div className="bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-md p-gutter-md flex flex-col gap-gutter-sm">
+              <div className="flex items-center justify-between gap-gutter-sm">
+                <span
+                  className={`px-gutter-sm py-0.5 rounded-sm font-mono text-mono-sm shrink-0 ${methodColor(
+                    currentOp.method
+                  )}`}
+                >
+                  {currentOp.method}
+                </span>
+                <select
+                  aria-label="Pilih operasi Postman"
+                  value={currentOp.id}
+                  onChange={(e) => setSelectedOpId(e.target.value)}
+                  className="w-full bg-transparent border-0 p-0 font-title text-title-md text-light-on-surface dark:text-dark-on-surface focus:ring-0 focus:outline-none truncate"
+                >
+                  {groupedOps.map((grp) =>
+                    grp.label ? (
+                      <optgroup key={grp.label} label={grp.label}>
+                        {grp.ops.map((op) => (
+                          <option
+                            key={op.id}
+                            value={op.id}
+                            className="bg-light-surface dark:bg-dark-surface-container"
+                          >
+                            [{op.method}] {op.name}
+                          </option>
+                        ))}
+                      </optgroup>
+                    ) : (
+                      grp.ops.map((op) => (
+                        <option
+                          key={op.id}
+                          value={op.id}
+                          className="bg-light-surface dark:bg-dark-surface-container"
+                        >
                           [{op.method}] {op.name}
                         </option>
-                      ))}
-                    </optgroup>
-                  ) : (
-                    grp.ops.map((op) => (
-                      <option key={op.id} value={op.id} className="bg-light-surface dark:bg-dark-surface-container">
-                        [{op.method}] {op.name}
-                      </option>
-                    ))
-                  )
-                )}
-              </select>
-            </div>
+                      ))
+                    )
+                  )}
+                </select>
+              </div>
 
-            <div className="flex items-center justify-between gap-2 pt-1 border-t border-light-outline-variant/60 dark:border-dark-outline-variant/60">
-              <p
-                title={fullTargetUrl}
-                className="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant truncate"
-              >
-                {previewRelativeUrl}
-              </p>
-              <button
-                type="button"
-                onClick={handleCopyUrl}
-                className="font-mono text-[11px] text-light-primary dark:text-dark-primary hover:underline whitespace-nowrap shrink-0"
-              >
-                {copiedUrl ? 'Disalin' : 'Salin URL'}
-              </button>
+              <div className="flex items-center justify-between gap-2 pt-1 border-t border-light-outline-variant/60 dark:border-dark-outline-variant/60">
+                <p
+                  title={fullTargetUrl}
+                  className="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant truncate"
+                >
+                  {previewRelativeUrl}
+                </p>
+                <button
+                  type="button"
+                  onClick={handleCopyUrl}
+                  className="font-mono text-[11px] text-light-primary dark:text-dark-primary hover:underline whitespace-nowrap shrink-0"
+                >
+                  {copiedUrl ? 'Disalin' : 'Salin URL'}
+                </button>
+              </div>
             </div>
-          </div>
+          </section>
 
           {/* Zone 2: Easy Parameter Input Card */}
           <section
@@ -1400,6 +1428,19 @@ export const SatuSehatExplorer: React.FC<SatuSehatExplorerProps> = ({
           )}
         </article>
       </div>
+
+      {/* Bottom Sheet Modal: 35 FHIR R4 Modules */}
+      <FhirResourceSheet
+        open={resourceSheetOpen}
+        groups={FHIR_RESOURCE_GROUPS}
+        totalModules={TOTAL_FHIR_MODULES}
+        selectedResource={selectedResource}
+        onSelectResource={handleSelectResource}
+        onClose={() => {
+          setResourceSheetOpen(false);
+          resourcePickerBtnRef.current?.focus();
+        }}
+      />
     </div>
   );
 };

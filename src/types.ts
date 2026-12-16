@@ -141,9 +141,12 @@ export interface WorkKitSettings {
   autoRegisterGallery: boolean;
   bpjs: {
     baseUrl: string;
+    prodBaseUrl?: string;
     consId: string;
     secretKey: string;
     userKey: string;
+    kodePpk?: string;
+    userWs?: string;
   };
   satuSehat: {
     staging: SatuSehatEnvConfig;
