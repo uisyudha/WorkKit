@@ -500,11 +500,15 @@ public class WorkKitNativePlugin extends Plugin {
     @PluginMethod
     public void pickFromFiles(PluginCall call) {
         boolean multiple = Boolean.TRUE.equals(call.getBoolean("multiple", false));
+        String kind = call.getString("kind", "video");
+        boolean isImage = "image".equalsIgnoreCase(kind);
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         intent.setType("*/*");
-        intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[] { "video/*", "application/octet-stream" });
+        if (!isImage) {
+            intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[] { "video/*", "application/octet-stream" });
+        }
         intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, multiple);
         startActivityForResult(call, intent, "handlePickFromFilesResult");
     }
@@ -512,11 +516,18 @@ public class WorkKitNativePlugin extends Plugin {
     @PluginMethod
     public void pickFromGallery(PluginCall call) {
         boolean multiple = Boolean.TRUE.equals(call.getBoolean("multiple", false));
+        String kind = call.getString("kind", "video");
+        boolean isImage = "image".equalsIgnoreCase(kind);
         Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        intent.setType("video/*");
-        intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[] { "video/*" });
+        if (isImage) {
+            intent.setType("image/*");
+            intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[] { "image/*", "image/heic", "image/heif" });
+        } else {
+            intent.setType("video/*");
+            intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[] { "video/*" });
+        }
         intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, multiple);
         startActivityForResult(call, intent, "handlePickFromFilesResult");
     }
@@ -560,6 +571,7 @@ public class WorkKitNativePlugin extends Plugin {
             return;
         }
 
+        final boolean isImagePick = "image".equalsIgnoreCase(call.getString("kind", "video"));
         Intent data = result.getData();
         List<Uri> uris = new ArrayList<>();
         ClipData clipData = data.getClipData();
@@ -589,9 +601,17 @@ public class WorkKitNativePlugin extends Plugin {
                 for (Uri uri : uris) {
                     String displayName = resolveDisplayName(resolver, uri);
                     String mimeType = resolver.getType(uri);
+                    String ext = extractExtensionLower(displayName);
                     if (mimeType == null || mimeType.isEmpty() || "application/octet-stream".equalsIgnoreCase(mimeType)) {
-                        String ext = extractExtensionLower(displayName);
-                        if (!ext.isEmpty()) {
+                        if (isImagePick) {
+                            if ("heic".equals(ext)) mimeType = "image/heic";
+                            else if ("heif".equals(ext) || "hif".equals(ext)) mimeType = "image/heif";
+                            else if ("heifz".equals(ext)) mimeType = "application/octet-stream";
+                            else if ("webp".equals(ext)) mimeType = "image/webp";
+                            else if ("avif".equals(ext)) mimeType = "image/avif";
+                            else if ("svg".equals(ext)) mimeType = "image/svg+xml";
+                        }
+                        if ((mimeType == null || mimeType.isEmpty() || "application/octet-stream".equalsIgnoreCase(mimeType)) && !ext.isEmpty()) {
                             String inferred = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);
                             if (inferred != null && !inferred.isEmpty()) {
                                 mimeType = inferred;
@@ -599,15 +619,18 @@ public class WorkKitNativePlugin extends Plugin {
                         }
                     }
                     if (mimeType == null || mimeType.isEmpty()) {
-                        mimeType = "video/mp4";
+                        mimeType = isImagePick ? "application/octet-stream" : "video/mp4";
                     }
 
-                    String safeName = ensureVideoExtension(displayName.replaceAll("[^a-zA-Z0-9._-]", "_"), mimeType);
+                    String sanitized = displayName.replaceAll("[^a-zA-Z0-9._-]", "_");
+                    String safeName = isImagePick
+                            ? ensureImageExtension(sanitized, mimeType)
+                            : ensureVideoExtension(sanitized, mimeType);
                     File outFile = new File(workDir, System.currentTimeMillis() + "_" + safeName);
                     long copiedBytes = copyUriToFile(resolver, uri, outFile);
                     if (copiedBytes <= 0L || !outFile.exists() || outFile.length() <= 0L) {
                         if (outFile.exists()) outFile.delete();
-                        throw new IllegalStateException("File video kosong atau tidak dapat dibaca: " + displayName);
+                        throw new IllegalStateException((isImagePick ? "File gambar" : "File video") + " kosong atau tidak dapat dibaca: " + displayName);
                     }
 
                     JSObject fileObj = new JSObject();
@@ -615,7 +638,9 @@ public class WorkKitNativePlugin extends Plugin {
                     fileObj.put("path", outFile.getAbsolutePath());
                     fileObj.put("size", outFile.length());
                     fileObj.put("mimeType", mimeType);
-                    probeLocalVideoMetadata(outFile, displayName, mimeType, fileObj);
+                    if (!isImagePick) {
+                        probeLocalVideoMetadata(outFile, displayName, mimeType, fileObj);
+                    }
                     filesArr.put(fileObj);
                 }
 
@@ -634,6 +659,30 @@ public class WorkKitNativePlugin extends Plugin {
         int dot = name.lastIndexOf('.');
         if (dot < 0 || dot + 1 >= name.length()) return "";
         return name.substring(dot + 1).trim().toLowerCase(Locale.US);
+    }
+
+    private static String ensureImageExtension(String safeName, String mimeType) {
+        String lower = safeName.toLowerCase(Locale.US);
+        String[] exts = new String[] {
+            ".heifz", ".heic", ".heif", ".hif", ".jpg", ".jpeg", ".png", ".webp", ".avif", ".gif", ".bmp", ".svg"
+        };
+        for (String ext : exts) {
+            if (lower.endsWith(ext)) {
+                int cut = safeName.length() - ext.length();
+                return safeName.substring(0, cut) + ext;
+            }
+        }
+        String mime = mimeType != null ? mimeType.toLowerCase(Locale.US) : "";
+        if (mime.contains("heic")) return safeName + ".heic";
+        if (mime.contains("heif")) return safeName + ".heif";
+        if (mime.contains("png")) return safeName + ".png";
+        if (mime.contains("webp")) return safeName + ".webp";
+        if (mime.contains("avif")) return safeName + ".avif";
+        if (mime.contains("gif")) return safeName + ".gif";
+        if (mime.contains("bmp")) return safeName + ".bmp";
+        if (mime.contains("svg")) return safeName + ".svg";
+        if (mime.contains("jpeg") || mime.contains("jpg")) return safeName + ".jpg";
+        return safeName;
     }
 
     private static String ensureVideoExtension(String safeName, String mimeType) {

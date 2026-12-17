@@ -13,6 +13,7 @@ import {
   saveConvertedImageToDevice,
   shareConvertedImage,
 } from '../utils/imageConverter';
+import { pickNativeImagesAsWebFiles } from '../utils/nativeBridge';
 import { TopBar } from './TopBar';
 
 interface ImageConverterViewProps {
@@ -42,9 +43,6 @@ const QUALITY_PRESETS = [
 ];
 
 const WIDTH_PRESETS = [1920, 1280, 800];
-
-const ACCEPT_IMAGE_INPUT =
-  'image/*,.heic,.heif,.heifz,.hif,.avif,.webp,.png,.jpg,.jpeg,.bmp,.gif,.svg';
 
 export const ImageConverterView: React.FC<ImageConverterViewProps> = ({
   onBack,
@@ -153,6 +151,46 @@ export const ImageConverterView: React.FC<ImageConverterViewProps> = ({
       setErrorMsg(errors[0]);
     }
     setLoadingFiles(false);
+  };
+
+  const handlePickFromGallery = async () => {
+    if (loadingFiles) return;
+    setErrorMsg(null);
+    try {
+      const picked = await pickNativeImagesAsWebFiles('gallery', true);
+      if (picked !== null) {
+        if (picked.length > 0) {
+          await handleIncomingFiles(picked);
+        }
+        return;
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal membuka galeri perangkat.';
+      setErrorMsg(msg);
+      onAddLog('Image Converter', msg, 'error');
+      return;
+    }
+    galleryInputRef.current?.click();
+  };
+
+  const handlePickFromFiles = async () => {
+    if (loadingFiles) return;
+    setErrorMsg(null);
+    try {
+      const picked = await pickNativeImagesAsWebFiles('files', true);
+      if (picked !== null) {
+        if (picked.length > 0) {
+          await handleIncomingFiles(picked);
+        }
+        return;
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal membuka File Manager.';
+      setErrorMsg(msg);
+      onAddLog('Image Converter', msg, 'error');
+      return;
+    }
+    filesInputRef.current?.click();
   };
 
   const handleRemoveSource = (id: string) => {
@@ -343,7 +381,6 @@ export const ImageConverterView: React.FC<ImageConverterViewProps> = ({
       <input
         ref={filesInputRef}
         type="file"
-        accept={ACCEPT_IMAGE_INPUT}
         multiple
         className="hidden"
         onChange={(e) => {
@@ -375,7 +412,7 @@ export const ImageConverterView: React.FC<ImageConverterViewProps> = ({
             <div className="grid grid-cols-2 gap-3">
               <button
                 type="button"
-                onClick={() => galleryInputRef.current?.click()}
+                onClick={() => void handlePickFromGallery()}
                 disabled={loadingFiles}
                 className="inline-flex items-center justify-center gap-2 min-h-[44px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface font-label text-label-lg hover:border-light-primary dark:hover:border-dark-primary active:scale-[0.98] disabled:opacity-50 transition-all duration-150"
               >
@@ -387,7 +424,7 @@ export const ImageConverterView: React.FC<ImageConverterViewProps> = ({
 
               <button
                 type="button"
-                onClick={() => filesInputRef.current?.click()}
+                onClick={() => void handlePickFromFiles()}
                 disabled={loadingFiles}
                 className="inline-flex items-center justify-center gap-2 min-h-[44px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface font-label text-label-lg hover:border-light-primary dark:hover:border-dark-primary active:scale-[0.98] disabled:opacity-50 transition-all duration-150"
               >
@@ -412,13 +449,13 @@ export const ImageConverterView: React.FC<ImageConverterViewProps> = ({
                   void handleIncomingFiles(e.dataTransfer.files);
                 }
               }}
-              onClick={() => filesInputRef.current?.click()}
+              onClick={() => void handlePickFromFiles()}
               role="button"
               tabIndex={0}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' || e.key === ' ') {
                   e.preventDefault();
-                  filesInputRef.current?.click();
+                  void handlePickFromFiles();
                 }
               }}
               className={`cursor-pointer rounded-md border border-dashed p-4 text-center flex flex-col items-center justify-center gap-1.5 transition-colors ${

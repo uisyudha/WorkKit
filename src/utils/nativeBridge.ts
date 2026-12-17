@@ -129,11 +129,11 @@ export interface WorkKitNativePlugin {
     mimeType: string;
     encoderInfo?: string;
   }>;
-  pickFromFiles(options: { multiple?: boolean }): Promise<{
+  pickFromFiles(options: { multiple?: boolean; kind?: 'video' | 'image' }): Promise<{
     cancelled: boolean;
     files: NativePickedFile[];
   }>;
-  pickFromGallery(options: { multiple?: boolean }): Promise<{
+  pickFromGallery(options: { multiple?: boolean; kind?: 'video' | 'image' }): Promise<{
     cancelled: boolean;
     files: NativePickedFile[];
   }>;
@@ -350,6 +350,38 @@ export async function pickNativeFilesAsWebFiles(multiple = false): Promise<File[
     out.push(
       new File([blob], item.name, {
         type: item.mimeType || blob.type || 'video/mp4',
+      })
+    );
+  }
+  return out;
+}
+
+export async function pickNativeImagesAsWebFiles(
+  source: 'files' | 'gallery',
+  multiple = true
+): Promise<File[] | null> {
+  if (!isNativeBridgeAvailable()) return null;
+
+  const res =
+    source === 'files'
+      ? await WorkKitNative.pickFromFiles({ multiple, kind: 'image' })
+      : await WorkKitNative.pickFromGallery({ multiple, kind: 'image' });
+
+  if (res.cancelled || !res.files || res.files.length === 0) {
+    return [];
+  }
+
+  const out: File[] = [];
+  for (const item of res.files) {
+    const srcUrl = Capacitor.convertFileSrc(item.path);
+    const resp = await fetch(srcUrl);
+    if (!resp.ok) {
+      throw new Error(`Gagal membaca berkas gambar: ${item.name}`);
+    }
+    const blob = await resp.blob();
+    out.push(
+      new File([blob], item.name, {
+        type: item.mimeType || blob.type || 'application/octet-stream',
       })
     );
   }
