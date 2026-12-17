@@ -97,6 +97,17 @@ const TOOLS: ToolCardDef[] = [
     badgeVariant: 'neutral',
   },
   {
+    id: 'image-converter',
+    category: 'media',
+    title: 'Image Converter',
+    description: 'Konversi & kompres JPG, PNG, WEBP, HEIC/HEIFZ & PDF lokal',
+    keywords: 'gambar image converter foto heic heif heifz webp png jpg pdf resize kompres',
+    icon: 'imagesmode',
+    defaultBadge: 'Lokal',
+    badgeVariant: 'accent',
+    iconTinted: true,
+  },
+  {
     id: 'health-api',
     category: 'api',
     title: 'SATUSEHAT & JKN',

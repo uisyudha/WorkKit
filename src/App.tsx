@@ -46,6 +46,7 @@ import { EditorExportParams, EditorView } from './components/EditorView';
 import { HealthApiView } from './components/HealthApiView';
 import { SmartBrowserDownloadPayload, SmartBrowserView } from './components/SmartBrowserView';
 import { DownloadManagerView } from './components/DownloadManagerView';
+import { ImageConverterView } from './components/ImageConverterView';
 import { YouTubeMiniPlayer } from './components/YouTubeMiniPlayer';
 import { SettingsModal } from './components/SettingsModal';
 
@@ -130,6 +131,7 @@ export function App() {
     videograb: false,
     compressor: false,
     editor: false,
+    'image-converter': false,
     'health-api': false,
     'smart-browser': false,
     'download-manager': false,
@@ -2274,6 +2276,16 @@ export function App() {
           externalModalOpen={settingsOpen || exitToastVisible}
           registerBackHandler={registerSmartBrowserBackHandler}
           onSendToDownloadManager={handleEnqueueBrowserDownload}
+          onAddLog={addLog}
+        />
+      )}
+
+      {activeTool === 'image-converter' && (
+        <ImageConverterView
+          onBack={handleBackFromUI}
+          isDark={isDark}
+          onToggleTheme={() => setIsDark((d) => !d)}
+          onTaskStateChange={(running) => setTaskRunning('image-converter', running)}
           onAddLog={addLog}
         />
       )}

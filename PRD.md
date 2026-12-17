@@ -2,8 +2,8 @@
 **Nama Proyek:** WorkKit / WorkBench (Modular Personal Utility Suite)
 **Platform:** Web SPA (React + TypeScript + Vite + Express) & Android APK (Capacitor + Native Android)
 **Target Pengguna:** Internal / Personal Work Tool & Integrator Kesehatan
-**Versi Dokumen:** 1.2.0
-**Terakhir Diperbarui:** 2026-12-16
+**Versi Dokumen:** 1.2.1
+**Terakhir Diperbarui:** 2026-12-17
 
 ---
 
@@ -19,9 +19,9 @@ Aplikasi ini dibangun sebagai wadah terpusat (*all-in-one workbench*) untuk alat
 ---
 
 ## 2. Arsitektur & Stack Teknologi
-* **Frontend:** React 19, TypeScript, Vite 6, Tailwind CSS v4 (sistem desain Google Stitch *WorkKit Tactical Utility* dengan mode Terang default + toggle Mode Gelap di seluruh halaman).
+* **Frontend:** React 19, TypeScript, Vite 6, Tailwind CSS v4 (sistem desain Google Stitch *WorkKit Tactical Utility* dengan mode Terang default + toggle Mode Gelap dan App Bar ramping `48px` seragam di seluruh halaman, ditambah `heic-to` & `jsPDF` untuk konversi gambar/HEIC offline).
 * **Backend Proxy (Web/Dev):** Express (`server.ts`) pada port 3000 untuk media inspect/stream proxy (`/api/videograb/*`), chunk/probe unduhan (`/api/downloads/*`), serta CORS-safe API proxy dan dekripsi BPJS (`/api/health/proxy`, `/api/health/decrypt-bpjs`).
-* **Mobile Runtime (Android APK):** Capacitor v9 dengan bridge native (`WorkKitNativePlugin` termasuk `httpRequest` via `HttpURLConnection`/Python `http_bridge.py` agar API Explorer bebas kendala CORS WebView dan mendukung `DELETE` ber-body, `WorkKitSmartBrowser` WebView tersemat dengan `syncNativeViewport`, serta `cancelTask` untuk pembatalan tugas), `WorkKitForegroundService` (pengunduh HTTP Range paralel 4-koneksi, HLS 4-thread, `MediaSession` & notifikasi Dynamic Island), **`WorkKitJsBridge`** (`androidx.javascriptengine` V8 isolate / `WebView` Worker fallback), **FFmpegKit `full-gpl`** (`libx265` / `libx264` + AAC + `libmp3lame`) dengan fallback `Media3 Transformer`, Android `MediaStore`, dan Chaquopy Python 3.11 + `yt-dlp` + `yt-dlp-ejs`.
+* **Mobile Runtime (Android APK):** Capacitor v9 (`@capacitor/filesystem`, `@capacitor/share`, `@capacitor/clipboard`, dan bridge native `WorkKitNativePlugin` termasuk `httpRequest` via `HttpURLConnection`/Python `http_bridge.py` agar API Explorer bebas kendala CORS WebView dan mendukung `DELETE` ber-body, `WorkKitSmartBrowser` WebView tersemat dengan `syncNativeViewport`, serta `cancelTask` untuk pembatalan tugas), `WorkKitForegroundService` (pengunduh HTTP Range paralel 4-koneksi, HLS 4-thread, `MediaSession` & notifikasi Dynamic Island), **`WorkKitJsBridge`** (`androidx.javascriptengine` V8 isolate / `WebView` Worker fallback), **FFmpegKit `full-gpl`** (`libx265` / `libx264` + AAC + `libmp3lame`) dengan fallback `Media3 Transformer`, Android `MediaStore`, dan Chaquopy Python 3.11 + `yt-dlp` + `yt-dlp-ejs`.
 * **Penyimpanan Lokal & CI Versioning:** `localStorage` & `IndexedDB` (chunk unduhan Download Manager) untuk preferensi tema, tab browser, pengaturan kredensial BPJS/SATUSEHAT per environment, dan variabel sesi Postman (`Org_id`, `Patient_id`, `Encounter_uuid`, dll.). Build Android APK dikelola otomatis oleh GitHub Actions dengan `versionCode` monotonik, sinkronisasi `latest` release tag, dan penandatanganan keystore persisten (Actions cache / secret `ANDROID_KEYSTORE_BASE64`).
 
 ---
@@ -84,9 +84,15 @@ Manajer unduhan terpusat yang menyatukan unduhan langsung HTTP, tautan dari **Vi
 * **Multi-Thread HTTP Range & IndexedDB:** Mengunduh dalam 3 worker paralel bersegmen `512 KB` dengan dukungan **Pause**, **Continue**, **Cancel**, **Retry**, serta telemetri kecepatan & ETA langsung.
 * **Dukungan Torrent & Filter Terpusat:** Parsing Magnet URI dan file `.torrent` (Bencode + SHA-1 InfoHash + inspeksi tracker HTTP) serta 4 tab filter (`Semua`, `Berjalan`, `Selesai`, `Torrent`) dan pengaturan batas unduhan paralel / mode *Wi-Fi Only*.
 
+### Modul 7: Image Converter (Offline Media & HEIC/HEIFZ Converter) *(Baru di v1.2.1)*
+Alat konversi dan kompresi gambar batch 100% client-side / offline untuk mempercepat olah foto di browser web maupun APK Android tanpa unggahan ke server.
+* **Multi-File Picker & Dekoder HEIC/HEIF/HEIFZ:** Mendukung pemilihan banyak gambar sekaligus dari Galeri, Berkas, maupun *Drag-and-Drop* (`JPG`, `PNG`, `WEBP`, `AVIF`, `GIF`, `BMP`, `SVG`, serta **`HEIC`, `HEIF`, `HEIFZ`** melalui `heic-to` libheif & pembuka arsip `DecompressionStream`), lengkap dengan pratinjau dimensi piksel (`W×H`), tipe format asli, dan ukuran berkas.
+* **Format Output, Kualitas & Resize:** Memilih keluaran **`JPG`**, **`PNG`**, **`WEBP`**, atau **`PDF`** (termasuk opsi penggabungan batch ke satu dokumen PDF via `jsPDF`), slider kualitas **`10%–100%`** untuk keluaran lossy/PDF, serta kontrol **Resize** dengan kunci rasio aspek dan batas lebar maksimal.
+* **Save to Device, Share & Kebersihan Memori:** Menampilkan progress bar real-time dan perbandingan ukuran *Sebelum -> Sesudah* (`% Hemat`), menyimpan langsung ke folder **`Documents`**, **`Pictures`**, atau **`Download`** di Android via `@capacitor/filesystem` (atau unduhan `<a download>` di browser web), membagikan hasil via `@capacitor/share`, dan membersihkan `URL.createObjectURL` otomatis saat reset/unmount.
+
 ---
 
 ## 4. Non-Functional Requirements
 * **Responsif Multi-Layar:** Tata letak mobile-first (`360px–480px`) yang nyaman di layar ponsel dengan bilah aksi lengket dan strip chip `no-scrollbar`, sekaligus meluas hingga `1180px` menjadi workspace 2 kolom pada layar desktop (`lg:`) untuk modul API Explorer & Video Editor.
-* **Dual-Theme & Ergonomi Sentuh:** Mendukung mode Terang (*default*) dan Gelap konsisten di seluruh layar dengan kepatuhan kontras WCAG AA, angka tabular (`tabular-nums`), sudut kartu `12px` (`rounded-md`), dan target sentuh minimal `44×44px` (`48px` untuk CTA utama).
+* **Dual-Theme, Slim App Bar & Ergonomi Sentuh:** Mendukung mode Terang (*default*) dan Gelap konsisten di seluruh layar, App Bar ramping `48px` seragam dari beranda hingga seluruh modul tools, kepatuhan kontras WCAG AA, angka tabular (`tabular-nums`), dan sudut kartu `12px` (`rounded-md`).
 * **Penyimpanan & Privasi Lokal:** Kredensial API, preferensi UI, dan progres antrean disimpan secara lokal di perangkat pengguna (`localStorage` / `IndexedDB`) dan hanya diteruskan ke proxy/endpoint tujuan saat pengguna menjalankan permintaan.

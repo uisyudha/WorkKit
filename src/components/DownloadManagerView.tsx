@@ -283,7 +283,7 @@ export const DownloadManagerView: React.FC<DownloadManagerViewProps> = ({
         isDark={isDark}
         onToggleTheme={onToggleTheme}
         rightSlot={
-          <div className="flex items-center gap-gutter-xs">
+          <div className="flex items-center gap-1.5">
             <button
               type="button"
               onClick={() => {
@@ -291,9 +291,9 @@ export const DownloadManagerView: React.FC<DownloadManagerViewProps> = ({
                 setSettingsOpen(true);
               }}
               aria-label="Pengaturan Download Manager"
-              className="inline-flex items-center justify-center w-11 h-11 rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-primary dark:hover:text-dark-primary transition-colors"
+              className="inline-flex items-center justify-center w-9 h-9 rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-primary dark:hover:text-dark-primary active:scale-95 transition-all duration-150"
             >
-              <span className="material-symbols-outlined text-[19px]">tune</span>
+              <span className="material-symbols-outlined text-[18px]">tune</span>
             </button>
             <button
               type="button"
@@ -302,9 +302,9 @@ export const DownloadManagerView: React.FC<DownloadManagerViewProps> = ({
                 setTorrentError(null);
                 setAddModalOpen(true);
               }}
-              className="inline-flex items-center justify-center gap-1 min-h-[44px] px-gutter-sm sm:px-gutter-md rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-sm whitespace-nowrap shrink-0 hover:opacity-90 transition-opacity"
+              className="inline-flex items-center justify-center gap-1 h-9 px-2.5 sm:px-3 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-sm whitespace-nowrap shrink-0 hover:opacity-90 active:scale-95 transition-all duration-150"
             >
-              <span className="material-symbols-outlined text-[18px]">add</span>
+              <span className="material-symbols-outlined text-[17px]">add</span>
               <span className="hidden sm:inline">Tambah Unduhan</span>
               <span className="sm:hidden">Tambah</span>
             </button>

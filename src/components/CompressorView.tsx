@@ -295,7 +295,7 @@ export const CompressorView: React.FC<CompressorViewProps> = ({
         isDark={isDark}
         onToggleTheme={onToggleTheme}
         rightSlot={
-          <span className="px-gutter-sm py-1 rounded-full bg-light-secondary-container dark:bg-dark-secondary-container text-light-on-secondary-container dark:text-dark-on-secondary-container font-label text-label-sm whitespace-nowrap">
+          <span className="px-2.5 py-0.5 rounded-full bg-light-secondary-container dark:bg-dark-secondary-container text-light-on-secondary-container dark:text-dark-on-secondary-container font-label text-label-sm whitespace-nowrap">
             {nativeAvailable ? videoCodec.toUpperCase() : 'MP4'}
           </span>
         }

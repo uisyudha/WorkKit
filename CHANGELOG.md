@@ -2,6 +2,19 @@
 
 All notable changes to **WorkKit / WorkBench** are documented in this file.
 
+## [1.2.1] - 2026-12-17
+
+### Added
+- **Image Converter (`ImageConverterView`, `imageConverter`, `DashboardGrid`, `App`, `types`, `patch-android-gradle.mjs`)**:
+  - Menambahkan modul **Image Converter** (kategori **Media & Utilitas**) untuk konversi gambar 100% offline/client-side via HTML5 `<canvas>` (`JPG`, `PNG`, `WEBP`) serta ekspor dokumen **`PDF`** (`jsPDF`, mendukung satu PDF gabungan multi-halaman atau file PDF terpisah).
+  - Dukungan penuh input multi-file dari Galeri / Berkas / Drag-and-Drop termasuk format **HEIC, HEIF, dan HEIFZ** (`heic-to` libheif + deteksi `ftyp` & pembuka kontainer `gzip`/ZIP `STORE`/`deflate-raw` via `DecompressionStream` dengan fallback browser native), lengkap dengan pratinjau dimensi (`W×H px`), ukuran asli, dan tipe berkas.
+  - Pengaturan kompresi **Kualitas (`10%–100%` + preset cepat `90%/80%/65%` untuk `JPG`/`WEBP`/`PDF`)**, **Resize sederhana** (toggle aktif/nonaktif, kunci rasio aspek, preset lebar maks `1920/1280/1080/800 px` atau lebar×tinggi kustom), tombol **Convert** dengan progress bar real-time, serta perbandingan ukuran **Sebelum -> Sesudah (`% Hemat`)**.
+  - Penyimpanan perangkat native Android melalui **`@capacitor/filesystem`** (opsi folder **`Documents`**, **`Pictures`**, **`Download`** dengan pemeriksaan permission penyimpanan + `READ_MEDIA_IMAGES` di `patch-android-gradle.mjs`), fitur **Share** native melalui **`@capacitor/share`**, serta fallback `<a download>` dan Web Share API di browser web disertai pembersihan `URL.revokeObjectURL` otomatis untuk mencegah kebocoran memori.
+
+### Changed
+- **Penyeragaman Slim App Bar 48px di Seluruh Menu (`TopBar`, `SmartBrowserView`, `DownloadManagerView`, `HealthApiView`, `VideoGrabView`, `CompressorView`, `EditorView`, `ImageConverterView`)**:
+  - Menyelaraskan tinggi bilah atas (`h-12 px-4 sm:px-5`), ukuran tombol kontrol (`w-9 h-9 rounded-md`, ikon `18px`), tipografi judul (`font-headline text-headline-md`), serta lencana/aksi kanan (`rightSlot`) di seluruh layar alat agar identik dan rapi dengan App Bar beranda WorkBench.
+
 ## [1.2.0] - 2026-12-16
 
 ### Added

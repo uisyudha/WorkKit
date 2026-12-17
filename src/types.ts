@@ -2,6 +2,7 @@ export type ToolId =
   | 'videograb'
   | 'compressor'
   | 'editor'
+  | 'image-converter'
   | 'health-api'
   | 'smart-browser'
   | 'download-manager';
@@ -12,6 +13,7 @@ export interface ActiveTaskMap {
   videograb: boolean;
   compressor: boolean;
   editor: boolean;
+  'image-converter': boolean;
   'health-api': boolean;
   'smart-browser': boolean;
   'download-manager': boolean;
@@ -35,7 +37,15 @@ export interface VideoGrabItem {
 
 export interface AppLogEntry {
   id: string;
-  module: 'VideoGrab' | 'Compressor' | 'Editor' | 'API Explorer' | 'Smart Browser' | 'Download Manager' | 'System';
+  module:
+    | 'VideoGrab'
+    | 'Compressor'
+    | 'Editor'
+    | 'Image Converter'
+    | 'API Explorer'
+    | 'Smart Browser'
+    | 'Download Manager'
+    | 'System';
   message: string;
   level: 'info' | 'success' | 'warning' | 'error';
   timestamp: string;

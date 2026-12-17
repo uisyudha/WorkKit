@@ -224,6 +224,7 @@ if (fs.existsSync(manifestPath)) {
 
   const requiredPermissions = [
     'android.permission.POST_NOTIFICATIONS',
+    'android.permission.READ_MEDIA_IMAGES',
     'android.permission.FOREGROUND_SERVICE',
     'android.permission.FOREGROUND_SERVICE_DATA_SYNC',
     'android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK',

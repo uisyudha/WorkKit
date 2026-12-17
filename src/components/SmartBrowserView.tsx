@@ -964,15 +964,15 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
     <div className="min-h-screen max-w-[460px] md:max-w-[920px] xl:max-w-[1160px] mx-auto flex flex-col bg-light-surface dark:bg-dark-surface sm:border-x sm:border-light-outline-variant/60 dark:sm:border-dark-outline-variant/60 transition-colors duration-200 relative">
       {!isInOsPip && (
         <header className="sticky top-0 z-20 pt-safe bg-light-surface-container-low/95 dark:bg-dark-surface-container-low/95 backdrop-blur-md border-b border-light-outline-variant dark:border-dark-outline-variant shrink-0 relative">
-          <div className="h-14 px-2 sm:px-3 flex items-center gap-1.5">
+          <div className="h-12 px-3 sm:px-4 flex items-center gap-1.5">
             {/* Back Arrow */}
             <button
               type="button"
               onClick={onBack}
               aria-label="Kembali ke WorkBench"
-              className="inline-flex items-center justify-center w-9 h-9 rounded-full text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container active:scale-95 transition-all duration-150 shrink-0"
+              className="inline-flex items-center justify-center w-9 h-9 rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface hover:border-light-primary dark:hover:border-dark-primary active:scale-95 transition-all duration-150 shrink-0"
             >
-              <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
+              <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
                 arrow_back
               </span>
             </button>
@@ -985,10 +985,10 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
                 navigateTo(addressInput, true);
                 urlInputRef.current?.blur();
               }}
-              className="flex-1 min-w-0 h-10 pl-3 pr-1 rounded-full bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant focus-within:border-light-primary dark:focus-within:border-dark-primary flex items-center gap-1.5 transition-colors"
+              className="flex-1 min-w-0 h-9 pl-2.5 pr-1 rounded-full bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant focus-within:border-light-primary dark:focus-within:border-dark-primary flex items-center gap-1.5 transition-colors"
             >
               <span
-                className={`material-symbols-outlined text-[16px] shrink-0 ${
+                className={`material-symbols-outlined text-[15px] shrink-0 ${
                   activeTab?.isYoutube
                     ? 'text-light-primary dark:text-dark-primary'
                     : 'text-light-success dark:text-dark-success'
@@ -1011,9 +1011,9 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
                 type="button"
                 onClick={handleRefresh}
                 aria-label="Muat ulang halaman"
-                className="inline-flex items-center justify-center w-8 h-8 rounded-full text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-primary dark:hover:text-dark-primary hover:bg-light-surface-container-low/70 dark:hover:bg-dark-surface-container-low/70 transition-colors shrink-0"
+                className="inline-flex items-center justify-center w-7 h-7 rounded-full text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-primary dark:hover:text-dark-primary hover:bg-light-surface-container-low/70 dark:hover:bg-dark-surface-container-low/70 transition-colors shrink-0"
               >
-                <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                <span className="material-symbols-outlined text-[17px]" aria-hidden="true">
                   refresh
                 </span>
               </button>
@@ -1030,13 +1030,13 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
               aria-haspopup="dialog"
               aria-expanded={shieldSheetOpen}
               aria-label="Ringkasan perisai privasi"
-              className={`inline-flex items-center gap-1 h-9 px-2.5 rounded-full font-label text-label-sm whitespace-nowrap transition-colors shrink-0 ${
+              className={`inline-flex items-center gap-1 h-8 px-2.5 rounded-full font-label text-label-sm whitespace-nowrap transition-colors shrink-0 ${
                 adShieldEnabled
                   ? 'bg-light-success-container dark:bg-dark-success-container text-light-on-success-container dark:text-dark-on-success-container'
                   : 'bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant'
               }`}
             >
-              <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+              <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
                 {adShieldEnabled ? 'shield' : 'shield_locked'}
               </span>
               <span className="tabular-nums">
@@ -1053,9 +1053,9 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
                 aria-haspopup="menu"
                 aria-expanded={menuOpen}
                 aria-label="Menu peramban"
-                className="inline-flex items-center justify-center w-9 h-9 rounded-full text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container active:scale-95 transition-all duration-150"
+                className="inline-flex items-center justify-center w-9 h-9 rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface hover:border-light-primary dark:hover:border-dark-primary active:scale-95 transition-all duration-150"
               >
-                <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
+                <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
                   more_vert
                 </span>
               </button>

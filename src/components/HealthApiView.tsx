@@ -871,7 +871,7 @@ export const HealthApiView: React.FC<HealthApiViewProps> = ({
               type="button"
               aria-pressed={env === 'production'}
               onClick={() => setEnv('production')}
-              className={`min-h-[36px] px-gutter-sm rounded-full font-label text-label-sm transition-colors duration-100 ${
+              className={`h-8 px-2.5 rounded-full font-label text-label-sm transition-colors duration-100 ${
                 env === 'production'
                   ? 'bg-light-primary-container dark:bg-dark-primary-container text-light-on-primary-container dark:text-dark-on-primary-container'
                   : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface'
@@ -883,7 +883,7 @@ export const HealthApiView: React.FC<HealthApiViewProps> = ({
               type="button"
               aria-pressed={env === 'sandbox'}
               onClick={() => setEnv('sandbox')}
-              className={`min-h-[36px] px-gutter-sm rounded-full font-label text-label-sm transition-colors duration-100 ${
+              className={`h-8 px-2.5 rounded-full font-label text-label-sm transition-colors duration-100 ${
                 env === 'sandbox'
                   ? 'bg-light-warning-container dark:bg-dark-warning-container text-light-on-warning-container dark:text-dark-on-warning-container'
                   : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface'
