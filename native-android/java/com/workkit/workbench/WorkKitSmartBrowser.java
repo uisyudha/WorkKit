@@ -4,6 +4,7 @@ import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.Dialog;
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
 import android.graphics.Bitmap;
 import android.graphics.Color;
@@ -25,6 +26,7 @@ import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
+import android.webkit.WebStorage;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Button;
@@ -36,9 +38,11 @@ import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import java.io.ByteArrayInputStream;
 import java.lang.ref.WeakReference;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -107,6 +111,8 @@ public final class WorkKitSmartBrowser {
         "co.jp", "ne.jp", "or.jp", "com.sg", "com.my", "com.br", "com.tr"
     ));
 
+    private static final String PREFS_COOKIE_DOMAINS = "wb_browser_cookie_domains";
+    private static final String KEY_COOKIE_DOMAINS = "domains_csv";
     private static final Handler mainHandler = new Handler(Looper.getMainLooper());
     private static BackgroundAudioWebView embeddedWebView = null;
     private static WeakReference<Activity> embeddedActivityRef = new WeakReference<>(null);
@@ -118,12 +124,14 @@ public final class WorkKitSmartBrowser {
     private static int savedSystemUiVisibility = 0;
     private static volatile boolean embeddedAdShield = true;
     private static volatile boolean embeddedDesktopMode = false;
+    private static volatile boolean embeddedPrivacyMode = false;
     private static volatile boolean embeddedDesktopManualOverride = false;
     private static volatile boolean embeddedVisible = false;
     private static volatile boolean embeddedInPip = false;
     private static volatile boolean embeddedVideoPlaying = false;
     private static volatile boolean embeddedHasHadMediaPlay = false;
     private static volatile boolean embeddedWantedPlaying = false;
+    private static volatile int embeddedLastProgress = 0;
     private static volatile String embeddedLastUrl = "https://www.google.com";
     private static volatile String embeddedLastTitle = "Google";
     private static volatile String lastTapLegitAnchorUrl = "";
@@ -446,6 +454,7 @@ public final class WorkKitSmartBrowser {
         final String url,
         final boolean adShieldEnabled,
         final boolean desktopMode,
+        final boolean privacyMode,
         final float cssX,
         final float cssY,
         final float cssW,
@@ -460,6 +469,7 @@ public final class WorkKitSmartBrowser {
         embeddedSink = sink;
         embeddedAdShield = adShieldEnabled;
         embeddedDesktopMode = desktopMode;
+        embeddedPrivacyMode = privacyMode;
         embeddedActivityRef = new WeakReference<>(activity);
 
         mainHandler.post(() -> {
@@ -494,9 +504,7 @@ public final class WorkKitSmartBrowser {
                     ws.setDisplayZoomControls(false);
                     ws.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
                     applyUserAgentForMode(ws, embeddedDesktopMode);
-
-                    CookieManager.getInstance().setAcceptCookie(true);
-                    CookieManager.getInstance().setAcceptThirdPartyCookies(wv, true);
+                    applyPrivacyPolicy(wv, embeddedPrivacyMode);
 
                     Object bridge = new Object() {
                         @JavascriptInterface
@@ -688,6 +696,20 @@ public final class WorkKitSmartBrowser {
                         }
 
                         @Override
+                        public void onProgressChanged(WebView view, int newProgress) {
+                            int clamped = Math.max(0, Math.min(100, newProgress));
+                            if (clamped != embeddedLastProgress || clamped == 100) {
+                                embeddedLastProgress = clamped;
+                                JSObject ev = new JSObject();
+                                ev.put("progress", clamped);
+                                ev.put("url", view.getUrl() != null ? view.getUrl() : embeddedLastUrl);
+                                ev.put("canGoBack", view.canGoBack());
+                                ev.put("canGoForward", view.canGoForward());
+                                emitSinkEvent("page_progress", ev);
+                            }
+                        }
+
+                        @Override
                         public void onReceivedTitle(WebView view, String title) {
                             if (title != null && !title.trim().isEmpty()) {
                                 embeddedLastTitle = title.trim();
@@ -832,11 +854,13 @@ public final class WorkKitSmartBrowser {
                         @Override
                         public void onPageStarted(WebView view, String startedUrl, Bitmap favicon) {
                             super.onPageStarted(view, startedUrl, favicon);
+                            embeddedLastProgress = 12;
                             if (startedUrl != null && !startedUrl.isEmpty()) {
                                 embeddedLastUrl = startedUrl;
                                 JSObject ev = new JSObject();
                                 ev.put("url", startedUrl);
                                 ev.put("title", embeddedLastTitle);
+                                ev.put("progress", 12);
                                 ev.put("canGoBack", view.canGoBack());
                                 ev.put("canGoForward", view.canGoForward());
                                 emitSinkEvent("page_started", ev);
@@ -847,6 +871,13 @@ public final class WorkKitSmartBrowser {
                         @Override
                         public void doUpdateVisitedHistory(WebView view, String updatedUrl, boolean isReload) {
                             super.doUpdateVisitedHistory(view, updatedUrl, isReload);
+                            if (embeddedPrivacyMode) {
+                                try {
+                                    view.clearHistory();
+                                    view.clearFormData();
+                                } catch (Throwable ignored) {
+                                }
+                            }
                             if (updatedUrl != null && !updatedUrl.isEmpty()) {
                                 embeddedLastUrl = updatedUrl;
                                 boolean isYtWatch = updatedUrl.contains("youtube.com/watch") || updatedUrl.contains("youtu.be/");
@@ -873,6 +904,16 @@ public final class WorkKitSmartBrowser {
                         @Override
                         public void onPageFinished(WebView view, String finishedUrl) {
                             super.onPageFinished(view, finishedUrl);
+                            embeddedLastProgress = 100;
+                            if (embeddedPrivacyMode) {
+                                try {
+                                    view.clearHistory();
+                                    view.clearFormData();
+                                } catch (Throwable ignored) {
+                                }
+                            } else if (finishedUrl != null && !finishedUrl.isEmpty()) {
+                                recordCookieDomainIfPresent(activity.getApplicationContext(), finishedUrl);
+                            }
                             if (finishedUrl != null && !finishedUrl.isEmpty()) {
                                 embeddedLastUrl = finishedUrl;
                                 String pageTitle = view.getTitle() != null ? view.getTitle() : finishedUrl;
@@ -880,6 +921,7 @@ public final class WorkKitSmartBrowser {
                                 JSObject ev = new JSObject();
                                 ev.put("url", finishedUrl);
                                 ev.put("title", pageTitle);
+                                ev.put("progress", 100);
                                 ev.put("canGoBack", view.canGoBack());
                                 ev.put("canGoForward", view.canGoForward());
                                 emitSinkEvent("page_loaded", ev);
@@ -1293,11 +1335,244 @@ public final class WorkKitSmartBrowser {
             if (wv != null) {
                 try {
                     wv.stopLoading();
+                    if (embeddedPrivacyMode) {
+                        wv.clearHistory();
+                        wv.clearFormData();
+                        wv.clearCache(true);
+                    }
                     wv.loadUrl("about:blank");
                     if (wv.getParent() instanceof ViewGroup) {
                         ((ViewGroup) wv.getParent()).removeView(wv);
                     }
                     wv.destroy();
+                } catch (Throwable ignored) {
+                }
+            }
+        });
+    }
+
+    private static void applyPrivacyPolicy(WebView wv, boolean privacyMode) {
+        try {
+            CookieManager cm = CookieManager.getInstance();
+            cm.setAcceptCookie(!privacyMode);
+            if (wv != null) {
+                cm.setAcceptThirdPartyCookies(wv, !privacyMode);
+                WebSettings ws = wv.getSettings();
+                ws.setSaveFormData(!privacyMode);
+                ws.setCacheMode(privacyMode ? WebSettings.LOAD_NO_CACHE : WebSettings.LOAD_DEFAULT);
+                if (privacyMode) {
+                    wv.clearHistory();
+                    wv.clearFormData();
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    public static void setEmbeddedPrivacyMode(final boolean privacyMode) {
+        boolean wasPrivate = embeddedPrivacyMode;
+        embeddedPrivacyMode = privacyMode;
+        mainHandler.post(() -> {
+            WebView wv = embeddedWebView;
+            if (wv != null) {
+                applyPrivacyPolicy(wv, privacyMode);
+                if (!privacyMode && wasPrivate) {
+                    try {
+                        wv.clearHistory();
+                        wv.clearFormData();
+                        wv.clearCache(true);
+                    } catch (Throwable ignored) {
+                    }
+                }
+            } else {
+                try {
+                    CookieManager.getInstance().setAcceptCookie(!privacyMode);
+                } catch (Throwable ignored) {
+                }
+            }
+        });
+    }
+
+    private static String extractDomainHost(String raw) {
+        if (raw == null || raw.trim().isEmpty()) return "";
+        String candidate = raw.trim();
+        if (!candidate.contains("://")) {
+            candidate = "https://" + candidate;
+        }
+        try {
+            String host = Uri.parse(candidate).getHost();
+            return host != null ? host.toLowerCase(Locale.US).trim() : "";
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
+    private static Set<String> loadTrackedCookieDomains(Context ctx) {
+        Set<String> out = new HashSet<>();
+        if (ctx == null) return out;
+        try {
+            SharedPreferences sp = ctx.getApplicationContext().getSharedPreferences(PREFS_COOKIE_DOMAINS, Context.MODE_PRIVATE);
+            String csv = sp.getString(KEY_COOKIE_DOMAINS, "");
+            if (csv != null && !csv.isEmpty()) {
+                for (String part : csv.split(",")) {
+                    String clean = part.trim().toLowerCase(Locale.US);
+                    if (!clean.isEmpty()) out.add(clean);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return out;
+    }
+
+    private static void saveTrackedCookieDomains(Context ctx, Set<String> domains) {
+        if (ctx == null) return;
+        try {
+            StringBuilder sb = new StringBuilder();
+            for (String d : domains) {
+                if (d == null || d.trim().isEmpty()) continue;
+                if (sb.length() > 0) sb.append(',');
+                sb.append(d.trim().toLowerCase(Locale.US));
+            }
+            ctx.getApplicationContext()
+                .getSharedPreferences(PREFS_COOKIE_DOMAINS, Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY_COOKIE_DOMAINS, sb.toString())
+                .apply();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void recordCookieDomainIfPresent(Context ctx, String rawUrl) {
+        if (ctx == null || rawUrl == null || rawUrl.isEmpty() || embeddedPrivacyMode) return;
+        String host = extractDomainHost(rawUrl);
+        if (host.isEmpty()) return;
+        try {
+            String cookieStr = CookieManager.getInstance().getCookie("https://" + host);
+            if (cookieStr == null || cookieStr.trim().isEmpty()) {
+                cookieStr = CookieManager.getInstance().getCookie(rawUrl);
+            }
+            if (cookieStr != null && !cookieStr.trim().isEmpty()) {
+                Set<String> current = loadTrackedCookieDomains(ctx);
+                if (current.add(host)) {
+                    saveTrackedCookieDomains(ctx, current);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    public static JSObject getBrowserCookiesSummary(Context ctx, List<String> extraUrls) {
+        JSObject ret = new JSObject();
+        JSArray arr = new JSArray();
+        boolean hasCookies = false;
+        try {
+            CookieManager cm = CookieManager.getInstance();
+            hasCookies = cm.hasCookies();
+
+            LinkedHashMap<String, Boolean> candidates = new LinkedHashMap<>();
+            if (embeddedLastUrl != null && !embeddedLastUrl.isEmpty()) {
+                String h = extractDomainHost(embeddedLastUrl);
+                if (!h.isEmpty()) candidates.put(h, Boolean.TRUE);
+            }
+            for (String d : loadTrackedCookieDomains(ctx)) {
+                if (!d.isEmpty()) candidates.put(d, Boolean.TRUE);
+            }
+            if (extraUrls != null) {
+                for (String u : extraUrls) {
+                    String h = extractDomainHost(u);
+                    if (!h.isEmpty()) candidates.put(h, Boolean.TRUE);
+                }
+            }
+            candidates.put("www.google.com", Boolean.TRUE);
+            candidates.put("google.com", Boolean.TRUE);
+            candidates.put("m.youtube.com", Boolean.TRUE);
+            candidates.put("www.youtube.com", Boolean.TRUE);
+            candidates.put("youtube.com", Boolean.TRUE);
+
+            for (String domain : candidates.keySet()) {
+                String rawCookie = cm.getCookie("https://" + domain);
+                if (rawCookie == null || rawCookie.trim().isEmpty()) continue;
+                String[] pairs = rawCookie.split(";");
+                List<String> names = new ArrayList<>();
+                for (String p : pairs) {
+                    String trimmed = p.trim();
+                    if (trimmed.isEmpty()) continue;
+                    int eq = trimmed.indexOf('=');
+                    String key = eq > 0 ? trimmed.substring(0, eq).trim() : trimmed;
+                    if (!key.isEmpty()) names.add(key);
+                }
+                if (names.isEmpty()) continue;
+                StringBuilder preview = new StringBuilder();
+                int limit = Math.min(4, names.size());
+                for (int i = 0; i < limit; i++) {
+                    if (i > 0) preview.append(", ");
+                    preview.append(names.get(i));
+                }
+                if (names.size() > limit) {
+                    preview.append(" (+").append(names.size() - limit).append(')');
+                }
+                JSObject item = new JSObject();
+                item.put("domain", domain);
+                item.put("cookieCount", names.size());
+                item.put("preview", preview.toString());
+                arr.put(item);
+            }
+        } catch (Throwable ignored) {
+        }
+        ret.put("hasCookies", hasCookies);
+        ret.put("domains", arr);
+        return ret;
+    }
+
+    public static void clearBrowserCookies(Context ctx, String domainOrEmpty) {
+        try {
+            CookieManager cm = CookieManager.getInstance();
+            String cleanDomain = domainOrEmpty != null ? extractDomainHost(domainOrEmpty) : "";
+            if (cleanDomain.isEmpty()) {
+                cm.removeAllCookies(null);
+                cm.flush();
+                saveTrackedCookieDomains(ctx, new HashSet<>());
+            } else {
+                String[] origins = new String[] {
+                    "https://" + cleanDomain,
+                    "http://" + cleanDomain,
+                    "https://." + cleanDomain,
+                    "http://." + cleanDomain
+                };
+                for (String origin : origins) {
+                    String raw = cm.getCookie(origin);
+                    if (raw == null || raw.trim().isEmpty()) continue;
+                    for (String part : raw.split(";")) {
+                        String trimmed = part.trim();
+                        int eq = trimmed.indexOf('=');
+                        String key = eq > 0 ? trimmed.substring(0, eq).trim() : trimmed;
+                        if (!key.isEmpty()) {
+                            cm.setCookie(origin, key + "=; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=/");
+                            cm.setCookie(origin, key + "=; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Domain=" + cleanDomain + "; Path=/");
+                        }
+                    }
+                }
+                cm.flush();
+                Set<String> tracked = loadTrackedCookieDomains(ctx);
+                tracked.remove(cleanDomain);
+                saveTrackedCookieDomains(ctx, tracked);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    public static void clearBrowserSiteData(Context ctx) {
+        clearBrowserCookies(ctx, "");
+        mainHandler.post(() -> {
+            try {
+                WebStorage.getInstance().deleteAllData();
+            } catch (Throwable ignored) {
+            }
+            if (embeddedWebView != null) {
+                try {
+                    embeddedWebView.clearCache(true);
+                    embeddedWebView.clearFormData();
+                    embeddedWebView.clearHistory();
                 } catch (Throwable ignored) {
                 }
             }

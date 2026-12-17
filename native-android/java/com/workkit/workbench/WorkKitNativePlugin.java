@@ -1195,6 +1195,7 @@ public class WorkKitNativePlugin extends Plugin {
         String url = call.getString("url", "https://www.google.com");
         boolean adShield = Boolean.TRUE.equals(call.getBoolean("adShield", true));
         boolean desktopMode = Boolean.TRUE.equals(call.getBoolean("desktopMode", false));
+        boolean privacyMode = Boolean.TRUE.equals(call.getBoolean("privacyMode", false));
         boolean visible = !Boolean.FALSE.equals(call.getBoolean("visible", true));
         float x = call.getFloat("x", 0f);
         float y = call.getFloat("y", 160f);
@@ -1209,6 +1210,7 @@ public class WorkKitNativePlugin extends Plugin {
             url != null ? url.trim() : "https://www.google.com",
             adShield,
             desktopMode,
+            privacyMode,
             x,
             y,
             width,
@@ -1335,6 +1337,55 @@ public class WorkKitNativePlugin extends Plugin {
         boolean desktopMode = Boolean.TRUE.equals(call.getBoolean("desktopMode", false));
         boolean manual = Boolean.TRUE.equals(call.getBoolean("manual", true));
         WorkKitSmartBrowser.setEmbeddedDesktopMode(desktopMode, manual);
+        JSObject ret = new JSObject();
+        ret.put("ok", true);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void setEmbeddedPrivacyMode(PluginCall call) {
+        boolean privacyMode = Boolean.TRUE.equals(call.getBoolean("privacyMode", false));
+        WorkKitSmartBrowser.setEmbeddedPrivacyMode(privacyMode);
+        JSObject ret = new JSObject();
+        ret.put("ok", true);
+        ret.put("privacyMode", privacyMode);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void getBrowserCookies(PluginCall call) {
+        List<String> extraUrls = new ArrayList<>();
+        JSArray arr = call.getArray("urls");
+        if (arr != null) {
+            for (int i = 0; i < arr.length(); i++) {
+                try {
+                    String u = arr.getString(i);
+                    if (u != null && !u.trim().isEmpty()) {
+                        extraUrls.add(u.trim());
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        JSObject summary = WorkKitSmartBrowser.getBrowserCookiesSummary(
+            getContext().getApplicationContext(),
+            extraUrls
+        );
+        call.resolve(summary);
+    }
+
+    @PluginMethod
+    public void clearBrowserCookies(PluginCall call) {
+        String domain = call.getString("domain", "");
+        WorkKitSmartBrowser.clearBrowserCookies(getContext().getApplicationContext(), domain);
+        JSObject ret = new JSObject();
+        ret.put("ok", true);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void clearBrowserSiteData(PluginCall call) {
+        WorkKitSmartBrowser.clearBrowserSiteData(getContext().getApplicationContext());
         JSObject ret = new JSObject();
         ret.put("ok", true);
         call.resolve(ret);

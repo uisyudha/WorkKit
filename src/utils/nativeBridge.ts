@@ -1,5 +1,5 @@
 import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
-import type { VideoMetadata } from '../types';
+import type { BrowserCookieSummaryItem, VideoMetadata } from '../types';
 import { inferCodecLabelFromMeta, readVideoMetadataFromSource } from './media';
 
 export interface NativeFormatOption {
@@ -156,6 +156,7 @@ export interface WorkKitNativePlugin {
         | 'blocked_popup'
         | 'media_detected'
         | 'page_started'
+        | 'page_progress'
         | 'page_loaded'
         | 'media_state'
         | 'open_new_tab'
@@ -167,6 +168,7 @@ export interface WorkKitNativePlugin {
       title?: string;
       artist?: string;
       playing?: boolean;
+      progress?: number;
       canGoBack?: boolean;
       canGoForward?: boolean;
       canAllow?: boolean;
@@ -194,6 +196,7 @@ export interface WorkKitNativePlugin {
     url: string;
     adShield?: boolean;
     desktopMode?: boolean;
+    privacyMode?: boolean;
     x: number;
     y: number;
     width: number;
@@ -214,6 +217,13 @@ export interface WorkKitNativePlugin {
   }): Promise<{ ok: boolean }>;
   setEmbeddedBrowserAdShield(options: { adShield: boolean }): Promise<{ ok: boolean }>;
   setEmbeddedDesktopMode(options: { desktopMode: boolean; manual?: boolean }): Promise<{ ok: boolean }>;
+  setEmbeddedPrivacyMode(options: { privacyMode: boolean }): Promise<{ ok: boolean; privacyMode: boolean }>;
+  getBrowserCookies(options: { urls?: string[] }): Promise<{
+    hasCookies: boolean;
+    domains: BrowserCookieSummaryItem[];
+  }>;
+  clearBrowserCookies(options?: { domain?: string }): Promise<{ ok: boolean }>;
+  clearBrowserSiteData(): Promise<{ ok: boolean }>;
   closeEmbeddedBrowser(): Promise<{ ok: boolean }>;
   enterPictureInPicture(): Promise<{ supported: boolean }>;
   setMediaPlaybackState(options: {

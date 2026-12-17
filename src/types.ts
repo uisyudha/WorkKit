@@ -85,6 +85,20 @@ export interface BrowserTabItem {
   lastError?: string | null;
 }
 
+export interface BrowserHistoryEntry {
+  id: string;
+  url: string;
+  title: string;
+  domain: string;
+  visitedAt: number;
+}
+
+export interface BrowserCookieSummaryItem {
+  domain: string;
+  cookieCount: number;
+  preview: string;
+}
+
 export interface YouTubeQueueEntry {
   videoId: string;
   title: string;
