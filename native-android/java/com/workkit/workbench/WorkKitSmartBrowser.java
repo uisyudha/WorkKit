@@ -85,7 +85,7 @@ public final class WorkKitSmartBrowser {
     private static final String[] AD_PATH_KEYWORDS = new String[] {
         "/pagead/", "/adsid/", "/adview", "/vast/", "/vpaid/",
         "/popunder", "/popup.js", "popunder.js", "/adserver/",
-        "/bannerad", "/prebid", "ads.js", "adframe", "/api/stats/ads",
+        "/bannerad", "/prebid", "/ads.js", "adframe", "/api/stats/ads",
         "/api/stats/atr", "/ptracking", "/youtubei/v1/player/ad_break",
         "/get_midroll_info", "/ads/banner", "/ads/vast", "/preroll", "/outstream"
     };
@@ -151,6 +151,15 @@ public final class WorkKitSmartBrowser {
                 return;
             }
             super.dispatchWindowVisibilityChanged(visibility);
+        }
+
+        @Override
+        protected void onVisibilityChanged(View changedView, int visibility) {
+            if (visibility != View.VISIBLE && shouldKeepBackgroundPlayback()) {
+                super.onVisibilityChanged(changedView, View.VISIBLE);
+                return;
+            }
+            super.onVisibilityChanged(changedView, visibility);
         }
     }
 
@@ -243,15 +252,10 @@ public final class WorkKitSmartBrowser {
             Uri uri = Uri.parse(lower);
             String host = uri.getHost();
             if (host != null) {
-                // Block YouTube ad video stream segments served on googlevideo.com
+                // Never block googlevideo.com media segments (ctier=L is a valid mobile/live tier);
+                // YouTube ads are stripped cleanly from player JSON + skipped via DOM guard.
                 if (host.endsWith("googlevideo.com")) {
-                    if (
-                        lower.contains("?ctier=l") || lower.contains("&ctier=l") ||
-                        lower.contains("?oad=") || lower.contains("&oad=") ||
-                        lower.contains("?adformat=") || lower.contains("&adformat=")
-                    ) {
-                        return true;
-                    }
+                    return false;
                 }
                 for (String adDom : AD_DOMAINS) {
                     if (host.equals(adDom) || host.endsWith("." + adDom) || host.contains(adDom)) {
@@ -549,13 +553,12 @@ public final class WorkKitSmartBrowser {
                             boolean wasPlaying = embeddedVideoPlaying;
                             embeddedVideoPlaying = playing;
 
-                            // If Activity just went to background and Chromium auto-paused within 2.5s while wantedPlaying is true,
+                            // If Activity is in background and Chromium auto-paused while wantedPlaying is true,
                             // immediately guard & resume instead of shutting down OS Dynamic Island playback!
                             if (
                                 !playing &&
                                 embeddedWantedPlaying &&
-                                MainActivity.isActivityInBackground &&
-                                (System.currentTimeMillis() - MainActivity.lastBackgroundAtMs) < 2500L
+                                MainActivity.isActivityInBackground
                             ) {
                                 enforceBackgroundPlaybackGuard();
                                 return;
@@ -732,9 +735,48 @@ public final class WorkKitSmartBrowser {
                                 JSObject ev = new JSObject();
                                 ev.put("url", reqUrl);
                                 emitSinkEvent("blocked_ad", ev);
+                                String lowerReq = reqUrl.toLowerCase(Locale.US);
+                                java.util.Map<String, String> corsHeaders = new java.util.HashMap<>();
+                                String reqOrigin = request != null && request.getRequestHeaders() != null
+                                    ? request.getRequestHeaders().get("Origin")
+                                    : null;
+                                if (reqOrigin != null && !reqOrigin.isEmpty()) {
+                                    corsHeaders.put("Access-Control-Allow-Origin", reqOrigin);
+                                    corsHeaders.put("Access-Control-Allow-Credentials", "true");
+                                } else {
+                                    corsHeaders.put("Access-Control-Allow-Origin", "*");
+                                }
+                                if (
+                                    lowerReq.contains("/youtubei/v1/player/ad_break") ||
+                                    lowerReq.contains("/get_midroll_info") ||
+                                    lowerReq.contains("/api/stats/") ||
+                                    lowerReq.contains(".json")
+                                ) {
+                                    return new WebResourceResponse(
+                                        "application/json",
+                                        "utf-8",
+                                        200,
+                                        "OK",
+                                        corsHeaders,
+                                        new ByteArrayInputStream("{}".getBytes(java.nio.charset.StandardCharsets.UTF_8))
+                                    );
+                                }
+                                if (lowerReq.split("[?#]")[0].endsWith(".js")) {
+                                    return new WebResourceResponse(
+                                        "application/javascript",
+                                        "utf-8",
+                                        200,
+                                        "OK",
+                                        corsHeaders,
+                                        new ByteArrayInputStream("/* blocked */".getBytes(java.nio.charset.StandardCharsets.UTF_8))
+                                    );
+                                }
                                 return new WebResourceResponse(
                                     "text/plain",
                                     "utf-8",
+                                    204,
+                                    "No Content",
+                                    corsHeaders,
                                     new ByteArrayInputStream(new byte[0])
                                 );
                             }
@@ -761,13 +803,6 @@ public final class WorkKitSmartBrowser {
                             super.onPageStarted(view, startedUrl, favicon);
                             if (startedUrl != null && !startedUrl.isEmpty()) {
                                 embeddedLastUrl = startedUrl;
-                                if (!embeddedDesktopManualOverride && isYouTubeHost(startedUrl) && !embeddedDesktopMode) {
-                                    embeddedDesktopMode = true;
-                                    applyUserAgentForMode(view.getSettings(), true);
-                                    JSObject dm = new JSObject();
-                                    dm.put("desktopMode", true);
-                                    emitSinkEvent("desktop_mode_changed", dm);
-                                }
                                 JSObject ev = new JSObject();
                                 ev.put("url", startedUrl);
                                 ev.put("title", embeddedLastTitle);
@@ -834,14 +869,7 @@ public final class WorkKitSmartBrowser {
 
                 String targetUrl = url != null ? url.trim() : "";
                 if (!targetUrl.isEmpty()) {
-                    if (!embeddedDesktopManualOverride && isYouTubeHost(targetUrl) && !embeddedDesktopMode) {
-                        embeddedDesktopMode = true;
-                        applyUserAgentForMode(embeddedWebView.getSettings(), true);
-                        targetUrl = normalizeDesktopYouTubeUrl(targetUrl, true);
-                        JSObject dm = new JSObject();
-                        dm.put("desktopMode", true);
-                        emitSinkEvent("desktop_mode_changed", dm);
-                    }
+                    targetUrl = normalizeDesktopYouTubeUrl(targetUrl, embeddedDesktopMode);
                     if (freshlyCreated || !targetUrl.equals(embeddedLastUrl)) {
                         synchronized (embeddedDetectedMedia) {
                             embeddedDetectedMedia.clear();
@@ -911,13 +939,6 @@ public final class WorkKitSmartBrowser {
                     emitSinkEvent("blocked_intent", ev);
                     return;
                 }
-            }
-            if (!embeddedDesktopManualOverride && isYouTubeHost(target) && !embeddedDesktopMode) {
-                embeddedDesktopMode = true;
-                applyUserAgentForMode(embeddedWebView.getSettings(), true);
-                JSObject dm = new JSObject();
-                dm.put("desktopMode", true);
-                emitSinkEvent("desktop_mode_changed", dm);
             }
             target = normalizeDesktopYouTubeUrl(target, embeddedDesktopMode);
             synchronized (embeddedDetectedMedia) {
@@ -1041,7 +1062,7 @@ public final class WorkKitSmartBrowser {
                 wv.onResume();
                 wv.resumeTimers();
                 wv.evaluateJavascript(
-                    "(function(){try{document.querySelectorAll('video,audio').forEach(function(v){if(v.paused&&!v.ended&&v.readyState>=2){v.play().catch(function(){});}});}catch(e){}})();",
+                    "(function(){try{document.querySelectorAll('video,audio').forEach(function(v){if((v.currentSrc||v.src)&&v.paused&&!v.ended){v.play().catch(function(){});}});}catch(e){}})();",
                     null
                 );
             } catch (Throwable ignored) {
@@ -1056,15 +1077,15 @@ public final class WorkKitSmartBrowser {
             String js;
             if ("play".equals(action)) {
                 embeddedWantedPlaying = true;
-                js = "(function(){var v=document.querySelector('video,audio');if(v)v.play().catch(function(){});})();";
+                js = "(function(){var list=document.querySelectorAll('video,audio');for(var i=0;i<list.length;i++){var v=list[i];if(v.currentSrc||v.src){v.play().catch(function(){});return;}}var f=list[0];if(f)f.play().catch(function(){});})();";
             } else if ("pause".equals(action)) {
                 embeddedWantedPlaying = false;
-                js = "(function(){var v=document.querySelector('video,audio');if(v)v.pause();})();";
+                js = "(function(){document.querySelectorAll('video,audio').forEach(function(v){v.pause();});})();";
             } else if ("next".equals(action)) {
-                js = "(function(){var n=document.querySelector('.ytp-next-button,a[aria-label*=\"Next\"]');if(n)n.click();})();";
+                js = "(function(){var n=document.querySelector('.ytp-next-button,a[aria-label*=\"Next\"],button[aria-label*=\"Next\"]');if(n)n.click();})();";
             } else {
                 embeddedWantedPlaying = false;
-                js = "(function(){var v=document.querySelector('video,audio');if(v)v.pause();})();";
+                js = "(function(){document.querySelectorAll('video,audio').forEach(function(v){v.pause();});})();";
             }
             wv.evaluateJavascript(js, null);
         });
@@ -1180,11 +1201,14 @@ public final class WorkKitSmartBrowser {
         js.append("(function(){try{");
         js.append("var SHIELD=").append(adShieldEnabled ? "true" : "false").append(";");
 
-        // 1. Background playback protection (Page Visibility API & lifecycle listeners)
+        // 1. Background playback protection (Page Visibility API & lifecycle listeners for mobile & desktop)
         js.append("if(!window.__wbVisPatched){window.__wbVisPatched=true;");
         js.append("try{Object.defineProperty(document,'hidden',{get:function(){return false;},configurable:true});");
         js.append("Object.defineProperty(document,'visibilityState',{get:function(){return 'visible';},configurable:true});");
-        js.append("Object.defineProperty(document,'webkitHidden',{get:function(){return false;},configurable:true});}catch(e){}");
+        js.append("Object.defineProperty(document,'webkitHidden',{get:function(){return false;},configurable:true});");
+        js.append("Object.defineProperty(document,'onvisibilitychange',{get:function(){return null;},set:function(){},configurable:true});");
+        js.append("Object.defineProperty(window,'onpagehide',{get:function(){return null;},set:function(){},configurable:true});");
+        js.append("document.hasFocus=function(){return true;};}catch(e){}");
         js.append("var origAdd=EventTarget.prototype.addEventListener;");
         js.append("EventTarget.prototype.addEventListener=function(t,l,o){");
         js.append("if(t==='visibilitychange'||t==='webkitvisibilitychange'||t==='pagehide'||t==='freeze'){return;}");
@@ -1224,34 +1248,39 @@ public final class WorkKitSmartBrowser {
         js.append("}");
         js.append("}catch(e){}},true);}");
 
-        // 4. YouTube JSON ad-stripping (removes pre-roll/mid-roll/feed ad JSON payloads before player initializes)
+        // 4. YouTube JSON ad-stripping (deeply strips adPlacements/playerAds/adSlots before player initializes)
         js.append("var isYt=/(^|\\.)youtube\\.com$/i.test(location.hostname);");
-        js.append("var cleanYtObj=function(o){if(!o||typeof o!=='object')return o;try{if(Array.isArray(o.adPlacements))o.adPlacements=[];if(Array.isArray(o.playerAds))o.playerAds=[];if(Array.isArray(o.adSlots))o.adSlots=[];if(o.adBreakHeartbeatParams)delete o.adBreakHeartbeatParams;}catch(e){}return o;};");
-        js.append("if(isYt&&SHIELD){try{cleanYtObj(window.ytInitialPlayerResponse);cleanYtObj(window.ytInitialData);}catch(e){}");
+        js.append("var cleanYtObj=function(o,d){if(!o||typeof o!=='object'||(d||0)>4)return o;try{");
+        js.append("if(Array.isArray(o)){for(var i=0;i<o.length&&i<20;i++){cleanYtObj(o[i],(d||0)+1);}return o;}");
+        js.append("if(Array.isArray(o.adPlacements))o.adPlacements=[];if(Array.isArray(o.playerAds))o.playerAds=[];if(Array.isArray(o.adSlots))o.adSlots=[];");
+        js.append("if(o.adBreakHeartbeatParams)delete o.adBreakHeartbeatParams;if(o.adBreakParams)delete o.adBreakParams;");
+        js.append("if(o.playerResponse&&typeof o.playerResponse==='object')cleanYtObj(o.playerResponse,(d||0)+1);");
+        js.append("}catch(e){}return o;};");
+        js.append("if(isYt&&SHIELD){try{cleanYtObj(window.ytInitialPlayerResponse,0);cleanYtObj(window.ytInitialData,0);}catch(e){}");
         js.append("if(!window.__wbJsonPatched){window.__wbJsonPatched=true;");
-        js.append("var oParse=JSON.parse;JSON.parse=function(){var res=oParse.apply(this,arguments);return cleanYtObj(res);};");
-        js.append("if(Response&&Response.prototype&&Response.prototype.json){var oRJson=Response.prototype.json;Response.prototype.json=function(){return oRJson.call(this).then(function(d){return cleanYtObj(d);});};}}}");
+        js.append("var oParse=JSON.parse;JSON.parse=function(){var res=oParse.apply(this,arguments);return cleanYtObj(res,0);};");
+        js.append("if(Response&&Response.prototype&&Response.prototype.json){var oRJson=Response.prototype.json;Response.prototype.json=function(){return oRJson.call(this).then(function(d){return cleanYtObj(d,0);});};}}}");
 
         // 5. CSS ad & overlay removal
         js.append("if(SHIELD){var st=document.getElementById('wb-adshield-css');if(!st){st=document.createElement('style');st.id='wb-adshield-css';");
         js.append("st.textContent='.ytp-ad-module,.ytp-ad-overlay-container,.ytp-ad-progress-list,.video-ads,.ytp-ad-player-overlay,.ytp-ad-player-overlay-instream-info,ytd-ad-slot-renderer,ytd-in-feed-ad-layout-renderer,ytd-promoted-sparkles-web-renderer,ytm-ad-slot-renderer,ytm-promoted-sparkles-web-renderer,ytm-companion-slot-renderer,ytd-companion-slot-renderer,ytd-banner-promo-renderer,ytd-statement-banner-renderer,#masthead-ad,#player-ads,ins.adsbygoogle,[id*=\"popunder\"],[class*=\"ad-banner\"],[class*=\"ad-overlay\"],[id*=\"popup-ad\"],[data-ad-slot]{display:none!important;visibility:hidden!important;pointer-events:none!important;}';");
         js.append("(document.head||document.documentElement).appendChild(st);}}");
 
-        // 6. Fast 250ms loop for YouTube ad auto-skip/fast-forward, DOM cleanup, video sniffer & media state reporting
+        // 6. Fast loop for YouTube ad auto-skip/fast-forward, DOM cleanup, video sniffer & media state reporting
         if (!earlyPhase) {
             js.append("if(!window.__wbMediaPoller){window.__wbMediaPoller=setInterval(function(){try{");
             js.append("if(SHIELD&&/(^|\\.)youtube\\.com$/i.test(location.hostname)){");
             js.append("var player=document.querySelector('.html5-video-player');");
-            js.append("if(player&&player.classList.contains('ad-showing')){");
+            js.append("if(player&&(player.classList.contains('ad-showing')||player.classList.contains('ad-interrupting'))){");
             js.append("var av=player.querySelector('video');if(av){if(!window.__wbSavedMute){window.__wbSavedMute={v:av.muted};}av.muted=true;if(isFinite(av.duration)&&av.duration>0.2){av.currentTime=Math.max(0,av.duration-0.08);}av.playbackRate=16;}");
-            js.append("var sb=document.querySelector('.ytp-skip-ad-button,.ytp-ad-skip-button,.ytp-ad-skip-button-modern,.ytp-skip-ad-button__text,.ytp-ad-overlay-close-button');if(sb)sb.click();");
+            js.append("var sb=document.querySelector('.ytp-skip-ad-button,.ytp-ad-skip-button,.ytp-ad-skip-button-modern,.ytp-skip-ad-button__text,.ytp-ad-overlay-close-button,button[id^=\"skip-button\"]');if(sb)sb.click();");
             js.append("}else if(window.__wbSavedMute){var mv=document.querySelector('video');if(mv){mv.muted=window.__wbSavedMute.v;mv.playbackRate=1;}window.__wbSavedMute=null;}");
             js.append("document.querySelectorAll('ytd-ad-slot-renderer,ytm-ad-slot-renderer,ytd-in-feed-ad-layout-renderer,ytd-promoted-sparkles-web-renderer,ytm-promoted-sparkles-web-renderer,#masthead-ad').forEach(function(n){n.remove();});}");
             js.append("var activePlaying=false;var posMs=0;var durMs=0;var vids=document.querySelectorAll('video,audio');");
-            js.append("vids.forEach(function(v){var s=v.currentSrc||v.src;if(s&&window.WBAndroidSniffer)window.WBAndroidSniffer.onMediaDetected(s,'video/mp4');if(!v.paused&&!v.ended&&v.readyState>=2){activePlaying=true;posMs=Math.round((v.currentTime||0)*1000);durMs=isFinite(v.duration)?Math.round(v.duration*1000):0;}});");
-            js.append("var curT=(document.querySelector('h1.ytd-watch-metadata,h1.title,ytm-slim-video-metadata-renderer h2')||{}).textContent||document.title||'';");
+            js.append("vids.forEach(function(v){var s=v.currentSrc||v.src;if(s&&window.WBAndroidSniffer)window.WBAndroidSniffer.onMediaDetected(s,'video/mp4');if(!v.paused&&!v.ended){activePlaying=true;posMs=Math.round((v.currentTime||0)*1000);durMs=isFinite(v.duration)?Math.round(v.duration*1000):0;}});");
+            js.append("var curT=(document.querySelector('h1.ytd-watch-metadata,h1.title,ytm-slim-video-metadata-renderer h2,.slim-video-information-title')||{}).textContent||document.title||'';");
             js.append("if(window.WBAndroidSniffer&&(window.__wbLastPlay!==activePlaying||window.__wbLastTitle!==curT)){window.__wbLastPlay=activePlaying;window.__wbLastTitle=curT;");
-            js.append("var c=(document.querySelector('ytd-channel-name a,.slim-owner-channel-name')||{}).textContent||location.hostname;");
+            js.append("var c=(document.querySelector('ytd-channel-name a,.slim-owner-channel-name,.ytm-slim-owner-icon-and-title')||{}).textContent||location.hostname;");
             js.append("window.WBAndroidSniffer.onVideoState(activePlaying,String(curT).trim(),String(c).trim(),posMs,durMs);}");
             js.append("}catch(e){}},350);}");
             js.append("var origFetch=window.fetch;if(origFetch&&!origFetch.__wbWrapped){window.fetch=function(i){try{var u=typeof i==='string'?i:(i&&i.url)||'';if(/\\.(mp4|m3u8|webm)(\\?|$)/i.test(u)&&window.WBAndroidSniffer){window.WBAndroidSniffer.onMediaDetected(u,'');}}catch(e){}return origFetch.apply(this,arguments);};window.fetch.__wbWrapped=true;}");

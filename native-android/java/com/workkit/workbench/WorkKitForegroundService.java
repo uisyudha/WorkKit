@@ -5593,7 +5593,6 @@ public class WorkKitForegroundService extends Service {
         MainActivity.keepWebViewActiveInBackground = playing;
         if (playing) {
             acquireLocks();
-            requestMediaAudioFocus();
         }
 
         ensureMediaSession();
@@ -5659,7 +5658,6 @@ public class WorkKitForegroundService extends Service {
         currentMediaPlaying = false;
         currentMediaPositionMs = 0L;
         currentMediaDurationMs = 0L;
-        abandonMediaAudioFocus();
         releaseMediaSession();
         NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm != null) {

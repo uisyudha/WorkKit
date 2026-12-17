@@ -368,38 +368,38 @@ export const DashboardGrid: React.FC<DashboardGridProps> = ({
 
   return (
     <div className="min-h-screen w-full max-w-[480px] sm:max-w-2xl lg:max-w-5xl mx-auto flex flex-col bg-light-surface dark:bg-dark-surface sm:border-x sm:border-light-outline-variant/70 dark:sm:border-dark-outline-variant/70 transition-colors duration-200">
-      {/* Top App Bar — Judul WorkBench utuh & aman di layar sempit */}
+      {/* Top App Bar — Slim 48px dengan safe-area top */}
       <header className="sticky top-0 z-20 pt-safe bg-light-surface-container-low/95 dark:bg-dark-surface-container-low/95 backdrop-blur-md border-b border-light-outline-variant dark:border-dark-outline-variant shrink-0">
-        <div className="min-h-[60px] px-4 sm:px-5 py-1.5 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-10 h-10 rounded-xl bg-light-primary-container dark:bg-dark-primary-container border border-light-outline-variant dark:border-dark-outline-variant flex items-center justify-center text-light-primary dark:text-dark-primary shrink-0">
-              <span className="material-symbols-outlined text-[22px]" aria-hidden="true">
+        <div className="h-12 px-4 sm:px-5 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="w-8 h-8 rounded-md bg-light-primary-container dark:bg-dark-primary-container border border-light-outline-variant dark:border-dark-outline-variant flex items-center justify-center text-light-primary dark:text-dark-primary shrink-0">
+              <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
                 terminal
               </span>
             </div>
-            <h1 className="font-headline text-headline-lg-mobile text-light-on-surface dark:text-dark-on-surface whitespace-nowrap shrink-0">
+            <h1 className="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface whitespace-nowrap shrink-0">
               WorkBench
             </h1>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
               onClick={onToggleTheme}
               aria-label={isDark ? 'Aktifkan mode terang' : 'Aktifkan mode gelap'}
-              className="inline-flex items-center justify-center w-12 h-12 rounded-xl bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface hover:border-light-primary dark:hover:border-dark-primary active:scale-95 transition-all duration-150 shrink-0"
+              className="inline-flex items-center justify-center w-9 h-9 rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface hover:border-light-primary dark:hover:border-dark-primary active:scale-95 transition-all duration-150 shrink-0"
             >
-              <span className="material-symbols-outlined text-[22px]" aria-hidden="true">
+              <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
                 {isDark ? 'light_mode' : 'dark_mode'}
               </span>
             </button>
             <button
               type="button"
               onClick={onOpenSettings}
-              aria-label="Buka pengaturan"
-              className="inline-flex items-center justify-center w-12 h-12 rounded-xl bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface hover:border-light-primary dark:hover:border-dark-primary active:scale-95 transition-all duration-150 shrink-0"
+              aria-label="Pengaturan WorkBench"
+              className="inline-flex items-center justify-center w-9 h-9 rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface hover:border-light-primary dark:hover:border-dark-primary active:scale-95 transition-all duration-150 shrink-0"
             >
-              <span className="material-symbols-outlined text-[22px]" aria-hidden="true">
+              <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
                 settings
               </span>
             </button>

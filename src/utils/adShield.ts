@@ -164,7 +164,7 @@ export function isAdOrTrackerUrl(rawUrl: string): boolean {
     const full = `${u.pathname}${u.search}`.toLowerCase();
     if (
       host.endsWith('googlevideo.com') &&
-      /[?&](ctier=l|oad=|adformat=)/i.test(full)
+      /[?&](oad=|adformat=)/i.test(full)
     ) {
       return true;
     }

@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
-import { TopBar } from './TopBar';
 import {
   AppLogEntry,
   BrowserTabItem,
@@ -58,7 +57,7 @@ const BOOKMARKS = [
     label: 'YouTube',
     url: 'https://www.youtube.com',
     icon: 'smart_display',
-    note: 'Desktop · Background & Dynamic Island',
+    note: 'Mobile · Background & Dynamic Island',
   },
   {
     label: 'YouTube Lo-fi',
@@ -113,6 +112,8 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
   const [tabsOpen, setTabsOpen] = useState(false);
   const [shieldSheetOpen, setShieldSheetOpen] = useState(false);
   const [downloadModalOpen, setDownloadModalOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [quickAccessOpen, setQuickAccessOpen] = useState(false);
   const [selectedMediaId, setSelectedMediaId] = useState<string>('');
   const [selectedPresetId, setSelectedPresetId] = useState<string>('mp4-720');
   const [toastMsg, setToastMsg] = useState<string | null>(null);
@@ -127,11 +128,31 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
 
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const inlineYtIframeRef = useRef<HTMLIFrameElement | null>(null);
+  const menuContainerRef = useRef<HTMLDivElement | null>(null);
+  const urlInputRef = useRef<HTMLInputElement | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const activeTabIdRef = useRef<string>(activeTab?.id || '');
   activeTabIdRef.current = activeTab?.id || '';
   const nativeAttachedRef = useRef(false);
   const openNewTabRef = useRef<(url: string) => void>(() => {});
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const handleOutside = (ev: MouseEvent) => {
+      if (menuContainerRef.current && !menuContainerRef.current.contains(ev.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    const handleEscape = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') setMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleEscape);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleEscape);
+    };
+  }, [menuOpen]);
 
   const apiBase = settings.apiBaseUrl ? settings.apiBaseUrl.trim().replace(/\/+$/, '') : '';
   const nativeAvailable = isNativeBridgeAvailable();
@@ -292,7 +313,7 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
       const shouldShow =
         visibleOverride !== undefined
           ? visibleOverride
-          : !tabsOpen && !downloadModalOpen && !shieldSheetOpen && !externalModalOpen;
+          : !tabsOpen && !downloadModalOpen && !shieldSheetOpen && !externalModalOpen && !menuOpen;
 
       if (!nativeAttachedRef.current) {
         nativeAttachedRef.current = true;
@@ -316,7 +337,7 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
         });
       }
     },
-    [activeTab, adShieldEnabled, desktopMode, downloadModalOpen, externalModalOpen, nativeAvailable, shieldSheetOpen, tabsOpen]
+    [activeTab, adShieldEnabled, desktopMode, downloadModalOpen, externalModalOpen, menuOpen, nativeAvailable, shieldSheetOpen, tabsOpen]
   );
 
   useEffect(() => {
@@ -857,47 +878,32 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
   return (
     <div className="min-h-screen max-w-[460px] md:max-w-[920px] xl:max-w-[1160px] mx-auto flex flex-col bg-light-surface dark:bg-dark-surface sm:border-x sm:border-light-outline-variant/60 dark:sm:border-dark-outline-variant/60 transition-colors duration-200 relative">
       {!isInOsPip && (
-        <header className="sticky top-0 z-20 bg-light-surface-container-low/95 dark:bg-dark-surface-container-low/95 backdrop-blur border-b border-light-outline-variant dark:border-dark-outline-variant flex flex-col shrink-0">
-          <TopBar
-            title="Smart Browser"
-            onBack={onBack}
-            isDark={isDark}
-            onToggleTheme={onToggleTheme}
-            rightSlot={
-              <button
-                type="button"
-                id="shield-sheet-btn"
-                onClick={() => setShieldSheetOpen(true)}
-                aria-haspopup="dialog"
-                aria-expanded={shieldSheetOpen}
-                aria-label="Ringkasan perisai privasi"
-                className={`inline-flex items-center gap-1.5 min-h-[44px] px-gutter-sm sm:px-gutter-md rounded-full font-label text-label-sm whitespace-nowrap shrink-0 border transition-colors ${
-                  adShieldEnabled
-                    ? 'bg-light-success-container dark:bg-dark-success-container border-light-success/30 dark:border-dark-success/30 text-light-on-success-container dark:text-dark-on-success-container'
-                    : 'bg-light-surface-container dark:bg-dark-surface-container border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant'
-                }`}
-              >
-                <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
-                  {adShieldEnabled ? 'verified_user' : 'shield'}
-                </span>
-                <span className="tabular-nums">
-                  {adShieldEnabled ? `${totalBlocked} diblokir` : 'Nonaktif'}
-                </span>
-              </button>
-            }
-          />
+        <header className="sticky top-0 z-20 pt-safe bg-light-surface-container-low/95 dark:bg-dark-surface-container-low/95 backdrop-blur-md border-b border-light-outline-variant dark:border-dark-outline-variant shrink-0 relative">
+          <div className="h-14 px-2 sm:px-3 flex items-center gap-1.5">
+            {/* Back Arrow */}
+            <button
+              type="button"
+              onClick={onBack}
+              aria-label="Kembali ke WorkBench"
+              className="inline-flex items-center justify-center w-9 h-9 rounded-full text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container active:scale-95 transition-all duration-150 shrink-0"
+            >
+              <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
+                arrow_back
+              </span>
+            </button>
 
-          {/* Compact Address Bar */}
-          <div className="px-page-margin pt-gutter-sm pb-gutter-xs">
+            {/* Pill URL Input with SSL Lock & Integrated Reload */}
             <form
               onSubmit={(e) => {
                 e.preventDefault();
+                setQuickAccessOpen(false);
                 navigateTo(addressInput, true);
+                urlInputRef.current?.blur();
               }}
-              className="w-full min-h-[44px] pl-gutter-md pr-1 rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant focus-within:border-light-primary dark:focus-within:border-dark-primary flex items-center gap-gutter-sm"
+              className="flex-1 min-w-0 h-10 pl-3 pr-1 rounded-full bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant focus-within:border-light-primary dark:focus-within:border-dark-primary flex items-center gap-1.5 transition-colors"
             >
               <span
-                className={`material-symbols-outlined text-[18px] shrink-0 ${
+                className={`material-symbols-outlined text-[16px] shrink-0 ${
                   activeTab?.isYoutube
                     ? 'text-light-primary dark:text-dark-primary'
                     : 'text-light-success dark:text-dark-success'
@@ -907,27 +913,236 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
                 {activeTab?.isYoutube ? 'smart_display' : 'lock'}
               </span>
               <input
+                ref={urlInputRef}
                 type="text"
-                aria-label="URL atau pencarian"
+                aria-label="Alamat situs web atau pencarian"
                 placeholder="Ketik URL atau cari di Google..."
                 value={addressInput}
+                onFocus={() => setQuickAccessOpen(true)}
                 onChange={(e) => setAddressInput(e.target.value)}
-                className="w-full min-w-0 bg-transparent border-0 p-0 font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface focus:ring-0 focus:outline-none"
+                className="w-full min-w-0 bg-transparent border-0 p-0 font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface placeholder:text-light-on-surface-variant/75 dark:placeholder:text-dark-on-surface-variant/75 focus:ring-0 focus:outline-none"
               />
               <button
-                type="submit"
-                aria-label="Buka URL"
-                className="min-h-[36px] px-gutter-md rounded-full bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-sm hover:opacity-90 active:opacity-80 transition-opacity shrink-0"
+                type="button"
+                onClick={handleRefresh}
+                aria-label="Muat ulang halaman"
+                className="inline-flex items-center justify-center w-8 h-8 rounded-full text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-primary dark:hover:text-dark-primary hover:bg-light-surface-container-low/70 dark:hover:bg-dark-surface-container-low/70 transition-colors shrink-0"
               >
-                Buka
+                <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                  refresh
+                </span>
               </button>
             </form>
-          </div>
 
-          {/* Horizontal Shortcut Chips (No Scrollbar, 44px Touch Target) */}
-          <div className="px-page-margin pb-gutter-sm">
+            {/* Compact Shield Adblock Counter Badge */}
+            <button
+              type="button"
+              id="shield-sheet-btn"
+              onClick={() => {
+                setMenuOpen(false);
+                setShieldSheetOpen(true);
+              }}
+              aria-haspopup="dialog"
+              aria-expanded={shieldSheetOpen}
+              aria-label="Ringkasan perisai privasi"
+              className={`inline-flex items-center gap-1 h-9 px-2.5 rounded-full font-label text-label-sm whitespace-nowrap transition-colors shrink-0 ${
+                adShieldEnabled
+                  ? 'bg-light-success-container dark:bg-dark-success-container text-light-on-success-container dark:text-dark-on-success-container'
+                  : 'bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant'
+              }`}
+            >
+              <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+                {adShieldEnabled ? 'shield' : 'shield_locked'}
+              </span>
+              <span className="tabular-nums">
+                {adShieldEnabled ? totalBlocked : 'Off'}
+              </span>
+            </button>
+
+            {/* 3-Dot Menu & Dropdown Popover */}
+            <div ref={menuContainerRef} className="relative shrink-0">
+              <button
+                type="button"
+                id="browser-menu-btn"
+                onClick={() => setMenuOpen((prev) => !prev)}
+                aria-haspopup="menu"
+                aria-expanded={menuOpen}
+                aria-label="Menu peramban"
+                className="inline-flex items-center justify-center w-9 h-9 rounded-full text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container active:scale-95 transition-all duration-150"
+              >
+                <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
+                  more_vert
+                </span>
+              </button>
+
+              {menuOpen && (
+                <div
+                  role="menu"
+                  aria-label="Menu peramban"
+                  className="absolute right-0 top-[calc(100%+6px)] z-30 w-56 rounded-xl bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-1.5 flex flex-col gap-0.5 shadow-lg"
+                >
+                  {onToggleTheme && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        onToggleTheme();
+                        setMenuOpen(false);
+                      }}
+                      className="w-full min-h-[42px] px-2.5 rounded-lg flex items-center gap-2.5 text-left text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition-colors"
+                    >
+                      <span
+                        className="material-symbols-outlined text-[18px] text-light-primary dark:text-dark-primary shrink-0"
+                        aria-hidden="true"
+                      >
+                        {isDark ? 'light_mode' : 'dark_mode'}
+                      </span>
+                      <span className="font-body text-body-md">
+                        {isDark ? 'Mode Terang' : 'Mode Gelap'}
+                      </span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      setQuickAccessOpen(true);
+                      window.requestAnimationFrame(() => urlInputRef.current?.focus());
+                    }}
+                    className="w-full min-h-[42px] px-2.5 rounded-lg flex items-center gap-2.5 text-left text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition-colors"
+                  >
+                    <span
+                      className="material-symbols-outlined text-[18px] text-light-primary dark:text-dark-primary shrink-0"
+                      aria-hidden="true"
+                    >
+                      add_box
+                    </span>
+                    <span className="font-body text-body-md">Pintasan &amp; URL</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      handleToggleDesktopMode();
+                    }}
+                    className="w-full min-h-[42px] px-2.5 rounded-lg flex items-center justify-between gap-2 text-left text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition-colors"
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <span
+                        className="material-symbols-outlined text-[18px] text-light-primary dark:text-dark-primary shrink-0"
+                        aria-hidden="true"
+                      >
+                        {desktopMode ? 'desktop_windows' : 'smartphone'}
+                      </span>
+                      <span className="font-body text-body-md">
+                        {desktopMode ? 'Mode Desktop' : 'Mode Mobile'}
+                      </span>
+                    </span>
+                    {desktopMode && (
+                      <span className="px-1.5 py-0.5 rounded-full bg-light-primary-container dark:bg-dark-primary-container text-light-primary dark:text-dark-primary font-label text-[10px]">
+                        Aktif
+                      </span>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      setTabsOpen(true);
+                    }}
+                    className="w-full min-h-[42px] px-2.5 rounded-lg flex items-center justify-between gap-2 text-left text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition-colors"
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <span
+                        className="material-symbols-outlined text-[18px] text-light-primary dark:text-dark-primary shrink-0"
+                        aria-hidden="true"
+                      >
+                        tab
+                      </span>
+                      <span className="font-body text-body-md">Kelola Tab</span>
+                    </span>
+                    <span className="px-1.5 py-0.5 rounded-full bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-label text-[11px] tabular-nums">
+                      {tabs.length}
+                    </span>
+                  </button>
+
+                  {((nativeAvailable && (nativeMediaPlaying || activeTab?.isYoutube)) ||
+                    activeTab?.isYoutube) && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        void handleEnterSystemPip();
+                      }}
+                      className="w-full min-h-[42px] px-2.5 rounded-lg flex items-center gap-2.5 text-left text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition-colors"
+                    >
+                      <span
+                        className="material-symbols-outlined text-[18px] text-light-primary dark:text-dark-primary shrink-0"
+                        aria-hidden="true"
+                      >
+                        picture_in_picture_alt
+                      </span>
+                      <span className="font-body text-body-md">Mode Picture-in-Picture</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      setShieldSheetOpen(true);
+                    }}
+                    className="w-full min-h-[42px] px-2.5 rounded-lg flex items-center gap-2.5 text-left text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition-colors"
+                  >
+                    <span
+                      className="material-symbols-outlined text-[18px] text-light-success dark:text-dark-success shrink-0"
+                      aria-hidden="true"
+                    >
+                      verified_user
+                    </span>
+                    <span className="font-body text-body-md">Statistik Perisai</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        </header>
+      )}
+
+      {/* Maximized Browser Viewport */}
+      <main className="flex-1 flex flex-col relative min-h-[380px] bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest">
+        {/* Loading Indicator */}
+        {!isInOsPip && activeTab?.loading && (
+          <div className="w-full h-1 bg-light-surface-container-high dark:bg-dark-surface-container-high overflow-hidden shrink-0">
+            <div className="h-full w-2/3 bg-light-primary dark:bg-dark-primary animate-pulse" />
+          </div>
+        )}
+
+        {/* Collapsible Quick-Access Shortcuts (Shown on URL focus or menu action) */}
+        {!isInOsPip && quickAccessOpen && (
+          <div className="px-4 py-3 bg-light-surface-container-low dark:bg-dark-surface-container-low border-b border-light-outline-variant dark:border-dark-outline-variant flex flex-col gap-2.5 shrink-0">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-label text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                Pintasan Cepat
+              </span>
+              <button
+                type="button"
+                onClick={() => setQuickAccessOpen(false)}
+                className="font-label text-label-sm text-light-primary dark:text-dark-primary px-2 py-1 rounded-md hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition-colors"
+              >
+                Tutup
+              </button>
+            </div>
             <div
-              className="flex items-center gap-gutter-xs overflow-x-auto no-scrollbar"
+              className="flex items-center gap-2 overflow-x-auto no-scrollbar"
               role="list"
               aria-label="Pintasan cepat"
             >
@@ -939,15 +1154,18 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
                   <button
                     key={bm.label}
                     type="button"
-                    onClick={() => navigateTo(bm.url, true)}
-                    className={`inline-flex items-center gap-1.5 min-h-[44px] px-gutter-md rounded-full border font-label text-label-sm whitespace-nowrap shrink-0 transition-colors ${
+                    onClick={() => {
+                      setQuickAccessOpen(false);
+                      navigateTo(bm.url, true);
+                    }}
+                    className={`inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-full border font-label text-label-sm whitespace-nowrap shrink-0 transition-colors ${
                       isActiveSite
                         ? 'bg-light-primary-container dark:bg-dark-secondary-container border-light-primary dark:border-dark-primary text-light-on-primary-container dark:text-dark-on-secondary-container'
                         : 'bg-light-surface-container dark:bg-dark-surface-container border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface hover:border-light-primary dark:hover:border-dark-primary'
                     }`}
                   >
                     <span
-                      className={`material-symbols-outlined text-[18px] ${
+                      className={`material-symbols-outlined text-[16px] ${
                         isActiveSite ? '' : 'text-light-primary dark:text-dark-primary'
                       }`}
                       aria-hidden="true"
@@ -961,45 +1179,32 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
 
               <button
                 type="button"
-                onClick={handleToggleDesktopMode}
+                onClick={() => {
+                  handleToggleDesktopMode();
+                  setQuickAccessOpen(false);
+                }}
                 aria-pressed={desktopMode}
-                className={`inline-flex items-center gap-1.5 min-h-[44px] px-gutter-md rounded-full border font-label text-label-sm whitespace-nowrap shrink-0 transition-colors ${
+                className={`inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-full border font-label text-label-sm whitespace-nowrap shrink-0 transition-colors ${
                   desktopMode
-                    ? 'bg-light-primary-container dark:bg-dark-secondary-container border-light-primary dark:border-dark-primary text-light-on-primary-container dark:text-dark-on-primary-container'
+                    ? 'bg-light-primary-container dark:bg-dark-secondary-container border-light-primary dark:border-dark-primary text-light-on-primary-container dark:text-dark-on-secondary-container'
                     : 'bg-light-surface-container dark:bg-dark-surface-container border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface hover:border-light-primary dark:hover:border-dark-primary'
                 }`}
               >
-                <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
                   {desktopMode ? 'desktop_windows' : 'smartphone'}
                 </span>
-                <span>{desktopMode ? 'Desktop' : 'Mobile'}</span>
+                <span>{desktopMode ? 'Mode Desktop' : 'Mode Mobile'}</span>
               </button>
-
-              {nativeAvailable && (nativeMediaPlaying || activeTab?.isYoutube) && (
-                <button
-                  type="button"
-                  onClick={() => void handleEnterSystemPip()}
-                  className="inline-flex items-center gap-1.5 min-h-[44px] px-gutter-md rounded-full bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-sm whitespace-nowrap shrink-0"
-                >
-                  <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-                    picture_in_picture_alt
-                  </span>
-                  <span>PiP</span>
-                </button>
-              )}
             </div>
           </div>
-        </header>
-      )}
+        )}
 
-      {/* Main Browser Viewport */}
-      <main className="flex-1 flex flex-col relative min-h-[380px]">
         {nativeAvailable ? (
           <div
             ref={viewportRef}
             className="flex-1 w-full min-h-[380px] bg-white dark:bg-dark-surface-container-lowest flex items-center justify-center relative"
           >
-            {!tabsOpen && !downloadModalOpen && !shieldSheetOpen && !externalModalOpen && (
+            {!tabsOpen && !downloadModalOpen && !shieldSheetOpen && !externalModalOpen && !menuOpen && (
               <div className="text-center px-6 py-8 text-light-on-surface-variant dark:text-dark-on-surface-variant select-none">
                 <span className="material-symbols-outlined text-[28px] text-light-primary dark:text-dark-primary">
                   language
@@ -1148,11 +1353,6 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
           </div>
         ) : canUseWebProxy ? (
           <div className="flex-1 flex flex-col relative bg-white dark:bg-dark-surface-container-lowest">
-            {activeTab?.loading && (
-              <div className="h-1 w-full bg-light-primary-container dark:bg-dark-secondary-container overflow-hidden">
-                <div className="h-full w-1/3 bg-light-primary dark:bg-dark-primary animate-pulse" />
-              </div>
-            )}
             <iframe
               key={`${activeTab?.id}_${iframeRefreshKey}_${adShieldEnabled ? '1' : '0'}`}
               src={proxyIframeSrc}
@@ -1194,13 +1394,13 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
         )}
       </main>
 
-      {/* Thumb-Friendly Bottom Browser Bar */}
+      {/* Slim Bottom Browser Bar (Back, Forward, Video Sniffer, Tabs, Home) */}
       {!isInOsPip && (
         <nav
           aria-label="Kontrol peramban"
-          className="sticky bottom-0 z-20 pb-safe bg-light-surface-container-low/95 dark:bg-dark-surface-container-low/95 backdrop-blur-md border-t border-light-outline-variant dark:border-dark-outline-variant px-4 sm:px-5 pt-1.5 pb-1.5"
+          className="sticky bottom-0 z-20 pb-safe bg-light-surface-container-low/95 dark:bg-dark-surface-container-low/95 backdrop-blur-md border-t border-light-outline-variant dark:border-dark-outline-variant px-4 py-1"
         >
-          <div className="grid grid-cols-5 gap-gutter-xs items-center">
+          <div className="grid grid-cols-5 gap-1 items-center">
             <button
               type="button"
               onClick={handleGoBackHistory}
@@ -1208,7 +1408,7 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
               aria-label="Halaman sebelumnya"
               className="min-h-[44px] inline-flex items-center justify-center rounded-md text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
             >
-              <span className="material-symbols-outlined text-[22px]" aria-hidden="true">
+              <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
                 arrow_back
               </span>
             </button>
@@ -1220,20 +1420,35 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
               aria-label="Halaman berikutnya"
               className="min-h-[44px] inline-flex items-center justify-center rounded-md text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
             >
-              <span className="material-symbols-outlined text-[22px]" aria-hidden="true">
+              <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
                 arrow_forward
               </span>
             </button>
 
             <button
               type="button"
-              onClick={handleRefresh}
-              aria-label="Muat ulang halaman"
-              className="min-h-[44px] inline-flex items-center justify-center rounded-md text-light-primary dark:text-dark-primary hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition-colors"
+              onClick={() => {
+                if (activeTab && activeTab.detectedMedia.length > 0) {
+                  handleOpenDownloadModal();
+                } else {
+                  showToast('Video Sniffer aktif · Belum ada stream terdeteksi di halaman ini');
+                }
+              }}
+              aria-label={
+                activeTab && activeTab.detectedMedia.length > 0
+                  ? `Video Sniffer (${activeTab.detectedMedia.length} media terdeteksi)`
+                  : 'Video Sniffer'
+              }
+              className="min-h-[44px] inline-flex items-center justify-center rounded-md text-light-primary dark:text-dark-primary hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition-colors relative"
             >
-              <span className="material-symbols-outlined text-[22px]" aria-hidden="true">
-                refresh
+              <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
+                video_library
               </span>
+              {activeTab && activeTab.detectedMedia.length > 0 && (
+                <span className="absolute top-1.5 right-3 min-w-[16px] h-4 px-1 rounded-full bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-[10px] leading-4 tabular-nums">
+                  {activeTab.detectedMedia.length}
+                </span>
+              )}
             </button>
 
             <button
@@ -1242,23 +1457,19 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
               aria-label={`${tabs.length} tab terbuka`}
               className="min-h-[44px] inline-flex items-center justify-center rounded-md text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition-colors"
             >
-              <span className="inline-flex items-center justify-center w-6 h-6 rounded-sm border-2 border-light-on-surface dark:border-dark-on-surface font-label text-label-sm tabular-nums">
+              <span className="inline-flex items-center justify-center w-5 h-5 rounded-sm border-2 border-light-on-surface dark:border-dark-on-surface font-label text-[11px] leading-none tabular-nums">
                 {tabs.length}
               </span>
             </button>
 
             <button
               type="button"
-              onClick={() => setShieldSheetOpen(true)}
-              aria-label="Detail perisai"
-              className={`min-h-[44px] inline-flex items-center justify-center rounded-md hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition-colors ${
-                adShieldEnabled
-                  ? 'text-light-success dark:text-dark-success'
-                  : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
-              }`}
+              onClick={onBack}
+              aria-label="Beranda WorkBench"
+              className="min-h-[44px] inline-flex items-center justify-center rounded-md text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition-colors"
             >
-              <span className="material-symbols-outlined text-[22px]" aria-hidden="true">
-                {adShieldEnabled ? 'shield' : 'shield_locked'}
+              <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
+                home
               </span>
             </button>
           </div>
@@ -1270,7 +1481,7 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-16 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 font-body text-body-sm shadow-xl flex items-center gap-2 whitespace-nowrap max-w-[92vw]"
+          className="fixed bottom-[calc(4.25rem+env(safe-area-inset-bottom,0px))] left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 font-body text-body-sm shadow-xl flex items-center gap-2 whitespace-nowrap max-w-[92vw]"
         >
           <span className="material-symbols-outlined text-[16px] text-amber-400 dark:text-amber-600 shrink-0">
             shield
@@ -1304,7 +1515,7 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
           }}
           className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 p-0 sm:p-4 backdrop-blur-xs"
         >
-          <div className="w-full max-w-[440px] bg-light-surface-container-low dark:bg-dark-surface-container-low border-t sm:border border-light-outline-variant dark:border-dark-outline-variant rounded-t-2xl sm:rounded-md p-page-margin flex flex-col gap-gutter-md">
+          <div className="w-full max-w-[440px] bg-light-surface-container-low dark:bg-dark-surface-container-low border-t sm:border border-light-outline-variant dark:border-dark-outline-variant rounded-t-2xl sm:rounded-xl p-4 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] flex flex-col gap-4">
             <div className="w-10 h-1 rounded-full bg-light-outline-variant dark:bg-dark-outline-variant mx-auto sm:hidden" aria-hidden="true" />
 
             <div className="flex items-center justify-between gap-gutter-sm">
@@ -1420,7 +1631,7 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
       {/* Tab Manager Sheet */}
       {tabsOpen && (
         <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 p-0 sm:p-4 backdrop-blur-xs">
-          <div className="w-full max-w-[440px] max-h-[80vh] overflow-y-auto rounded-t-2xl sm:rounded-md bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-lg flex flex-col gap-gutter-md">
+          <div className="w-full max-w-[440px] max-h-[80vh] overflow-y-auto rounded-t-2xl sm:rounded-xl bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-4 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] flex flex-col gap-4">
             <div className="flex items-center justify-between border-b border-light-outline-variant dark:border-dark-outline-variant pb-3">
               <h2 className="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface">
                 Tab Manager ({tabs.length})
@@ -1490,7 +1701,7 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
       {/* Video Sniffer -> Download Manager Resolution Picker */}
       {downloadModalOpen && activeTab && (
         <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 p-0 sm:p-4 backdrop-blur-xs">
-          <div className="w-full max-w-[440px] max-h-[85vh] overflow-y-auto rounded-t-2xl sm:rounded-md bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-lg flex flex-col gap-gutter-md">
+          <div className="w-full max-w-[440px] max-h-[85vh] overflow-y-auto rounded-t-2xl sm:rounded-xl bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-4 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] flex flex-col gap-4">
             <div className="flex items-center justify-between border-b border-light-outline-variant dark:border-dark-outline-variant pb-3">
               <div>
                 <h2 className="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface">
