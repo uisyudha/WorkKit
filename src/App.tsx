@@ -197,6 +197,7 @@ export function App() {
 
   const lastBackPressRef = useRef<number>(0);
   const exitTimerRef = useRef<number | null>(null);
+  const smartBrowserBackHandlerRef = useRef<(() => Promise<boolean>) | null>(null);
   const touchSwipeRef = useRef<{
     startX: number;
     startY: number;
@@ -256,6 +257,33 @@ export function App() {
     [isNative, showExitPrompt]
   );
 
+  const registerSmartBrowserBackHandler = useCallback(
+    (handler: (() => Promise<boolean>) | null) => {
+      smartBrowserBackHandlerRef.current = handler;
+    },
+    []
+  );
+
+  const handleSystemOrSwipeBack = useCallback(
+    async (allowNativeExit: boolean) => {
+      const current = navRef.current;
+      if (current.settingsOpen) {
+        setSettingsOpen(false);
+        return;
+      }
+      if (current.activeTool === 'smart-browser' && smartBrowserBackHandlerRef.current) {
+        try {
+          const consumed = await smartBrowserBackHandlerRef.current();
+          if (consumed) return;
+        } catch {
+          // fallback to standard stepBackState
+        }
+      }
+      stepBackState(allowNativeExit);
+    },
+    [stepBackState]
+  );
+
   // Sync browser history on Web / mobile browser
   useEffect(() => {
     if (isNative) return;
@@ -293,7 +321,7 @@ export function App() {
     let listenerHandle: { remove: () => Promise<void> } | null = null;
 
     void CapacitorApp.addListener('backButton', () => {
-      stepBackState(true);
+      void handleSystemOrSwipeBack(true);
     }).then((handle) => {
       if (removed) {
         void handle.remove();
@@ -311,7 +339,7 @@ export function App() {
         window.clearTimeout(exitTimerRef.current);
       }
     };
-  }, [isNative, stepBackState]);
+  }, [handleSystemOrSwipeBack, isNative]);
 
   const pushWebHistory = (next: Omit<NavHistoryState, '__workbenchNav'>, replace = false) => {
     if (isNative) return;
@@ -409,6 +437,10 @@ export function App() {
     touchSwipeRef.current = null;
     if (gesture && swipeOffset >= 64) {
       setSwipeOffset(0);
+      if (navRef.current.activeTool === 'smart-browser' && smartBrowserBackHandlerRef.current) {
+        void handleSystemOrSwipeBack(false);
+        return;
+      }
       handleBackFromUI();
       return;
     }
@@ -2240,6 +2272,7 @@ export function App() {
           youtubeSession={youtubeSession}
           setYoutubeSession={setYoutubeSession}
           externalModalOpen={settingsOpen || exitToastVisible}
+          registerBackHandler={registerSmartBrowserBackHandler}
           onSendToDownloadManager={handleEnqueueBrowserDownload}
           onAddLog={addLog}
         />

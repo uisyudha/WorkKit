@@ -159,7 +159,8 @@ export interface WorkKitNativePlugin {
         | 'page_loaded'
         | 'media_state'
         | 'open_new_tab'
-        | 'desktop_mode_changed';
+        | 'desktop_mode_changed'
+        | 'fullscreen_changed';
       detail?: string;
       url?: string;
       mimeType?: string;
@@ -170,6 +171,7 @@ export interface WorkKitNativePlugin {
       canGoForward?: boolean;
       canAllow?: boolean;
       desktopMode?: boolean;
+      inFullscreen?: boolean;
     }) => void
   ): Promise<PluginListenerHandle>;
   addListener(
@@ -199,7 +201,8 @@ export interface WorkKitNativePlugin {
     visible?: boolean;
   }): Promise<{ ok: boolean }>;
   navigateEmbeddedBrowser(options: { url: string }): Promise<{ ok: boolean }>;
-  embeddedBrowserBack(): Promise<{ ok: boolean }>;
+  exitEmbeddedFullscreen(): Promise<{ exited: boolean }>;
+  embeddedBrowserBack(): Promise<{ ok: boolean; wentBack?: boolean }>;
   embeddedBrowserForward(): Promise<{ ok: boolean }>;
   embeddedBrowserReload(): Promise<{ ok: boolean }>;
   setEmbeddedBrowserVisible(options: {

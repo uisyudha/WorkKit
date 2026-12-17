@@ -4,6 +4,7 @@ import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.Dialog;
 import android.content.Context;
+import android.content.pm.ActivityInfo;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.net.Uri;
@@ -16,6 +17,8 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebChromeClient;
@@ -108,6 +111,11 @@ public final class WorkKitSmartBrowser {
     private static BackgroundAudioWebView embeddedWebView = null;
     private static WeakReference<Activity> embeddedActivityRef = new WeakReference<>(null);
     private static EventSink embeddedSink = null;
+    private static FrameLayout embeddedFullscreenContainer = null;
+    private static View embeddedCustomView = null;
+    private static WebChromeClient.CustomViewCallback embeddedCustomViewCallback = null;
+    private static int savedRequestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED;
+    private static int savedSystemUiVisibility = 0;
     private static volatile boolean embeddedAdShield = true;
     private static volatile boolean embeddedDesktopMode = false;
     private static volatile boolean embeddedDesktopManualOverride = false;
@@ -691,6 +699,29 @@ public final class WorkKitSmartBrowser {
                                 emitSinkEvent("page_loaded", ev);
                             }
                         }
+
+                        @Override
+                        public void onShowCustomView(View view, CustomViewCallback callback) {
+                            if (view == null) {
+                                if (callback != null) {
+                                    callback.onCustomViewHidden();
+                                }
+                                return;
+                            }
+                            enterEmbeddedFullscreen(activity, view, callback);
+                        }
+
+                        @Override
+                        public void onHideCustomView() {
+                            exitEmbeddedFullscreenInternal(true);
+                        }
+
+                        @Override
+                        public View getVideoLoadingProgressView() {
+                            FrameLayout loadingView = new FrameLayout(activity);
+                            loadingView.setBackgroundColor(Color.BLACK);
+                            return loadingView;
+                        }
                     });
 
                     wv.setWebViewClient(new WebViewClient() {
@@ -923,6 +954,10 @@ public final class WorkKitSmartBrowser {
         } else {
             wv.setVisibility(View.GONE);
         }
+
+        if (embeddedFullscreenContainer != null && embeddedFullscreenContainer.getParent() != null) {
+            embeddedFullscreenContainer.bringToFront();
+        }
     }
 
     public static void navigateEmbedded(final String rawUrl) {
@@ -973,12 +1008,158 @@ public final class WorkKitSmartBrowser {
         });
     }
 
-    public static void goBackEmbedded() {
-        mainHandler.post(() -> {
-            if (embeddedWebView != null && embeddedWebView.canGoBack()) {
-                embeddedWebView.goBack();
+    public static boolean isEmbeddedFullscreenActive() {
+        return embeddedCustomView != null && embeddedFullscreenContainer != null;
+    }
+
+    @SuppressWarnings("deprecation")
+    private static void enterEmbeddedFullscreen(
+        Activity activity,
+        View view,
+        WebChromeClient.CustomViewCallback callback
+    ) {
+        if (activity == null || activity.isFinishing()) {
+            if (callback != null) callback.onCustomViewHidden();
+            return;
+        }
+        if (embeddedCustomView != null) {
+            exitEmbeddedFullscreenInternal(true);
+        }
+        ViewGroup contentRoot = activity.findViewById(android.R.id.content);
+        if (contentRoot == null) {
+            if (callback != null) callback.onCustomViewHidden();
+            return;
+        }
+
+        savedRequestedOrientation = activity.getRequestedOrientation();
+        View decor = activity.getWindow() != null ? activity.getWindow().getDecorView() : null;
+        if (decor != null) {
+            savedSystemUiVisibility = decor.getSystemUiVisibility();
+        }
+
+        FrameLayout container = new FrameLayout(activity);
+        container.setBackgroundColor(Color.BLACK);
+        container.setClickable(true);
+        container.setFocusable(true);
+        container.setKeepScreenOn(true);
+        container.addView(view, new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
+        ));
+
+        embeddedFullscreenContainer = container;
+        embeddedCustomView = view;
+        embeddedCustomViewCallback = callback;
+
+        contentRoot.addView(container, new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
+        ));
+        container.bringToFront();
+
+        try {
+            if (Build.VERSION.SDK_INT >= 30 && activity.getWindow() != null) {
+                WindowInsetsController controller = activity.getWindow().getInsetsController();
+                if (controller != null) {
+                    controller.hide(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
+                    controller.setSystemBarsBehavior(
+                        WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    );
+                }
+            } else if (decor != null) {
+                decor.setSystemUiVisibility(
+                    View.SYSTEM_UI_FLAG_FULLSCREEN |
+                    View.SYSTEM_UI_FLAG_HIDE_NAVIGATION |
+                    View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY |
+                    View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN |
+                    View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION |
+                    View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                );
             }
-        });
+            activity.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR);
+        } catch (Throwable ignored) {
+        }
+
+        JSObject ev = new JSObject();
+        ev.put("inFullscreen", true);
+        emitSinkEvent("fullscreen_changed", ev);
+    }
+
+    @SuppressWarnings("deprecation")
+    private static boolean exitEmbeddedFullscreenInternal(boolean notifyCallback) {
+        FrameLayout container = embeddedFullscreenContainer;
+        View customView = embeddedCustomView;
+        WebChromeClient.CustomViewCallback cb = embeddedCustomViewCallback;
+
+        if (container == null && customView == null && cb == null) {
+            return false;
+        }
+
+        embeddedFullscreenContainer = null;
+        embeddedCustomView = null;
+        embeddedCustomViewCallback = null;
+
+        if (container != null) {
+            try {
+                container.removeAllViews();
+                if (container.getParent() instanceof ViewGroup) {
+                    ((ViewGroup) container.getParent()).removeView(container);
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+
+        if (notifyCallback && cb != null) {
+            try {
+                cb.onCustomViewHidden();
+            } catch (Throwable ignored) {
+            }
+        }
+
+        Activity act = embeddedActivityRef.get();
+        if (act != null && !act.isFinishing()) {
+            try {
+                if (Build.VERSION.SDK_INT >= 30 && act.getWindow() != null) {
+                    WindowInsetsController controller = act.getWindow().getInsetsController();
+                    if (controller != null) {
+                        controller.show(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
+                    }
+                } else if (act.getWindow() != null) {
+                    act.getWindow().getDecorView().setSystemUiVisibility(savedSystemUiVisibility);
+                }
+                act.setRequestedOrientation(savedRequestedOrientation);
+            } catch (Throwable ignored) {
+            }
+        }
+
+        applyEmbeddedLayout(embeddedVisible);
+        JSObject ev = new JSObject();
+        ev.put("inFullscreen", false);
+        emitSinkEvent("fullscreen_changed", ev);
+        return true;
+    }
+
+    public static boolean exitEmbeddedFullscreen() {
+        if (!isEmbeddedFullscreenActive()) {
+            return false;
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            return exitEmbeddedFullscreenInternal(true);
+        }
+        mainHandler.post(() -> exitEmbeddedFullscreenInternal(true));
+        return true;
+    }
+
+    public static boolean goBackEmbeddedNow() {
+        if (embeddedWebView != null && embeddedWebView.canGoBack()) {
+            embeddedWebView.goBack();
+            return true;
+        }
+        return false;
+    }
+
+    public static void goBackEmbedded() {
+        mainHandler.post(WorkKitSmartBrowser::goBackEmbeddedNow);
     }
 
     public static void goForwardEmbedded() {
@@ -1093,6 +1274,7 @@ public final class WorkKitSmartBrowser {
 
     public static void closeEmbedded() {
         mainHandler.post(() -> {
+            exitEmbeddedFullscreenInternal(true);
             embeddedVideoPlaying = false;
             embeddedHasHadMediaPlay = false;
             embeddedWantedPlaying = false;

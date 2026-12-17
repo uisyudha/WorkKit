@@ -8,6 +8,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Rational;
+import android.view.KeyEvent;
 import android.webkit.WebView;
 import com.getcapacitor.BridgeActivity;
 
@@ -175,5 +176,20 @@ public class MainActivity extends BridgeActivity {
             WorkKitSmartBrowser.resumeEmbeddedInBackground();
         } catch (Throwable ignored) {
         }
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        if (
+            event != null &&
+            event.getKeyCode() == KeyEvent.KEYCODE_BACK &&
+            WorkKitSmartBrowser.isEmbeddedFullscreenActive()
+        ) {
+            if (event.getAction() == KeyEvent.ACTION_UP) {
+                WorkKitSmartBrowser.exitEmbeddedFullscreen();
+            }
+            return true;
+        }
+        return super.dispatchKeyEvent(event);
     }
 }

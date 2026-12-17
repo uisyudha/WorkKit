@@ -44,6 +44,7 @@ interface SmartBrowserViewProps {
   onAddLog: (module: AppLogEntry['module'], message: string, level?: AppLogEntry['level']) => void;
   isDark?: boolean;
   onToggleTheme?: () => void;
+  registerBackHandler?: (handler: (() => Promise<boolean>) | null) => void;
 }
 
 const BOOKMARKS = [
@@ -102,6 +103,7 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
   onAddLog,
   isDark,
   onToggleTheme,
+  registerBackHandler,
 }) => {
   const activeTab = useMemo(
     () => tabs.find((t) => t.id === activeTabId) ?? tabs[0],
@@ -123,6 +125,7 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
   const [nativeCanGoBack, setNativeCanGoBack] = useState(false);
   const [nativeCanGoForward, setNativeCanGoForward] = useState(false);
   const [isInOsPip, setIsInOsPip] = useState(false);
+  const [isNativeFullscreen, setIsNativeFullscreen] = useState(false);
   const [nativeMediaPlaying, setNativeMediaPlaying] = useState(false);
   const [nativeMediaTitle, setNativeMediaTitle] = useState('');
 
@@ -313,7 +316,8 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
       const shouldShow =
         visibleOverride !== undefined
           ? visibleOverride
-          : !tabsOpen && !downloadModalOpen && !shieldSheetOpen && !externalModalOpen && !menuOpen;
+          : isNativeFullscreen ||
+            (!tabsOpen && !downloadModalOpen && !shieldSheetOpen && !externalModalOpen && !menuOpen);
 
       if (!nativeAttachedRef.current) {
         nativeAttachedRef.current = true;
@@ -337,7 +341,7 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
         });
       }
     },
-    [activeTab, adShieldEnabled, desktopMode, downloadModalOpen, externalModalOpen, menuOpen, nativeAvailable, shieldSheetOpen, tabsOpen]
+    [activeTab, adShieldEnabled, desktopMode, downloadModalOpen, externalModalOpen, isNativeFullscreen, menuOpen, nativeAvailable, shieldSheetOpen, tabsOpen]
   );
 
   useEffect(() => {
@@ -442,6 +446,8 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
         const playing = Boolean(ev.playing);
         setNativeMediaPlaying(playing);
         if (ev.title) setNativeMediaTitle(ev.title);
+      } else if (ev.type === 'fullscreen_changed') {
+        setIsNativeFullscreen(Boolean(ev.inFullscreen));
       }
     }).then((h) => handles.push(h));
 
@@ -670,7 +676,7 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
     return () => window.removeEventListener('message', onMessage);
   }, [activeTab, nativeAvailable, navigateTo, onAddLog, registerSniffedMedia, showToast, updateTab]);
 
-  const handleGoBackHistory = () => {
+  const handleGoBackHistory = useCallback(() => {
     if (nativeAvailable && nativeCanGoBack) {
       void WorkKitNative.embeddedBrowserBack();
       return;
@@ -683,7 +689,86 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
       historyIndex: nextIdx,
     }));
     navigateTo(target, false);
-  };
+  }, [activeTab, nativeAvailable, nativeCanGoBack, navigateTo, updateTab]);
+
+  useEffect(() => {
+    if (!registerBackHandler) return;
+    registerBackHandler(async () => {
+      if (nativeAvailable) {
+        try {
+          const fs = await WorkKitNative.exitEmbeddedFullscreen();
+          if (fs.exited) {
+            setIsNativeFullscreen(false);
+            return true;
+          }
+        } catch {
+          // ignore native fullscreen exit errors
+        }
+      }
+
+      if (typeof document !== 'undefined' && document.fullscreenElement) {
+        try {
+          await document.exitFullscreen();
+          return true;
+        } catch {
+          // ignore web fullscreen exit errors
+        }
+      }
+
+      if (downloadModalOpen) {
+        setDownloadModalOpen(false);
+        return true;
+      }
+      if (shieldSheetOpen) {
+        setShieldSheetOpen(false);
+        return true;
+      }
+      if (tabsOpen) {
+        setTabsOpen(false);
+        return true;
+      }
+      if (menuOpen) {
+        setMenuOpen(false);
+        return true;
+      }
+      if (quickAccessOpen) {
+        setQuickAccessOpen(false);
+        return true;
+      }
+
+      if (nativeAvailable) {
+        try {
+          const res = await WorkKitNative.embeddedBrowserBack();
+          if (res.wentBack) {
+            return true;
+          }
+        } catch {
+          // fall through to JS history check
+        }
+      }
+
+      if (activeTab && activeTab.historyIndex > 0) {
+        handleGoBackHistory();
+        return true;
+      }
+
+      return false;
+    });
+
+    return () => {
+      registerBackHandler(null);
+    };
+  }, [
+    activeTab,
+    downloadModalOpen,
+    handleGoBackHistory,
+    menuOpen,
+    nativeAvailable,
+    quickAccessOpen,
+    registerBackHandler,
+    shieldSheetOpen,
+    tabsOpen,
+  ]);
 
   const handleGoForwardHistory = () => {
     if (nativeAvailable && nativeCanGoForward) {
@@ -1357,6 +1442,8 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
               key={`${activeTab?.id}_${iframeRefreshKey}_${adShieldEnabled ? '1' : '0'}`}
               src={proxyIframeSrc}
               title={activeTab?.title || 'Smart Browser Content'}
+              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
+              allowFullScreen
               sandbox="allow-scripts allow-forms allow-same-origin"
               className="flex-1 w-full min-h-[480px] border-0 bg-white"
             />

@@ -1208,11 +1208,39 @@ public class WorkKitNativePlugin extends Plugin {
     }
 
     @PluginMethod
+    public void exitEmbeddedFullscreen(PluginCall call) {
+        Activity act = getActivity();
+        if (act == null || act.isFinishing()) {
+            JSObject ret = new JSObject();
+            ret.put("exited", false);
+            call.resolve(ret);
+            return;
+        }
+        act.runOnUiThread(() -> {
+            boolean exited = WorkKitSmartBrowser.exitEmbeddedFullscreen();
+            JSObject ret = new JSObject();
+            ret.put("exited", exited);
+            call.resolve(ret);
+        });
+    }
+
+    @PluginMethod
     public void embeddedBrowserBack(PluginCall call) {
-        WorkKitSmartBrowser.goBackEmbedded();
-        JSObject ret = new JSObject();
-        ret.put("ok", true);
-        call.resolve(ret);
+        Activity act = getActivity();
+        if (act == null || act.isFinishing()) {
+            JSObject ret = new JSObject();
+            ret.put("ok", true);
+            ret.put("wentBack", false);
+            call.resolve(ret);
+            return;
+        }
+        act.runOnUiThread(() -> {
+            boolean wentBack = WorkKitSmartBrowser.goBackEmbeddedNow();
+            JSObject ret = new JSObject();
+            ret.put("ok", true);
+            ret.put("wentBack", wentBack);
+            call.resolve(ret);
+        });
     }
 
     @PluginMethod
