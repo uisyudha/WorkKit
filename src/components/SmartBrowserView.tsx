@@ -1464,21 +1464,6 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
           </div>
         )}
 
-        {/* Floating Detected Video Sniffer Button */}
-        {!isInOsPip && (activeTab?.detectedMedia.length || 0) > 0 && (
-          <div className="sticky bottom-4 self-end px-page-margin pb-2 z-20 pointer-events-none">
-            <button
-              type="button"
-              onClick={handleOpenDownloadModal}
-              className="pointer-events-auto inline-flex items-center gap-2 px-4 py-3 rounded-full bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-lg shadow-xl hover:opacity-95 active:scale-[0.98] transition-all whitespace-nowrap"
-            >
-              <span className="material-symbols-outlined text-[20px]">download</span>
-              <span>
-                Unduh Video ({activeTab?.detectedMedia.length})
-              </span>
-            </button>
-          </div>
-        )}
       </main>
 
       {/* Slim Bottom Browser Bar (Back, Forward, Video Sniffer, Tabs, Home) */}

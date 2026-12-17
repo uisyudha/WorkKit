@@ -135,9 +135,9 @@ export const FhirResourceSheet: React.FC<FhirResourceSheetProps> = ({
       }}
       className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-light-on-surface/40 dark:bg-dark-surface-container-lowest/75 sm:p-gutter-lg"
     >
-      <div className="w-full max-w-[420px] bg-light-surface-container-low dark:bg-dark-surface-container-low border-t border-x sm:border border-light-outline-variant dark:border-dark-outline-variant rounded-t-lg sm:rounded-lg flex flex-col max-h-[82vh] shadow-xl">
+      <div className="w-full max-w-[420px] bg-light-surface-container-low dark:bg-dark-surface-container-low border-t border-x sm:border border-light-outline-variant dark:border-dark-outline-variant rounded-t-lg sm:rounded-lg flex flex-col max-h-[90dvh] sm:max-h-[82vh] overflow-hidden shadow-xl">
         {/* Sheet Handle & Sticky Header + Search */}
-        <div className="sticky top-0 z-10 bg-light-surface-container-low dark:bg-dark-surface-container-low px-page-margin pt-gutter-sm pb-gutter-md border-b border-light-outline-variant dark:border-dark-outline-variant flex flex-col gap-gutter-md rounded-t-lg">
+        <div className="shrink-0 bg-light-surface-container-low dark:bg-dark-surface-container-low px-page-margin pt-gutter-sm pb-gutter-md border-b border-light-outline-variant dark:border-dark-outline-variant flex flex-col gap-gutter-md rounded-t-lg">
           <div
             className="w-10 h-1 rounded-full bg-light-outline-variant dark:bg-dark-outline-variant mx-auto sm:hidden"
             aria-hidden="true"
@@ -198,7 +198,7 @@ export const FhirResourceSheet: React.FC<FhirResourceSheetProps> = ({
         {/* Scrollable Grouped Resource List */}
         <div
           id="resource-list-container"
-          className="flex-1 overflow-y-auto px-page-margin py-gutter-md flex flex-col gap-gutter-lg"
+          className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-page-margin py-gutter-md flex flex-col gap-gutter-lg"
         >
           {filteredGroups.length === 0 ? (
             <div className="py-gutter-xl flex flex-col items-center justify-center gap-gutter-sm text-center">
@@ -215,7 +215,7 @@ export const FhirResourceSheet: React.FC<FhirResourceSheetProps> = ({
             </div>
           ) : (
             filteredGroups.map((group) => (
-              <div key={group.category} className="flex flex-col gap-gutter-xs">
+              <div key={group.category} className="shrink-0 flex flex-col gap-gutter-xs">
                 <span className="font-label text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant px-gutter-xs">
                   {group.category}
                 </span>
@@ -238,8 +238,8 @@ export const FhirResourceSheet: React.FC<FhirResourceSheetProps> = ({
                         }}
                         className={
                           isSelected
-                            ? 'w-full min-h-[44px] px-gutter-md py-gutter-sm rounded-md border border-light-primary dark:border-dark-primary bg-light-primary-container dark:bg-dark-secondary-container flex items-center justify-between gap-gutter-sm text-left transition-colors duration-100'
-                            : 'w-full min-h-[44px] px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container dark:bg-dark-surface-container hover:border-light-primary dark:hover:border-dark-primary flex items-center justify-between gap-gutter-sm text-left transition-colors duration-100'
+                            ? 'w-full shrink-0 min-h-[44px] px-gutter-md py-gutter-sm rounded-md border border-light-primary dark:border-dark-primary bg-light-primary-container dark:bg-dark-secondary-container flex items-center justify-between gap-gutter-sm text-left transition-colors duration-100'
+                            : 'w-full shrink-0 min-h-[44px] px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container dark:bg-dark-surface-container hover:border-light-primary dark:hover:border-dark-primary flex items-center justify-between gap-gutter-sm text-left transition-colors duration-100'
                         }
                       >
                         <div className="flex items-center gap-gutter-sm min-w-0">

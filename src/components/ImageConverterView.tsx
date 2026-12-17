@@ -37,8 +37,9 @@ const OUTPUT_FORMATS: Array<{
 ];
 
 const QUALITY_PRESETS = [
+  { value: 100, label: 'Asli 100%' },
   { value: 90, label: 'Tinggi 90%' },
-  { value: 80, label: 'Seimbang 80%' },
+  { value: 80, label: 'Ideal 80%' },
   { value: 65, label: 'Hemat 65%' },
 ];
 
@@ -629,7 +630,11 @@ export const ImageConverterView: React.FC<ImageConverterViewProps> = ({
                     Kualitas Kompresi
                   </span>
                   <span className="font-mono text-mono-sm text-light-primary dark:text-dark-primary tabular-nums">
-                    {outputFormat === 'png' ? 'Lossless (100%)' : `${quality}%`}
+                    {outputFormat === 'png'
+                      ? 'Lossless (100%)'
+                      : quality >= 100
+                        ? 'Tanpa Kompresi (100%)'
+                        : `${quality}%`}
                   </span>
                 </div>
 
@@ -648,10 +653,10 @@ export const ImageConverterView: React.FC<ImageConverterViewProps> = ({
                 <div className="flex items-center justify-between font-mono text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">
                   <span>10% (Kecil)</span>
                   <span>55%</span>
-                  <span>100% (Maks)</span>
+                  <span>100% (Tanpa Kompresi)</span>
                 </div>
 
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                   {QUALITY_PRESETS.map((preset) => {
                     const active = outputFormat !== 'png' && quality === preset.value;
                     return (
@@ -671,6 +676,14 @@ export const ImageConverterView: React.FC<ImageConverterViewProps> = ({
                     );
                   })}
                 </div>
+
+                <p className="font-body text-[12px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                  {outputFormat === 'png'
+                    ? 'Format PNG bersifat lossless — piksel asli terjaga 100% tanpa pengurangan kualitas.'
+                    : quality >= 100
+                      ? 'Mode 100% menjaga kualitas penuh tanpa kompresi lossy tambahan (pilih PNG jika butuh 100% lossless dari HEIC/HEIFZ).'
+                      : 'Pilih "Asli 100%" atau format PNG jika tidak ingin kualitas gambar dikompresi.'}
+                </p>
               </div>
 
               {/* Opsi Resize */}

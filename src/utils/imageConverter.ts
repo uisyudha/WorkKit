@@ -489,21 +489,34 @@ export async function convertImagesOffline(
         firstHeight = dims.height;
       }
 
+      const useLosslessPdf = options.quality >= 100;
       const canvas = await renderBlobToCanvas(src.decodedBlob, dims.width, dims.height, true);
       try {
-        const jpegDataUrl = canvas.toDataURL('image/jpeg', clampedQuality);
+        const imgDataUrl = useLosslessPdf
+          ? canvas.toDataURL('image/png')
+          : canvas.toDataURL('image/jpeg', clampedQuality);
+        const pdfImgType = useLosslessPdf ? 'PNG' : 'JPEG';
         const orientation = dims.width >= dims.height ? 'l' : 'p';
         if (!doc) {
           doc = new jsPDF({
             orientation,
             unit: 'px',
             format: [dims.width, dims.height],
-            compress: true,
+            compress: !useLosslessPdf,
           });
         } else {
           doc.addPage([dims.width, dims.height], orientation);
         }
-        doc.addImage(jpegDataUrl, 'JPEG', 0, 0, dims.width, dims.height, undefined, 'FAST');
+        doc.addImage(
+          imgDataUrl,
+          pdfImgType,
+          0,
+          0,
+          dims.width,
+          dims.height,
+          undefined,
+          useLosslessPdf ? 'NONE' : 'FAST'
+        );
       } finally {
         cleanupCanvas(canvas);
       }
@@ -553,56 +566,80 @@ export async function convertImagesOffline(
     );
 
     const dims = computeTargetDimensions(src.width, src.height, options);
-    const needsOpaque = options.format === 'jpg' || options.format === 'pdf';
-    const canvas = await renderBlobToCanvas(
-      src.decodedBlob,
-      dims.width,
-      dims.height,
-      needsOpaque
-    );
+    const { mimeType, ext } = getOutputMimeAndExt(options.format);
+    const srcFmtLower = src.originalFormat.toLowerCase();
+    const isSameFormat =
+      (options.format === 'jpg' && (srcFmtLower === 'jpg' || srcFmtLower === 'jpeg')) ||
+      (options.format === 'png' && srcFmtLower === 'png') ||
+      (options.format === 'webp' && srcFmtLower === 'webp');
 
-    try {
-      const { mimeType, ext } = getOutputMimeAndExt(options.format);
-      let outputBlob: Blob;
-      let resultPreviewUrl: string;
+    let outputBlob: Blob;
+    let resultPreviewUrl: string;
 
-      if (options.format === 'pdf') {
-        const jpegDataUrl = canvas.toDataURL('image/jpeg', clampedQuality);
-        const orientation = dims.width >= dims.height ? 'l' : 'p';
-        const doc = new jsPDF({
-          orientation,
-          unit: 'px',
-          format: [dims.width, dims.height],
-          compress: true,
-        });
-        doc.addImage(jpegDataUrl, 'JPEG', 0, 0, dims.width, dims.height, undefined, 'FAST');
-        outputBlob = doc.output('blob');
-        resultPreviewUrl = src.previewUrl;
-      } else {
-        const qualityArg = options.format === 'png' ? undefined : clampedQuality;
-        outputBlob = await canvasToBlobAsync(canvas, mimeType, qualityArg);
-        resultPreviewUrl = URL.createObjectURL(outputBlob);
+    if (!options.resizeEnabled && options.quality >= 100 && isSameFormat) {
+      // Pertahankan berkas asli 100% tanpa re-kompresi lossy saat format dan ukuran sama
+      outputBlob = src.file;
+      resultPreviewUrl = URL.createObjectURL(outputBlob);
+    } else {
+      const needsOpaque = options.format === 'jpg' || options.format === 'pdf';
+      const canvas = await renderBlobToCanvas(
+        src.decodedBlob,
+        dims.width,
+        dims.height,
+        needsOpaque
+      );
+
+      try {
+        if (options.format === 'pdf') {
+          const useLosslessPdf = options.quality >= 100;
+          const imgDataUrl = useLosslessPdf
+            ? canvas.toDataURL('image/png')
+            : canvas.toDataURL('image/jpeg', clampedQuality);
+          const orientation = dims.width >= dims.height ? 'l' : 'p';
+          const doc = new jsPDF({
+            orientation,
+            unit: 'px',
+            format: [dims.width, dims.height],
+            compress: !useLosslessPdf,
+          });
+          doc.addImage(
+            imgDataUrl,
+            useLosslessPdf ? 'PNG' : 'JPEG',
+            0,
+            0,
+            dims.width,
+            dims.height,
+            undefined,
+            useLosslessPdf ? 'NONE' : 'FAST'
+          );
+          outputBlob = doc.output('blob');
+          resultPreviewUrl = src.previewUrl;
+        } else {
+          const qualityArg = options.format === 'png' ? undefined : clampedQuality;
+          outputBlob = await canvasToBlobAsync(canvas, mimeType, qualityArg);
+          resultPreviewUrl = URL.createObjectURL(outputBlob);
+        }
+      } finally {
+        cleanupCanvas(canvas);
       }
-
-      results.push({
-        id: `out_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 6)}`,
-        sourceId: src.id,
-        sourceName: src.name,
-        sourceFormat: src.originalFormat,
-        sourceSizeBytes: src.originalSizeBytes,
-        outputFilename: `${stripFileExtension(src.name)}.${ext}`,
-        outputFormat: options.format,
-        mimeType,
-        outputSizeBytes: outputBlob.size,
-        width: dims.width,
-        height: dims.height,
-        pageCount: options.format === 'pdf' ? 1 : undefined,
-        blob: outputBlob,
-        previewUrl: resultPreviewUrl,
-      });
-    } finally {
-      cleanupCanvas(canvas);
     }
+
+    results.push({
+      id: `out_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 6)}`,
+      sourceId: src.id,
+      sourceName: src.name,
+      sourceFormat: src.originalFormat,
+      sourceSizeBytes: src.originalSizeBytes,
+      outputFilename: `${stripFileExtension(src.name)}.${ext}`,
+      outputFormat: options.format,
+      mimeType,
+      outputSizeBytes: outputBlob.size,
+      width: dims.width,
+      height: dims.height,
+      pageCount: options.format === 'pdf' ? 1 : undefined,
+      blob: outputBlob,
+      previewUrl: resultPreviewUrl,
+    });
 
     onProgress?.(
       Math.round(((i + 1) / sources.length) * 100),
