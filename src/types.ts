@@ -74,6 +74,9 @@ export interface BrowserTabItem {
   title: string;
   url: string;
   openerTabId?: string;
+  isPrivate?: boolean;
+  canGoBack?: boolean;
+  canGoForward?: boolean;
   history: string[];
   historyIndex: number;
   loading: boolean;
@@ -84,6 +87,75 @@ export interface BrowserTabItem {
   blockedRedirects: number;
   detectedMedia: SniffedMediaItem[];
   lastError?: string | null;
+}
+
+export type PopupHandlingMode = 'block-suspicious' | 'allow-trusted';
+export type PrivateSessionCleanupPolicy = 'session-domains' | 'strict-all-site-data';
+
+export interface BrowserProtectionSettings {
+  popupProtectionEnabled: boolean;
+  popupHandlingMode: PopupHandlingMode;
+  duplicateTabProtectionEnabled: boolean;
+  cloudflareCompatibilityEnabled: boolean;
+  cloudflareChallengeExceptionEnabled: boolean;
+  privateSessionPolicy: PrivateSessionCleanupPolicy;
+  diagnosticLoggingEnabled: boolean;
+}
+
+export type DiagnosticStatus = 'PASS' | 'WARNING' | 'BLOCKED' | 'ERROR' | 'UNKNOWN';
+
+export interface DiagnosticCheckItem {
+  id: string;
+  label: string;
+  status: DiagnosticStatus;
+  detail: string;
+}
+
+export interface DiagnosticLogEntry {
+  id: string;
+  category: 'Cloudflare' | 'Popup' | 'Privacy' | 'Navigation';
+  message: string;
+  level: 'info' | 'warning' | 'error';
+  timestamp: string;
+}
+
+export interface NativeBrowserDiagnosticsSnapshot {
+  platform: 'android-webview' | 'web';
+  webViewVersion: string;
+  userAgent: string;
+  userAgentConsistent: boolean;
+  javascriptEnabled: boolean;
+  domStorageEnabled: boolean;
+  cookiesEnabled: boolean;
+  thirdPartyCookiesEnabled: boolean;
+  adShieldEnabled: boolean;
+  popupProtectionEnabled: boolean;
+  duplicateTabProtectionEnabled: boolean;
+  cloudflareCompatibilityEnabled: boolean;
+  cloudflareChallengeExceptionEnabled: boolean;
+  cloudflareChallengeRequestsAllowed: number;
+  cloudflareChallengeRequestsBlocked: number;
+  cloudflareChallengePageDetected: boolean;
+  cloudflareLoopDetected: boolean;
+  cloudflareLastStatus: string;
+  popupBlockedCount: number;
+  duplicateTabBlockedCount: number;
+  activeTabId: string;
+  activeTabUrl: string;
+  activeTabPrivate: boolean;
+  canGoBack: boolean;
+  canGoForward: boolean;
+  activeRedirectHops: number;
+  privateTabsCount: number;
+  privateSessionActive: boolean;
+}
+
+export interface WebsiteCompatibilityReport {
+  generatedAt: string;
+  overallStatus: DiagnosticStatus;
+  checks: DiagnosticCheckItem[];
+  snapshot: NativeBrowserDiagnosticsSnapshot;
+  recentLogs: DiagnosticLogEntry[];
 }
 
 export interface BrowserHistoryEntry {

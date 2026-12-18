@@ -4,20 +4,31 @@ import {
   AppLogEntry,
   BrowserCookieSummaryItem,
   BrowserHistoryEntry,
+  BrowserProtectionSettings,
   BrowserTabItem,
+  DiagnosticStatus,
   SniffedMediaItem,
+  WebsiteCompatibilityReport,
   WorkKitSettings,
   YouTubePlayerSession,
   YouTubeQueueEntry,
 } from '../types';
 import {
   detectMediaKind,
+  evaluateUrlShield,
   extractYouTubeVideoId,
-  isAdOrTrackerUrl,
-  isExternalAppIntent,
+  isCloudflareChallengePage,
   isYouTubeUrl,
   normalizeBrowserInput,
 } from '../utils/adShield';
+import {
+  isDuplicateTab,
+  sharedPopupClassifier,
+} from '../utils/popupClassifier';
+import {
+  DEFAULT_BROWSER_PROTECTION_SETTINGS,
+  sharedWebsiteDiagnostics,
+} from '../utils/websiteCompatibilityDiagnostics';
 import { isNativeBridgeAvailable, WorkKitNative } from '../utils/nativeBridge';
 
 export interface SmartBrowserDownloadPayload {
@@ -79,6 +90,7 @@ const RESOLUTION_PRESETS = [
 
 const BROWSER_HISTORY_STORAGE_KEY = 'workkit_smart_browser_history_v1';
 const BROWSER_PRIVACY_STORAGE_KEY = 'workkit_smart_browser_privacy_v1';
+const BROWSER_PROTECTION_STORAGE_KEY = 'workkit_smart_browser_protection_v1';
 const MAX_HISTORY_ENTRIES = 150;
 
 function extractDomainLabel(rawUrl: string): string {
@@ -227,6 +239,68 @@ function loadPrivacyMode(): boolean {
   }
 }
 
+function loadProtectionSettings(): BrowserProtectionSettings {
+  if (typeof window === 'undefined') return DEFAULT_BROWSER_PROTECTION_SETTINGS;
+  try {
+    const raw = window.localStorage.getItem(BROWSER_PROTECTION_STORAGE_KEY);
+    if (!raw) return DEFAULT_BROWSER_PROTECTION_SETTINGS;
+    const parsed = JSON.parse(raw) as Partial<BrowserProtectionSettings>;
+    return {
+      popupProtectionEnabled:
+        typeof parsed.popupProtectionEnabled === 'boolean'
+          ? parsed.popupProtectionEnabled
+          : DEFAULT_BROWSER_PROTECTION_SETTINGS.popupProtectionEnabled,
+      popupHandlingMode:
+        parsed.popupHandlingMode === 'allow-trusted' ? 'allow-trusted' : 'block-suspicious',
+      duplicateTabProtectionEnabled:
+        typeof parsed.duplicateTabProtectionEnabled === 'boolean'
+          ? parsed.duplicateTabProtectionEnabled
+          : DEFAULT_BROWSER_PROTECTION_SETTINGS.duplicateTabProtectionEnabled,
+      cloudflareCompatibilityEnabled:
+        typeof parsed.cloudflareCompatibilityEnabled === 'boolean'
+          ? parsed.cloudflareCompatibilityEnabled
+          : DEFAULT_BROWSER_PROTECTION_SETTINGS.cloudflareCompatibilityEnabled,
+      cloudflareChallengeExceptionEnabled:
+        typeof parsed.cloudflareChallengeExceptionEnabled === 'boolean'
+          ? parsed.cloudflareChallengeExceptionEnabled
+          : DEFAULT_BROWSER_PROTECTION_SETTINGS.cloudflareChallengeExceptionEnabled,
+      privateSessionPolicy:
+        parsed.privateSessionPolicy === 'strict-all-site-data'
+          ? 'strict-all-site-data'
+          : 'session-domains',
+      diagnosticLoggingEnabled:
+        typeof parsed.diagnosticLoggingEnabled === 'boolean'
+          ? parsed.diagnosticLoggingEnabled
+          : DEFAULT_BROWSER_PROTECTION_SETTINGS.diagnosticLoggingEnabled,
+    };
+  } catch {
+    return DEFAULT_BROWSER_PROTECTION_SETTINGS;
+  }
+}
+
+function saveProtectionSettings(next: BrowserProtectionSettings): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(BROWSER_PROTECTION_STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function getDiagnosticStatusBadgeClass(status: DiagnosticStatus): string {
+  switch (status) {
+    case 'PASS':
+      return 'bg-emerald-600/15 text-emerald-700 dark:bg-emerald-400/20 dark:text-emerald-300';
+    case 'WARNING':
+      return 'bg-amber-600/15 text-amber-800 dark:bg-amber-400/20 dark:text-amber-300';
+    case 'BLOCKED':
+    case 'ERROR':
+      return 'bg-rose-600/15 text-rose-700 dark:bg-rose-400/20 dark:text-rose-300';
+    default:
+      return 'bg-zinc-500/15 text-zinc-700 dark:bg-zinc-400/20 dark:text-zinc-300';
+  }
+}
+
 export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
   onBack,
   settings,
@@ -271,6 +345,13 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
   const [privacyMode, setPrivacyMode] = useState<boolean>(loadPrivacyMode);
   const [historyEntries, setHistoryEntries] = useState<BrowserHistoryEntry[]>(loadBrowserHistory);
   const [historySheetOpen, setHistorySheetOpen] = useState(false);
+  const [diagnosticsSheetOpen, setDiagnosticsSheetOpen] = useState(false);
+  const [diagnosticsTab, setDiagnosticsTab] = useState<'settings' | 'report'>('settings');
+  const [protectionSettings, setProtectionSettings] = useState<BrowserProtectionSettings>(
+    loadProtectionSettings
+  );
+  const [compatibilityReport, setCompatibilityReport] = useState<WebsiteCompatibilityReport | null>(null);
+  const [diagnosticsLoading, setDiagnosticsLoading] = useState(false);
   const [historyTab, setHistoryTab] = useState<'history' | 'cookies'>('history');
   const [historySearch, setHistorySearch] = useState('');
   const [historySearchOpen, setHistorySearchOpen] = useState(false);
@@ -294,12 +375,21 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
   const webProgressTimerRef = useRef<number | null>(null);
   const privacyModeRef = useRef<boolean>(privacyMode);
   privacyModeRef.current = privacyMode;
+  const protectionSettingsRef = useRef<BrowserProtectionSettings>(protectionSettings);
+  protectionSettingsRef.current = protectionSettings;
   const activeTabIdRef = useRef<string>(activeTab?.id || '');
   activeTabIdRef.current = activeTab?.id || '';
   const tabsRef = useRef<BrowserTabItem[]>(tabs);
   tabsRef.current = tabs;
   const nativeAttachedRef = useRef(false);
-  const openNewTabRef = useRef<(url: string, openerTabId?: string) => void>(() => {});
+  const openNewTabRef = useRef<(url: string, openerTabId?: string, manual?: boolean) => void>(() => {});
+  const diagCountersRef = useRef({
+    popupBlockedCount: 0,
+    duplicateTabBlockedCount: 0,
+    cloudflareChallengeRequestsAllowed: 0,
+    cloudflareChallengeRequestsBlocked: 0,
+    cloudflareLoopDetected: false,
+  });
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -409,17 +499,35 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
     };
   }, [clearProgressTimers]);
 
-  const recordVisitedHistory = useCallback((rawUrl: string, rawTitle?: string) => {
-    if (privacyModeRef.current) return;
-    const cleanUrl = rawUrl.trim();
-    if (
-      !cleanUrl ||
-      cleanUrl === 'about:blank' ||
-      cleanUrl.startsWith('javascript:') ||
-      cleanUrl.startsWith('data:')
-    ) {
-      return;
-    }
+  const recordBrowserDiagLog = useCallback(
+    (
+      category: 'Cloudflare' | 'Popup' | 'Privacy' | 'Navigation',
+      message: string,
+      level: 'info' | 'warning' | 'error' = 'info',
+      isPrivateTab?: boolean
+    ) => {
+      sharedWebsiteDiagnostics.recordLog(category, message, {
+        level,
+        enabled: protectionSettingsRef.current.diagnosticLoggingEnabled,
+        isPrivateSession: isPrivateTab ?? privacyModeRef.current,
+      });
+    },
+    []
+  );
+
+  // Browsing History (permanent): strictly Normal Mode only. Never persists Private Mode URLs.
+  const recordVisitedHistory = useCallback(
+    (rawUrl: string, rawTitle?: string, tabIsPrivate?: boolean) => {
+      if (privacyModeRef.current || tabIsPrivate) return;
+      const cleanUrl = rawUrl.trim();
+      if (
+        !cleanUrl ||
+        cleanUrl === 'about:blank' ||
+        cleanUrl.startsWith('javascript:') ||
+        cleanUrl.startsWith('data:')
+      ) {
+        return;
+      }
     const domain = extractDomainLabel(cleanUrl);
     const title = (rawTitle || '').trim() || domain;
     const now = Date.now();
@@ -592,6 +700,62 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
     ]
   );
 
+  // Sync protection & compatibility configuration into native WebView
+  useEffect(() => {
+    if (!nativeAvailable) return;
+    void WorkKitNative.setEmbeddedBrowserConfig(protectionSettings).catch(() => {});
+  }, [nativeAvailable, protectionSettings]);
+
+  const refreshDiagnosticsReport = useCallback(async () => {
+    setDiagnosticsLoading(true);
+    const currentTab = tabsRef.current.find((t) => t.id === activeTabIdRef.current) ?? activeTab;
+    try {
+      if (nativeAvailable) {
+        const snap = await WorkKitNative.getBrowserDiagnostics({ tabId: currentTab?.id });
+        setCompatibilityReport(sharedWebsiteDiagnostics.buildReport(snap));
+      } else {
+        const snap = sharedWebsiteDiagnostics.evaluateWebEnvironmentSnapshot({
+          activeTabId: currentTab?.id || 'tab_home',
+          activeTabUrl: currentTab?.url || 'https://www.google.com',
+          activeTabPrivate: Boolean(currentTab?.isPrivate || privacyModeRef.current),
+          canGoBack: Boolean(currentTab && currentTab.historyIndex > 0),
+          canGoForward: Boolean(
+            currentTab && currentTab.historyIndex < currentTab.history.length - 1
+          ),
+          adShieldEnabled,
+          protectionSettings: protectionSettingsRef.current,
+          popupBlockedCount: diagCountersRef.current.popupBlockedCount,
+          duplicateTabBlockedCount: diagCountersRef.current.duplicateTabBlockedCount,
+          cloudflareChallengeRequestsAllowed:
+            diagCountersRef.current.cloudflareChallengeRequestsAllowed,
+          cloudflareChallengeRequestsBlocked:
+            diagCountersRef.current.cloudflareChallengeRequestsBlocked,
+          cloudflareLoopDetected: diagCountersRef.current.cloudflareLoopDetected,
+          privateTabsCount: tabsRef.current.filter((t) => t.isPrivate || privacyModeRef.current).length,
+        });
+        setCompatibilityReport(sharedWebsiteDiagnostics.buildReport(snap));
+      }
+    } catch {
+      // keep existing report if diagnostics call fails
+    } finally {
+      setDiagnosticsLoading(false);
+    }
+  }, [activeTab, adShieldEnabled, nativeAvailable]);
+
+  const updateProtectionSettings = useCallback(
+    (patch: Partial<BrowserProtectionSettings>) => {
+      setProtectionSettings((prev) => {
+        const next = { ...prev, ...patch };
+        saveProtectionSettings(next);
+        if (nativeAvailable) {
+          void WorkKitNative.setEmbeddedBrowserConfig(next).catch(() => {});
+        }
+        return next;
+      });
+    },
+    [nativeAvailable]
+  );
+
   // Measure viewport & attach/update real native Android WebView when running on APK
   const syncNativeViewport = useCallback(
     (visibleOverride?: boolean) => {
@@ -607,6 +771,7 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
               !downloadModalOpen &&
               !shieldSheetOpen &&
               !historySheetOpen &&
+              !diagnosticsSheetOpen &&
               !externalModalOpen &&
               !menuOpen);
 
@@ -624,6 +789,7 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
           height: rect.height,
           visible: shouldShow,
         });
+        void WorkKitNative.setEmbeddedBrowserConfig(protectionSettingsRef.current).catch(() => {});
       } else {
         void WorkKitNative.setEmbeddedBrowserVisible({
           visible: shouldShow,
@@ -638,6 +804,7 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
       activeTab,
       adShieldEnabled,
       desktopMode,
+      diagnosticsSheetOpen,
       downloadModalOpen,
       externalModalOpen,
       historySheetOpen,
@@ -678,6 +845,92 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
     };
   }, [nativeAvailable]);
 
+  const handlePopupRequest = useCallback(
+    (params: {
+      sourceTabId: string;
+      sourceUrl: string;
+      destinationUrl: string;
+      userGesture: boolean;
+      manualNewTab?: boolean;
+      redirectChain?: string[];
+    }) => {
+      const result = sharedPopupClassifier.classify({
+        sourceTabId: params.sourceTabId,
+        sourceUrl: params.sourceUrl,
+        destinationUrl: params.destinationUrl,
+        userGesture: params.userGesture,
+        manualNewTab: params.manualNewTab,
+        redirectChain: params.redirectChain,
+        openTabs: tabsRef.current,
+        adShieldEnabled,
+        popupProtectionEnabled: protectionSettingsRef.current.popupProtectionEnabled,
+        popupHandlingMode: protectionSettingsRef.current.popupHandlingMode,
+        duplicateTabProtectionEnabled:
+          protectionSettingsRef.current.duplicateTabProtectionEnabled,
+        cloudflareChallengeExceptionEnabled:
+          protectionSettingsRef.current.cloudflareChallengeExceptionEnabled,
+      });
+
+      const targetTab = tabsRef.current.find((t) => t.id === params.sourceTabId);
+      const isPrivateTab = Boolean(targetTab?.isPrivate || privacyModeRef.current);
+
+      if (result.decision === 'ALLOW') {
+        openNewTabRef.current(params.destinationUrl, params.sourceTabId, Boolean(params.manualNewTab));
+        return result;
+      }
+
+      if (result.decision === 'IGNORE') {
+        if (result.rule === 'duplicate-tab') {
+          diagCountersRef.current.duplicateTabBlockedCount += 1;
+          updateTab(params.sourceTabId, (t) => ({
+            ...t,
+            blockedPopups: t.blockedPopups + 1,
+          }));
+          recordBrowserDiagLog(
+            'Popup',
+            `Duplicate tab spawn ignored (${result.targetDomain || 'same-page'})`,
+            'info',
+            isPrivateTab
+          );
+        }
+        return result;
+      }
+
+      // Decision === 'BLOCK'
+      diagCountersRef.current.popupBlockedCount += 1;
+      if (result.rule === 'external-intent') {
+        updateTab(params.sourceTabId, (t) => ({
+          ...t,
+          blockedRedirects: t.blockedRedirects + 1,
+        }));
+      } else {
+        updateTab(params.sourceTabId, (t) => ({
+          ...t,
+          blockedPopups: t.blockedPopups + 1,
+        }));
+      }
+
+      recordBrowserDiagLog(
+        'Popup',
+        `Popup blocked [${result.rule}] target=${result.targetDomain || 'unknown'}`,
+        'warning',
+        isPrivateTab
+      );
+
+      if (!result.suppressToast && params.sourceTabId === activeTabIdRef.current) {
+        if (result.canUserOverride && params.destinationUrl) {
+          showToast('Tab lintas domain diblokir', params.destinationUrl);
+        } else if (result.rule === 'same-page-popup') {
+          showToast('Pop-up halaman identik dicegah');
+        } else {
+          showToast('1 pop-up iklan diblokir oleh AdShield');
+        }
+      }
+      return result;
+    },
+    [adShieldEnabled, recordBrowserDiagLog, showToast, updateTab]
+  );
+
   // Listen to native Android SmartBrowser, OS PiP & MediaSession events
   useEffect(() => {
     if (!nativeAvailable) return;
@@ -689,6 +942,8 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
       const targetTabId = ev.tabId || activeTabIdRef.current;
       if (!targetTabId) return;
       const isActiveTabEvent = targetTabId === activeTabIdRef.current;
+      const targetTab = tabsRef.current.find((t) => t.id === targetTabId);
+      const tabIsPrivate = Boolean(ev.isPrivate ?? targetTab?.isPrivate ?? privacyModeRef.current);
 
       if (ev.type === 'blocked_intent') {
         updateTab(targetTabId, (t) => ({
@@ -698,25 +953,45 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
         const msg = `1 upaya buka aplikasi eksternal (${ev.detail || 'app'}) diblokir`;
         if (isActiveTabEvent) showToast(msg);
         onAddLog('Smart Browser', msg, 'warning');
+        recordBrowserDiagLog('Popup', `External intent blocked (${ev.detail || 'app'})`, 'warning', tabIsPrivate);
       } else if (ev.type === 'blocked_ad') {
         updateTab(targetTabId, (t) => ({
           ...t,
           blockedAds: t.blockedAds + 1,
         }));
-      } else if (ev.type === 'blocked_popup') {
+      } else if (ev.type === 'blocked_duplicate') {
+        diagCountersRef.current.duplicateTabBlockedCount += 1;
         updateTab(targetTabId, (t) => ({
           ...t,
           blockedPopups: t.blockedPopups + 1,
         }));
-        if (isActiveTabEvent) {
+        if (isActiveTabEvent && !ev.suppressToast) {
+          showToast('Tab duplikat halaman yang sama dicegah');
+        }
+        recordBrowserDiagLog('Popup', `Duplicate tab blocked (${ev.rule || 'duplicate'})`, 'info', tabIsPrivate);
+      } else if (ev.type === 'blocked_popup') {
+        diagCountersRef.current.popupBlockedCount += 1;
+        updateTab(targetTabId, (t) => ({
+          ...t,
+          blockedPopups: t.blockedPopups + 1,
+        }));
+        if (isActiveTabEvent && !ev.suppressToast) {
           if (ev.canAllow && ev.url) {
             showToast('Tab lintas domain diblokir', ev.url);
           } else {
             showToast('1 pop-up iklan diblokir oleh AdShield');
           }
         }
+        recordBrowserDiagLog('Popup', `Native popup blocked (${ev.rule || 'popup'})`, 'warning', tabIsPrivate);
+      } else if (ev.type === 'diag_log' && ev.detail) {
+        recordBrowserDiagLog(
+          ev.category || 'Navigation',
+          ev.detail,
+          ev.level || 'info',
+          tabIsPrivate
+        );
       } else if (ev.type === 'open_new_tab' && ev.url) {
-        openNewTabRef.current(ev.url, targetTabId);
+        openNewTabRef.current(ev.url, targetTabId, false);
       } else if (ev.type === 'desktop_mode_changed') {
         setDesktopMode(Boolean(ev.desktopMode));
       } else if (ev.type === 'media_detected' && ev.url) {
@@ -733,13 +1008,14 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
             setAddressInput(ev.url);
           }
         }
-        if (ev.url) {
-          updateTab(targetTabId, (t) => ({
-            ...t,
-            url: ev.url || t.url,
-            loading: true,
-          }));
-        }
+        updateTab(targetTabId, (t) => ({
+          ...t,
+          url: ev.url || t.url,
+          isPrivate: tabIsPrivate,
+          canGoBack: typeof ev.canGoBack === 'boolean' ? ev.canGoBack : t.canGoBack,
+          canGoForward: typeof ev.canGoForward === 'boolean' ? ev.canGoForward : t.canGoForward,
+          loading: true,
+        }));
       } else if (ev.type === 'page_progress') {
         if (isActiveTabEvent && typeof ev.progress === 'number') {
           updateProgressBar(ev.progress);
@@ -760,11 +1036,15 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
             ...t,
             url: ev.url || t.url,
             title: ev.title || t.title,
+            isPrivate: tabIsPrivate,
+            canGoBack: typeof ev.canGoBack === 'boolean' ? ev.canGoBack : t.canGoBack,
+            canGoForward: typeof ev.canGoForward === 'boolean' ? ev.canGoForward : t.canGoForward,
             isYoutube: isYt && Boolean(ytId),
             youtubeVideoId: ytId,
             loading: false,
           }));
-          recordVisitedHistory(ev.url, ev.title);
+          // Persistent browsing history ONLY in Normal mode (never in Private Mode)
+          recordVisitedHistory(ev.url, ev.title, tabIsPrivate);
           if (isYt && ytId) {
             registerSniffedMedia(targetTabId, ev.url, 'video/mp4', ev.title || 'YouTube Video');
           }
@@ -794,6 +1074,7 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
     finishProgressBar,
     nativeAvailable,
     onAddLog,
+    recordBrowserDiagLog,
     recordVisitedHistory,
     registerSniffedMedia,
     showToast,
@@ -807,23 +1088,32 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
       const trimmed = rawInput.trim();
       if (!trimmed) return;
 
-      // 1. Check external app intent / deep links (intent://, shopee://, tokopedia://, lazada://, market://)
-      const intentCheck = isExternalAppIntent(trimmed);
-      if (intentCheck.blocked && adShieldEnabled) {
+      const cfExcept = protectionSettingsRef.current.cloudflareChallengeExceptionEnabled;
+      const shieldCheck = evaluateUrlShield(trimmed, {
+        adShieldEnabled,
+        cloudflareChallengeExceptionEnabled: cfExcept,
+      });
+
+      // 1. Check external app intent / deep links
+      if (shieldCheck.blocked && shieldCheck.reason === 'external-intent') {
         updateTab(activeTab.id, (t) => ({
           ...t,
           blockedRedirects: t.blockedRedirects + 1,
         }));
-        const msg = `1 upaya buka aplikasi eksternal (${intentCheck.scheme}://) diblokir`;
+        const msg = `1 upaya buka aplikasi eksternal (${shieldCheck.scheme || 'app'}://) diblokir`;
         showToast(msg);
         onAddLog('Smart Browser', msg, 'warning');
         return;
       }
 
       const normalized = normalizeBrowserInput(trimmed);
+      const navShield = evaluateUrlShield(normalized, {
+        adShieldEnabled,
+        cloudflareChallengeExceptionEnabled: cfExcept,
+      });
 
-      // 2. Check ad/tracker URL navigation
-      if (adShieldEnabled && isAdOrTrackerUrl(normalized)) {
+      // 2. Check ad/tracker URL navigation (honoring Cloudflare challenge resource exception)
+      if (navShield.blocked) {
         updateTab(activeTab.id, (t) => ({
           ...t,
           blockedAds: t.blockedAds + 1,
@@ -833,22 +1123,35 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
         return;
       }
 
+      if (navShield.reason === 'cloudflare-challenge-exception' || isCloudflareChallengePage(normalized)) {
+        diagCountersRef.current.cloudflareChallengeRequestsAllowed += 1;
+        recordBrowserDiagLog(
+          'Cloudflare',
+          'Navigasi halaman/resource verifikasi Cloudflare diizinkan',
+          'info',
+          Boolean(activeTab.isPrivate || privacyModeRef.current)
+        );
+      }
+
       const ytId = extractYouTubeVideoId(normalized);
       const isYt = isYouTubeUrl(normalized);
       const mediaKind = detectMediaKind(normalized);
 
       updateTab(activeTab.id, (t) => {
-        const recordTabHistory = pushHistory && !privacyModeRef.current;
-        const nextHistory = recordTabHistory
+        // Navigation History (Back/Forward stack) ALWAYS maintained in BOTH Normal & Private mode!
+        const nextHistory = pushHistory
           ? [...t.history.slice(0, t.historyIndex + 1), normalized]
           : t.history;
-        const nextIndex = recordTabHistory ? nextHistory.length - 1 : t.historyIndex;
+        const nextIndex = pushHistory ? nextHistory.length - 1 : t.historyIndex;
         return {
           ...t,
           url: normalized,
           title: isYt ? 'YouTube Ad-Free' : normalized.replace(/^https?:\/\//, '').split('/')[0],
+          isPrivate: Boolean(t.isPrivate || privacyModeRef.current),
           history: nextHistory,
           historyIndex: nextIndex,
+          canGoBack: nativeAvailable ? t.canGoBack : nextIndex > 0,
+          canGoForward: nativeAvailable ? t.canGoForward : nextIndex < nextHistory.length - 1,
           loading: nativeAvailable || (!isYt && mediaKind !== 'mp4' && mediaKind !== 'm3u8' && mediaKind !== 'webm'),
           isYoutube: isYt && Boolean(ytId),
           youtubeVideoId: ytId,
@@ -881,11 +1184,15 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
         onAddLog('Smart Browser', `YouTube Ad-Free mode active: ${ytId}`, 'info');
       } else if (mediaKind && mediaKind !== 'youtube') {
         registerSniffedMedia(activeTab.id, normalized);
-        recordVisitedHistory(normalized);
+        recordVisitedHistory(normalized, undefined, activeTab.isPrivate);
         finishProgressBar();
         onAddLog('Smart Browser', `Direct stream detected (${mediaKind.toUpperCase()}): ${normalized}`, 'success');
       } else {
-        onAddLog('Smart Browser', `Navigating to ${normalized}`, 'info');
+        onAddLog(
+          'Smart Browser',
+          privacyModeRef.current ? 'Navigating in private tab' : `Navigating to ${normalized}`,
+          'info'
+        );
       }
     },
     [
@@ -896,6 +1203,7 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
       loadYouTubeContext,
       nativeAvailable,
       onAddLog,
+      recordBrowserDiagLog,
       recordVisitedHistory,
       registerSniffedMedia,
       showToast,
@@ -951,6 +1259,7 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
           break;
         }
         case 'WB_BLOCKED_POPUP': {
+          diagCountersRef.current.popupBlockedCount += 1;
           updateTab(activeTab.id, (t) => ({
             ...t,
             blockedPopups: t.blockedPopups + 1,
@@ -960,12 +1269,18 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
           } else {
             showToast('1 pop-up / tab liar diblokir oleh AdShield');
           }
-          onAddLog('Smart Browser', `Popup blocked: ${payload.url || 'unknown'}`, 'info');
+          recordBrowserDiagLog('Popup', 'Web fallback blocked popup attempt', 'warning', activeTab.isPrivate);
           break;
         }
         case 'WB_OPEN_NEW_TAB': {
           if (payload.url) {
-            openNewTabRef.current(payload.url, activeTab.id);
+            handlePopupRequest({
+              sourceTabId: activeTab.id,
+              sourceUrl: activeTab.url,
+              destinationUrl: payload.url,
+              userGesture: true,
+              manualNewTab: false,
+            });
           }
           break;
         }
@@ -1000,7 +1315,7 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
             loading: false,
             blockedAds: t.blockedAds + (payload.blockedCount || 0),
           }));
-          recordVisitedHistory(activeTab.url, activeTab.title);
+          recordVisitedHistory(activeTab.url, activeTab.title, activeTab.isPrivate);
           finishProgressBar();
           break;
         }
@@ -1011,7 +1326,7 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
             loading: false,
             title: payload.title || t.title,
           }));
-          recordVisitedHistory(activeTab.url, resolvedTitle);
+          recordVisitedHistory(activeTab.url, resolvedTitle, activeTab.isPrivate);
           finishProgressBar();
           break;
         }
@@ -1029,9 +1344,11 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
   }, [
     activeTab,
     finishProgressBar,
+    handlePopupRequest,
     nativeAvailable,
     navigateTo,
     onAddLog,
+    recordBrowserDiagLog,
     recordVisitedHistory,
     registerSniffedMedia,
     showToast,
@@ -1039,23 +1356,38 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
   ]);
 
   const handleGoBackHistory = useCallback(() => {
-    if (nativeAvailable && nativeCanGoBack) {
-      void WorkKitNative.embeddedBrowserBack({ tabId: activeTab?.id });
+    const targetTab = tabsRef.current.find((t) => t.id === activeTabIdRef.current) ?? activeTab;
+    if (!targetTab) return;
+    if (nativeAvailable) {
+      void WorkKitNative.embeddedBrowserBack({ tabId: targetTab.id })
+        .then((res) => {
+          if (typeof res.canGoBack === 'boolean') setNativeCanGoBack(res.canGoBack);
+          if (typeof res.canGoForward === 'boolean') setNativeCanGoForward(res.canGoForward);
+          updateTab(targetTab.id, (t) => ({
+            ...t,
+            canGoBack: typeof res.canGoBack === 'boolean' ? res.canGoBack : t.canGoBack,
+            canGoForward: typeof res.canGoForward === 'boolean' ? res.canGoForward : t.canGoForward,
+          }));
+        })
+        .catch(() => {});
       return;
     }
-    if (!activeTab || activeTab.historyIndex <= 0) return;
-    const nextIdx = activeTab.historyIndex - 1;
-    const target = activeTab.history[nextIdx];
-    updateTab(activeTab.id, (t) => ({
+    if (targetTab.historyIndex <= 0) return;
+    const nextIdx = targetTab.historyIndex - 1;
+    const targetUrl = targetTab.history[nextIdx];
+    updateTab(targetTab.id, (t) => ({
       ...t,
       historyIndex: nextIdx,
+      canGoBack: nextIdx > 0,
+      canGoForward: nextIdx < t.history.length - 1,
     }));
-    navigateTo(target, false);
-  }, [activeTab, nativeAvailable, nativeCanGoBack, navigateTo, updateTab]);
+    navigateTo(targetUrl, false);
+  }, [activeTab, nativeAvailable, navigateTo, updateTab]);
 
   useEffect(() => {
     if (!registerBackHandler) return;
     registerBackHandler(async () => {
+      // Priority 1: Exit fullscreen video player
       if (nativeAvailable) {
         try {
           const fs = await WorkKitNative.exitEmbeddedFullscreen();
@@ -1077,6 +1409,11 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
         }
       }
 
+      // Priority 2: Close open modals / dialogs / sheets
+      if (diagnosticsSheetOpen) {
+        setDiagnosticsSheetOpen(false);
+        return true;
+      }
       if (downloadModalOpen) {
         setDownloadModalOpen(false);
         return true;
@@ -1104,6 +1441,17 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
         setMenuOpen(false);
         return true;
       }
+
+      // Priority 3: Blur focused address bar & close quick access overlay
+      if (
+        typeof document !== 'undefined' &&
+        urlInputRef.current &&
+        document.activeElement === urlInputRef.current
+      ) {
+        urlInputRef.current.blur();
+        setQuickAccessOpen(false);
+        return true;
+      }
       if (quickAccessOpen) {
         setQuickAccessOpen(false);
         return true;
@@ -1112,9 +1460,19 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
       const currentTab =
         tabsRef.current.find((t) => t.id === activeTabIdRef.current) ?? activeTab;
 
+      // Priority 4: WebView / tab Navigation Back (works in BOTH Normal & Private mode)
       if (nativeAvailable) {
         try {
           const res = await WorkKitNative.embeddedBrowserBack({ tabId: currentTab?.id });
+          if (typeof res.canGoBack === 'boolean') setNativeCanGoBack(res.canGoBack);
+          if (typeof res.canGoForward === 'boolean') setNativeCanGoForward(res.canGoForward);
+          if (currentTab) {
+            updateTab(currentTab.id, (t) => ({
+              ...t,
+              canGoBack: typeof res.canGoBack === 'boolean' ? res.canGoBack : t.canGoBack,
+              canGoForward: typeof res.canGoForward === 'boolean' ? res.canGoForward : t.canGoForward,
+            }));
+          }
           if (res.wentBack) {
             return true;
           }
@@ -1126,12 +1484,12 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
         return true;
       }
 
-      // If this tab was spawned from a link in a parent tab and is at its root page,
-      // close it and return cleanly to the parent tab instead of leaving Smart Browser.
+      // Priority 5: Switch back to parent/previous tab when spawned tab is at root
       if (currentTab?.openerTabId && tabsRef.current.length > 1) {
         const parentTab = tabsRef.current.find((t) => t.id === currentTab.openerTabId);
         if (parentTab) {
           const closingId = currentTab.id;
+          sharedPopupClassifier.resetTab(closingId);
           setTabs((prev) => prev.filter((t) => t.id !== closingId));
           setActiveTabId(parentTab.id);
           setAddressInput(parentTab.url);
@@ -1145,10 +1503,17 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
                 url: parentTab.url,
                 adShield: adShieldEnabled,
                 desktopMode,
-                privacyMode,
+                privacyMode: Boolean(parentTab.isPrivate ?? privacyMode),
               });
               setNativeCanGoBack(Boolean(sw.canGoBack));
               setNativeCanGoForward(Boolean(sw.canGoForward));
+              updateTab(parentTab.id, (t) => ({
+                ...t,
+                canGoBack: Boolean(sw.canGoBack),
+                canGoForward: Boolean(sw.canGoForward),
+                url: sw.currentUrl || t.url,
+                title: sw.currentTitle || t.title,
+              }));
               if (sw.currentUrl) {
                 setAddressInput(sw.currentUrl);
               }
@@ -1161,6 +1526,7 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
         }
       }
 
+      // Priority 6: Hand off to App-level exit / home flow
       return false;
     });
 
@@ -1172,6 +1538,7 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
     adShieldEnabled,
     clearProgressTimers,
     desktopMode,
+    diagnosticsSheetOpen,
     downloadModalOpen,
     handleGoBackHistory,
     historySearchOpen,
@@ -1186,21 +1553,36 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
     setTabs,
     shieldSheetOpen,
     tabsOpen,
+    updateTab,
   ]);
 
   const handleGoForwardHistory = () => {
-    if (nativeAvailable && nativeCanGoForward) {
-      void WorkKitNative.embeddedBrowserForward({ tabId: activeTab?.id });
+    const targetTab = tabsRef.current.find((t) => t.id === activeTabIdRef.current) ?? activeTab;
+    if (!targetTab) return;
+    if (nativeAvailable) {
+      void WorkKitNative.embeddedBrowserForward({ tabId: targetTab.id })
+        .then((res) => {
+          if (typeof res.canGoBack === 'boolean') setNativeCanGoBack(res.canGoBack);
+          if (typeof res.canGoForward === 'boolean') setNativeCanGoForward(res.canGoForward);
+          updateTab(targetTab.id, (t) => ({
+            ...t,
+            canGoBack: typeof res.canGoBack === 'boolean' ? res.canGoBack : t.canGoBack,
+            canGoForward: typeof res.canGoForward === 'boolean' ? res.canGoForward : t.canGoForward,
+          }));
+        })
+        .catch(() => {});
       return;
     }
-    if (!activeTab || activeTab.historyIndex >= activeTab.history.length - 1) return;
-    const nextIdx = activeTab.historyIndex + 1;
-    const target = activeTab.history[nextIdx];
-    updateTab(activeTab.id, (t) => ({
+    if (targetTab.historyIndex >= targetTab.history.length - 1) return;
+    const nextIdx = targetTab.historyIndex + 1;
+    const targetUrl = targetTab.history[nextIdx];
+    updateTab(targetTab.id, (t) => ({
       ...t,
       historyIndex: nextIdx,
+      canGoBack: nextIdx > 0,
+      canGoForward: nextIdx < t.history.length - 1,
     }));
-    navigateTo(target, false);
+    navigateTo(targetUrl, false);
   };
 
   const handleRefresh = () => {
@@ -1367,27 +1749,59 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
         // ignore storage errors
       }
     }
-    if (!next) {
+
+    if (next) {
+      // Entering Private Mode: keep current tab's active page while marking tabs private,
+      // keeping navigation Back/Forward stack functional while permanently halting Browsing History writes.
       setTabs((prev) =>
         prev.map((t) => ({
           ...t,
-          history: [t.url],
-          historyIndex: 0,
+          isPrivate: true,
         }))
       );
-    }
-    if (nativeAvailable && nativeAttachedRef.current) {
-      try {
-        await WorkKitNative.setEmbeddedPrivacyMode({ privacyMode: next });
-      } catch {
-        // ignore native toggle error
+      if (nativeAvailable && nativeAttachedRef.current) {
+        try {
+          await WorkKitNative.setEmbeddedPrivacyMode({ privacyMode: true });
+        } catch {
+          // ignore native toggle error
+        }
       }
+      recordBrowserDiagLog('Privacy', 'Private session started (navigation stack preserved, permanent history paused)', 'info', true);
+    } else {
+      // Leaving Private Mode: perform session cleanup for private session cookies/storage/cache
+      const privateTabIds = tabsRef.current.filter((t) => t.isPrivate).map((t) => t.id);
+      setTabs((prev) =>
+        prev.map((t) => ({
+          ...t,
+          isPrivate: false,
+          history: [t.url],
+          historyIndex: 0,
+          canGoBack: false,
+          canGoForward: false,
+        }))
+      );
+      setNativeCanGoBack(false);
+      setNativeCanGoForward(false);
+      if (nativeAvailable && nativeAttachedRef.current) {
+        try {
+          await WorkKitNative.closePrivateSession({
+            tabIds: privateTabIds,
+            strictAllSiteData:
+              protectionSettingsRef.current.privateSessionPolicy === 'strict-all-site-data',
+          });
+          await WorkKitNative.setEmbeddedPrivacyMode({ privacyMode: false });
+        } catch {
+          // ignore native session cleanup error
+        }
+      }
+      recordBrowserDiagLog('Privacy', 'Private session closed and session site data cleared', 'info', false);
     }
+
     const msg = next
-      ? 'Mode Privasi aktif — riwayat & cookie tidak disimpan'
-      : 'Mode Privasi dimatikan';
+      ? 'Mode Privasi aktif — riwayat permanen mati, Back/Forward tab tetap aktif'
+      : 'Mode Privasi dimatikan — data sesi privat dibersihkan';
     showToast(msg);
-    onAddLog('Smart Browser', msg, next ? 'warning' : 'info');
+    onAddLog('Smart Browser', next ? 'Private mode enabled' : 'Private mode ended & cleaned', next ? 'warning' : 'info');
   };
 
   const handleSwitchTab = (tab: BrowserTabItem) => {
@@ -1403,35 +1817,56 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
         url: tab.url,
         adShield: adShieldEnabled,
         desktopMode,
-        privacyMode,
+        privacyMode: Boolean(tab.isPrivate ?? privacyMode),
       })
         .then((res) => {
           setNativeCanGoBack(Boolean(res.canGoBack));
           setNativeCanGoForward(Boolean(res.canGoForward));
+          updateTab(tab.id, (t) => ({
+            ...t,
+            canGoBack: Boolean(res.canGoBack),
+            canGoForward: Boolean(res.canGoForward),
+            url: res.currentUrl || t.url,
+            title: res.currentTitle || t.title,
+          }));
           if (res.currentUrl && res.currentUrl !== tab.url) {
             setAddressInput(res.currentUrl);
-            updateTab(tab.id, (t) => ({
-              ...t,
-              url: res.currentUrl || t.url,
-              title: res.currentTitle || t.title,
-            }));
           }
         })
         .catch(() => {});
+    } else {
+      setNativeCanGoBack(tab.historyIndex > 0);
+      setNativeCanGoForward(tab.historyIndex < tab.history.length - 1);
     }
   };
 
   const handleNewTab = useCallback(
-    (initialUrl = 'https://www.google.com', openerTabId?: string) => {
+    (initialUrl = 'https://www.google.com', openerTabId?: string, manualNewTab = true) => {
+      const normalizedUrl = normalizeBrowserInput(initialUrl);
+      // Duplicate tab check ONLY for non-manual / programmatic new-tab requests
+      if (
+        !manualNewTab &&
+        protectionSettingsRef.current.duplicateTabProtectionEnabled &&
+        isDuplicateTab(normalizedUrl, tabsRef.current, openerTabId, false)
+      ) {
+        diagCountersRef.current.duplicateTabBlockedCount += 1;
+        recordBrowserDiagLog('Popup', 'Prevented duplicate tab creation', 'info', privacyModeRef.current);
+        return;
+      }
+
       const newId = `tab_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
-      const ytId = extractYouTubeVideoId(initialUrl);
+      const ytId = extractYouTubeVideoId(normalizedUrl);
+      const isPrivateTab = privacyModeRef.current;
       const nextTab: BrowserTabItem = {
         id: newId,
         openerTabId,
-        title: ytId ? 'YouTube Ad-Free' : initialUrl.replace(/^https?:\/\//, '').split('/')[0] || 'New Tab',
-        url: initialUrl,
-        history: [initialUrl],
+        title: ytId ? 'YouTube Ad-Free' : normalizedUrl.replace(/^https?:\/\//, '').split('/')[0] || 'New Tab',
+        url: normalizedUrl,
+        isPrivate: isPrivateTab,
+        history: [normalizedUrl],
         historyIndex: 0,
+        canGoBack: false,
+        canGoForward: false,
         loading: nativeAvailable,
         isYoutube: Boolean(ytId),
         youtubeVideoId: ytId,
@@ -1442,8 +1877,8 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
           ? [
               {
                 id: `yt_${ytId}`,
-                url: initialUrl,
-                pageUrl: initialUrl,
+                url: normalizedUrl,
+                pageUrl: normalizedUrl,
                 title: 'YouTube Video',
                 mimeType: 'video/mp4',
                 kind: 'youtube',
@@ -1455,7 +1890,7 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
       };
       setTabs((prev) => [...prev, nextTab]);
       setActiveTabId(newId);
-      setAddressInput(initialUrl);
+      setAddressInput(normalizedUrl);
       setNativeCanGoBack(false);
       setNativeCanGoForward(false);
       setTabsOpen(false);
@@ -1463,13 +1898,13 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
       if (nativeAvailable && nativeAttachedRef.current) {
         void WorkKitNative.switchEmbeddedTab({
           tabId: newId,
-          url: initialUrl,
+          url: normalizedUrl,
           adShield: adShieldEnabled,
           desktopMode,
-          privacyMode,
+          privacyMode: isPrivateTab,
         });
       } else if (ytId) {
-        void loadYouTubeContext(newId, initialUrl, ytId);
+        void loadYouTubeContext(newId, normalizedUrl, ytId);
       }
     },
     [
@@ -1478,7 +1913,7 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
       desktopMode,
       loadYouTubeContext,
       nativeAvailable,
-      privacyMode,
+      recordBrowserDiagLog,
       setActiveTabId,
       setTabs,
     ]
@@ -1507,6 +1942,7 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
         remaining.find((t) => t.id === closingTab.openerTabId)) ||
       remaining[0];
 
+    sharedPopupClassifier.resetTab(tabId);
     setTabs(remaining);
     if (activeTabIdRef.current === tabId && nextActive) {
       setActiveTabId(nextActive.id);
@@ -1520,17 +1956,36 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
           url: nextActive.url,
           adShield: adShieldEnabled,
           desktopMode,
-          privacyMode,
+          privacyMode: Boolean(nextActive.isPrivate ?? privacyMode),
         })
           .then((res) => {
             setNativeCanGoBack(Boolean(res.canGoBack));
             setNativeCanGoForward(Boolean(res.canGoForward));
+            updateTab(nextActive.id, (t) => ({
+              ...t,
+              canGoBack: Boolean(res.canGoBack),
+              canGoForward: Boolean(res.canGoForward),
+            }));
           })
           .catch(() => {});
+      } else {
+        setNativeCanGoBack(nextActive.historyIndex > 0);
+        setNativeCanGoForward(nextActive.historyIndex < nextActive.history.length - 1);
       }
     }
     if (nativeAvailable && nativeAttachedRef.current) {
       void WorkKitNative.closeEmbeddedTab({ tabId });
+      // If closing the last private tab in strict mode or ending private session cleanly
+      if (closingTab?.isPrivate && !remaining.some((t) => t.isPrivate)) {
+        void WorkKitNative.closePrivateSession({
+          tabIds: [tabId],
+          strictAllSiteData:
+            protectionSettingsRef.current.privateSessionPolicy === 'strict-all-site-data',
+        });
+      }
+    }
+    if (closingTab?.isPrivate) {
+      recordBrowserDiagLog('Privacy', 'Closed private tab & cleared tab navigation stack', 'info', true);
     }
   };
 
@@ -1619,10 +2074,12 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
     youtubeSession.mode === 'inline';
 
   const canBack = nativeAvailable
-    ? nativeCanGoBack || Boolean(activeTab && activeTab.historyIndex > 0)
+    ? Boolean(activeTab?.canGoBack) || nativeCanGoBack || Boolean(activeTab && activeTab.historyIndex > 0)
     : Boolean(activeTab && activeTab.historyIndex > 0);
   const canForward = nativeAvailable
-    ? nativeCanGoForward || Boolean(activeTab && activeTab.historyIndex < activeTab.history.length - 1)
+    ? Boolean(activeTab?.canGoForward) ||
+      nativeCanGoForward ||
+      Boolean(activeTab && activeTab.historyIndex < activeTab.history.length - 1)
     : Boolean(activeTab && activeTab.historyIndex < activeTab.history.length - 1);
 
   const filteredHistoryEntries = useMemo(() => {
@@ -2007,6 +2464,28 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
                       </span>
                     </button>
 
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        setDiagnosticsTab('settings');
+                        setDiagnosticsSheetOpen(true);
+                        void refreshDiagnosticsReport();
+                      }}
+                      className="w-full min-h-[46px] px-4 flex items-center justify-between gap-2 text-left text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition-colors"
+                    >
+                      <span className="flex items-center gap-3.5">
+                        <span className="material-symbols-outlined text-[20px] text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0" aria-hidden="true">
+                          tune
+                        </span>
+                        <span className="font-body text-[15px]">Diagnostik &amp; Pengaturan</span>
+                      </span>
+                      <span className="font-label text-[12px] text-light-primary dark:text-dark-primary">
+                        WebView
+                      </span>
+                    </button>
+
                     {((nativeAvailable && (nativeMediaPlaying || activeTab?.isYoutube)) ||
                       activeTab?.isYoutube) && (
                       <button
@@ -2084,7 +2563,7 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
                 visibility_off
               </span>
               <span className="font-body text-[12px] truncate">
-                Mode Privasi aktif · Riwayat &amp; cookie tidak disimpan
+                Mode Privasi aktif · Riwayat permanen mati, navigasi Back/Forward tetap aktif
               </span>
             </div>
             <button
@@ -2161,6 +2640,7 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
               !downloadModalOpen &&
               !shieldSheetOpen &&
               !historySheetOpen &&
+              !diagnosticsSheetOpen &&
               !externalModalOpen &&
               !menuOpen && (
                 <div className="text-center px-6 py-8 text-light-on-surface-variant dark:text-dark-on-surface-variant select-none">
@@ -2453,7 +2933,7 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
                 const target = toastActionUrl;
                 setToastMsg(null);
                 setToastActionUrl(null);
-                handleNewTab(target, activeTab?.id);
+                handleNewTab(target, activeTab?.id, true);
               }}
               className="px-2 py-0.5 rounded-full bg-light-primary text-light-on-primary font-label text-[11px] shrink-0"
             >
@@ -2569,6 +3049,20 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
                 }`}
               >
                 {adShieldEnabled ? 'Nonaktifkan Perisai Sementara' : 'Aktifkan Perisai Kembali'}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setShieldSheetOpen(false);
+                  setDiagnosticsTab('report');
+                  setDiagnosticsSheetOpen(true);
+                  void refreshDiagnosticsReport();
+                }}
+                className="w-full min-h-[44px] rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface font-label text-label-sm inline-flex items-center justify-center gap-1.5"
+              >
+                <span className="material-symbols-outlined text-[16px]">troubleshoot</span>
+                <span>Diagnostik Kompatibilitas &amp; Cloudflare</span>
               </button>
 
               <button
@@ -3176,6 +3670,403 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
                 <span className="material-symbols-outlined text-[18px]">downloading</span>
                 <span>Kirim ke Download Manager</span>
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Browser Protection Settings & Website Compatibility Diagnostics Modal */}
+      {diagnosticsSheetOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="diagnostics-sheet-title"
+          className="fixed inset-0 z-50 bg-light-surface dark:bg-dark-surface flex flex-col pt-safe pb-safe"
+        >
+          <div className="w-full max-w-[720px] mx-auto flex-1 min-h-0 flex flex-col">
+            <div className="h-14 px-2 sm:px-4 flex items-center justify-between gap-2 border-b border-light-outline-variant/80 dark:border-dark-outline-variant/80 shrink-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="material-symbols-outlined text-[22px] text-light-primary dark:text-dark-primary shrink-0">
+                  tune
+                </span>
+                <h2
+                  id="diagnostics-sheet-title"
+                  className="font-headline text-[19px] font-normal tracking-tight text-light-on-surface dark:text-dark-on-surface truncate"
+                >
+                  Diagnostik &amp; Pengaturan Browser
+                </h2>
+              </div>
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => void refreshDiagnosticsReport()}
+                  aria-label="Segarkan diagnostik"
+                  className="w-11 h-11 rounded-full inline-flex items-center justify-center text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container"
+                >
+                  <span className={`material-symbols-outlined text-[20px] ${diagnosticsLoading ? 'animate-spin' : ''}`}>
+                    refresh
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDiagnosticsSheetOpen(false)}
+                  aria-label="Tutup diagnostik"
+                  className="w-11 h-11 rounded-full inline-flex items-center justify-center text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container"
+                >
+                  <span className="material-symbols-outlined text-[22px]">close</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="px-4 py-2 border-b border-light-outline-variant/60 dark:border-dark-outline-variant/60 flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setDiagnosticsTab('settings')}
+                className={`min-h-[38px] px-4 rounded-full font-label text-label-md transition-colors ${
+                  diagnosticsTab === 'settings'
+                    ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary'
+                    : 'bg-light-surface-container dark:bg-dark-surface-container text-light-on-surface-variant dark:text-dark-on-surface-variant'
+                }`}
+              >
+                Pengaturan Proteksi
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setDiagnosticsTab('report');
+                  void refreshDiagnosticsReport();
+                }}
+                className={`min-h-[38px] px-4 rounded-full font-label text-label-md transition-colors ${
+                  diagnosticsTab === 'report'
+                    ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary'
+                    : 'bg-light-surface-container dark:bg-dark-surface-container text-light-on-surface-variant dark:text-dark-on-surface-variant'
+                }`}
+              >
+                Diagnostik Situs
+              </button>
+            </div>
+
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 pb-8 flex flex-col gap-3">
+              {diagnosticsTab === 'settings' ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateProtectionSettings({
+                        popupProtectionEnabled: !protectionSettings.popupProtectionEnabled,
+                      })
+                    }
+                    className="p-3.5 rounded-xl bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant/80 dark:border-dark-outline-variant/80 flex items-center justify-between gap-3 text-left"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="font-title text-[14px] font-medium text-light-on-surface dark:text-dark-on-surface">
+                        Perlindungan Pop-up &amp; Click-Hijack
+                      </p>
+                      <p className="font-body text-[12px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                        Memblokir pop-up tanpa interaksi, domain iklan, &amp; skrip redirect pemutar video.
+                      </p>
+                    </div>
+                    <span
+                      className={`px-2.5 py-1 rounded-full font-label text-[11px] shrink-0 ${
+                        protectionSettings.popupProtectionEnabled
+                          ? 'bg-emerald-600/15 text-emerald-700 dark:bg-emerald-400/20 dark:text-emerald-300'
+                          : 'bg-zinc-500/15 text-zinc-700 dark:text-zinc-300'
+                      }`}
+                    >
+                      {protectionSettings.popupProtectionEnabled ? 'Aktif' : 'Mati'}
+                    </span>
+                  </button>
+
+                  <div className="p-3.5 rounded-xl bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant/80 dark:border-dark-outline-variant/80 flex flex-col gap-2">
+                    <p className="font-title text-[14px] font-medium text-light-on-surface dark:text-dark-on-surface">
+                      Mode Penanganan Pop-up
+                    </p>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => updateProtectionSettings({ popupHandlingMode: 'block-suspicious' })}
+                        className={`min-h-[42px] px-3 rounded-lg border font-label text-[12px] transition-colors ${
+                          protectionSettings.popupHandlingMode === 'block-suspicious'
+                            ? 'border-light-primary dark:border-dark-primary bg-light-primary-container/50 dark:bg-dark-secondary-container/60 text-light-on-surface dark:text-dark-on-surface'
+                            : 'border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant'
+                        }`}
+                      >
+                        Blokir Mencurigakan
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => updateProtectionSettings({ popupHandlingMode: 'allow-trusted' })}
+                        className={`min-h-[42px] px-3 rounded-lg border font-label text-[12px] transition-colors ${
+                          protectionSettings.popupHandlingMode === 'allow-trusted'
+                            ? 'border-light-primary dark:border-dark-primary bg-light-primary-container/50 dark:bg-dark-secondary-container/60 text-light-on-surface dark:text-dark-on-surface'
+                            : 'border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant'
+                        }`}
+                      >
+                        Izinkan Lintas Terpercaya
+                      </button>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateProtectionSettings({
+                        duplicateTabProtectionEnabled: !protectionSettings.duplicateTabProtectionEnabled,
+                      })
+                    }
+                    className="p-3.5 rounded-xl bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant/80 dark:border-dark-outline-variant/80 flex items-center justify-between gap-3 text-left"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="font-title text-[14px] font-medium text-light-on-surface dark:text-dark-on-surface">
+                        Cegah Tab Duplikat Otomatis
+                      </p>
+                      <p className="font-body text-[12px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                        Mencegah situs membuka tab baru berisi URL yang sudah terbuka (kecuali tombol Tab Baru manual).
+                      </p>
+                    </div>
+                    <span
+                      className={`px-2.5 py-1 rounded-full font-label text-[11px] shrink-0 ${
+                        protectionSettings.duplicateTabProtectionEnabled
+                          ? 'bg-emerald-600/15 text-emerald-700 dark:bg-emerald-400/20 dark:text-emerald-300'
+                          : 'bg-zinc-500/15 text-zinc-700 dark:text-zinc-300'
+                      }`}
+                    >
+                      {protectionSettings.duplicateTabProtectionEnabled ? 'Aktif' : 'Mati'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateProtectionSettings({
+                        cloudflareCompatibilityEnabled: !protectionSettings.cloudflareCompatibilityEnabled,
+                      })
+                    }
+                    className="p-3.5 rounded-xl bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant/80 dark:border-dark-outline-variant/80 flex items-center justify-between gap-3 text-left"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="font-title text-[14px] font-medium text-light-on-surface dark:text-dark-on-surface">
+                        Kompatibilitas Verifikasi Cloudflare
+                      </p>
+                      <p className="font-body text-[12px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                        Menjaga cookie sesi, third-party cookie Turnstile, &amp; storage aktif agar verifikasi tidak berulang.
+                      </p>
+                    </div>
+                    <span
+                      className={`px-2.5 py-1 rounded-full font-label text-[11px] shrink-0 ${
+                        protectionSettings.cloudflareCompatibilityEnabled
+                          ? 'bg-emerald-600/15 text-emerald-700 dark:bg-emerald-400/20 dark:text-emerald-300'
+                          : 'bg-zinc-500/15 text-zinc-700 dark:text-zinc-300'
+                      }`}
+                    >
+                      {protectionSettings.cloudflareCompatibilityEnabled ? 'Aktif' : 'Mati'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateProtectionSettings({
+                        cloudflareChallengeExceptionEnabled:
+                          !protectionSettings.cloudflareChallengeExceptionEnabled,
+                      })
+                    }
+                    className="p-3.5 rounded-xl bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant/80 dark:border-dark-outline-variant/80 flex items-center justify-between gap-3 text-left"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="font-title text-[14px] font-medium text-light-on-surface dark:text-dark-on-surface">
+                        Pengecualian Resource Challenge
+                      </p>
+                      <p className="font-body text-[12px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                        Mengizinkan challenges.cloudflare.com &amp; /cdn-cgi/challenge-platform/* saat AdShield menyala.
+                      </p>
+                    </div>
+                    <span
+                      className={`px-2.5 py-1 rounded-full font-label text-[11px] shrink-0 ${
+                        protectionSettings.cloudflareChallengeExceptionEnabled
+                          ? 'bg-emerald-600/15 text-emerald-700 dark:bg-emerald-400/20 dark:text-emerald-300'
+                          : 'bg-zinc-500/15 text-zinc-700 dark:text-zinc-300'
+                      }`}
+                    >
+                      {protectionSettings.cloudflareChallengeExceptionEnabled ? 'Aktif' : 'Mati'}
+                    </span>
+                  </button>
+
+                  <div className="p-3.5 rounded-xl bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant/80 dark:border-dark-outline-variant/80 flex flex-col gap-2">
+                    <p className="font-title text-[14px] font-medium text-light-on-surface dark:text-dark-on-surface">
+                      Kebijakan Pembersihan Sesi Privasi
+                    </p>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => updateProtectionSettings({ privateSessionPolicy: 'session-domains' })}
+                        className={`min-h-[42px] px-3 rounded-lg border font-label text-[12px] transition-colors ${
+                          protectionSettings.privateSessionPolicy === 'session-domains'
+                            ? 'border-light-primary dark:border-dark-primary bg-light-primary-container/50 dark:bg-dark-secondary-container/60 text-light-on-surface dark:text-dark-on-surface'
+                            : 'border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant'
+                        }`}
+                      >
+                        Domain Sesi Privat
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateProtectionSettings({ privateSessionPolicy: 'strict-all-site-data' })
+                        }
+                        className={`min-h-[42px] px-3 rounded-lg border font-label text-[12px] transition-colors ${
+                          protectionSettings.privateSessionPolicy === 'strict-all-site-data'
+                            ? 'border-light-primary dark:border-dark-primary bg-light-primary-container/50 dark:bg-dark-secondary-container/60 text-light-on-surface dark:text-dark-on-surface'
+                            : 'border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant'
+                        }`}
+                      >
+                        Bersihkan Ketat Semua
+                      </button>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateProtectionSettings({
+                        diagnosticLoggingEnabled: !protectionSettings.diagnosticLoggingEnabled,
+                      })
+                    }
+                    className="p-3.5 rounded-xl bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant/80 dark:border-dark-outline-variant/80 flex items-center justify-between gap-3 text-left"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="font-title text-[14px] font-medium text-light-on-surface dark:text-dark-on-surface">
+                        Log Diagnostik Terproteksi
+                      </p>
+                      <p className="font-body text-[12px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                        Mencatat event Cloudflare/Popup tanpa menyimpan cookie, token, maupun URL Mode Privasi.
+                      </p>
+                    </div>
+                    <span
+                      className={`px-2.5 py-1 rounded-full font-label text-[11px] shrink-0 ${
+                        protectionSettings.diagnosticLoggingEnabled
+                          ? 'bg-emerald-600/15 text-emerald-700 dark:bg-emerald-400/20 dark:text-emerald-300'
+                          : 'bg-zinc-500/15 text-zinc-700 dark:text-zinc-300'
+                      }`}
+                    >
+                      {protectionSettings.diagnosticLoggingEnabled ? 'Aktif' : 'Mati'}
+                    </span>
+                  </button>
+                </>
+              ) : (
+                <>
+                  {compatibilityReport ? (
+                    <>
+                      <div className="p-3.5 rounded-xl bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant/80 dark:border-dark-outline-variant/80 flex items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <p className="font-title text-[14px] font-medium text-light-on-surface dark:text-dark-on-surface">
+                            Status Kompatibilitas Keseluruhan
+                          </p>
+                          <p className="font-mono text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">
+                            {compatibilityReport.snapshot.webViewVersion} · {compatibilityReport.snapshot.activeTabUrl}
+                          </p>
+                        </div>
+                        <span
+                          className={`px-2.5 py-1 rounded-full font-label text-[11px] font-semibold shrink-0 ${getDiagnosticStatusBadgeClass(
+                            compatibilityReport.overallStatus
+                          )}`}
+                        >
+                          {compatibilityReport.overallStatus}
+                        </span>
+                      </div>
+
+                      <div className="flex flex-col gap-2">
+                        {compatibilityReport.checks.map((chk) => (
+                          <div
+                            key={chk.id}
+                            className="p-3 rounded-xl bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant/80 dark:border-dark-outline-variant/80 flex items-start justify-between gap-3"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <p className="font-title text-[13px] font-medium text-light-on-surface dark:text-dark-on-surface">
+                                {chk.label}
+                              </p>
+                              <p className="font-body text-[12px] text-light-on-surface-variant dark:text-dark-on-surface-variant break-words">
+                                {chk.detail}
+                              </p>
+                            </div>
+                            <span
+                              className={`px-2 py-0.5 rounded-full font-label text-[10px] font-semibold shrink-0 ${getDiagnosticStatusBadgeClass(
+                                chk.status
+                              )}`}
+                            >
+                              {chk.status}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+
+                      <div className="pt-2 flex flex-col gap-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <h3 className="font-title text-[13px] font-medium text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                            Log Diagnostik Terbaru ({compatibilityReport.recentLogs.length})
+                          </h3>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                sharedWebsiteDiagnostics.clearLogs();
+                                void refreshDiagnosticsReport();
+                              }}
+                              className="font-label text-[12px] text-light-error dark:text-dark-error hover:underline"
+                            >
+                              Bersihkan Log
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                try {
+                                  void navigator.clipboard?.writeText(
+                                    JSON.stringify(compatibilityReport, null, 2)
+                                  );
+                                  showToast('Laporan diagnostik tersalin (cookie & URL privat disensor)');
+                                } catch {
+                                  showToast('Clipboard tidak tersedia');
+                                }
+                              }}
+                              className="font-label text-[12px] text-light-primary dark:text-dark-primary hover:underline"
+                            >
+                              Salin Laporan
+                            </button>
+                          </div>
+                        </div>
+
+                        {compatibilityReport.recentLogs.length === 0 ? (
+                          <div className="p-4 rounded-xl bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant/60 dark:border-dark-outline-variant/60 text-center font-body text-[12px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                            Belum ada log diagnostik tercatat.
+                          </div>
+                        ) : (
+                          <div className="flex flex-col gap-1.5">
+                            {compatibilityReport.recentLogs.slice(0, 20).map((entry) => (
+                              <div
+                                key={entry.id}
+                                className="px-3 py-2 rounded-lg bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant/60 dark:border-dark-outline-variant/60 font-mono text-[11px] flex items-start gap-2"
+                              >
+                                <span className="text-light-primary dark:text-dark-primary shrink-0">
+                                  [{entry.category}]
+                                </span>
+                                <span className="flex-1 min-w-0 break-words text-light-on-surface dark:text-dark-on-surface">
+                                  {entry.message}
+                                </span>
+                                <span className="text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0 tabular-nums">
+                                  {entry.timestamp}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </>
+                  ) : (
+                    <div className="py-12 text-center font-body text-[13px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                      Memuat laporan diagnostik...
+                    </div>
+                  )}
+                </>
+              )}
             </div>
           </div>
         </div>

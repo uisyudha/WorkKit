@@ -1288,13 +1288,14 @@ public class WorkKitNativePlugin extends Plugin {
             desktopMode,
             privacyMode,
             createEmbeddedEventSink(),
-            (canGoBack, canGoForward, currentUrl, currentTitle) -> {
+            (canGoBack, canGoForward, currentUrl, currentTitle, isPrivate) -> {
                 JSObject ret = new JSObject();
                 ret.put("ok", true);
                 ret.put("canGoBack", canGoBack);
                 ret.put("canGoForward", canGoForward);
                 ret.put("currentUrl", currentUrl != null ? currentUrl : "");
                 ret.put("currentTitle", currentTitle != null ? currentTitle : "");
+                ret.put("isPrivate", isPrivate);
                 call.resolve(ret);
             }
         );
@@ -1308,6 +1309,33 @@ public class WorkKitNativePlugin extends Plugin {
         }
         JSObject ret = new JSObject();
         ret.put("ok", true);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void closePrivateSession(PluginCall call) {
+        List<String> tabIds = new ArrayList<>();
+        JSArray arr = call.getArray("tabIds");
+        if (arr != null) {
+            for (int i = 0; i < arr.length(); i++) {
+                try {
+                    String id = arr.getString(i);
+                    if (id != null && !id.trim().isEmpty()) {
+                        tabIds.add(id.trim());
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        boolean strictAll = Boolean.TRUE.equals(call.getBoolean("strictAllSiteData", false));
+        int cleared = WorkKitSmartBrowser.closePrivateSession(
+            getContext().getApplicationContext(),
+            tabIds,
+            strictAll
+        );
+        JSObject ret = new JSObject();
+        ret.put("ok", true);
+        ret.put("clearedDomains", cleared);
         call.resolve(ret);
     }
 
@@ -1350,6 +1378,8 @@ public class WorkKitNativePlugin extends Plugin {
             JSObject ret = new JSObject();
             ret.put("ok", true);
             ret.put("wentBack", false);
+            ret.put("canGoBack", false);
+            ret.put("canGoForward", false);
             call.resolve(ret);
             return;
         }
@@ -1358,17 +1388,34 @@ public class WorkKitNativePlugin extends Plugin {
             JSObject ret = new JSObject();
             ret.put("ok", true);
             ret.put("wentBack", wentBack);
+            ret.put("canGoBack", WorkKitSmartBrowser.canGoBackEmbeddedNow(tabId));
+            ret.put("canGoForward", WorkKitSmartBrowser.canGoForwardEmbeddedNow(tabId));
             call.resolve(ret);
         });
     }
 
     @PluginMethod
     public void embeddedBrowserForward(PluginCall call) {
-        String tabId = call.getString("tabId", "");
-        WorkKitSmartBrowser.goForwardEmbedded(tabId);
-        JSObject ret = new JSObject();
-        ret.put("ok", true);
-        call.resolve(ret);
+        final String tabId = call.getString("tabId", "");
+        Activity act = getActivity();
+        if (act == null || act.isFinishing()) {
+            JSObject ret = new JSObject();
+            ret.put("ok", true);
+            ret.put("wentForward", false);
+            ret.put("canGoBack", false);
+            ret.put("canGoForward", false);
+            call.resolve(ret);
+            return;
+        }
+        act.runOnUiThread(() -> {
+            boolean wentForward = WorkKitSmartBrowser.goForwardEmbeddedNow(tabId);
+            JSObject ret = new JSObject();
+            ret.put("ok", true);
+            ret.put("wentForward", wentForward);
+            ret.put("canGoBack", WorkKitSmartBrowser.canGoBackEmbeddedNow(tabId));
+            ret.put("canGoForward", WorkKitSmartBrowser.canGoForwardEmbeddedNow(tabId));
+            call.resolve(ret);
+        });
     }
 
     @PluginMethod
@@ -1420,6 +1467,43 @@ public class WorkKitNativePlugin extends Plugin {
         ret.put("ok", true);
         ret.put("privacyMode", privacyMode);
         call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void setEmbeddedBrowserConfig(PluginCall call) {
+        boolean popupProtection = Boolean.TRUE.equals(call.getBoolean("popupProtectionEnabled", true));
+        String popupMode = call.getString("popupHandlingMode", "block-suspicious");
+        boolean duplicateTab = Boolean.TRUE.equals(call.getBoolean("duplicateTabProtectionEnabled", true));
+        boolean cfCompat = Boolean.TRUE.equals(call.getBoolean("cloudflareCompatibilityEnabled", true));
+        boolean cfException = Boolean.TRUE.equals(call.getBoolean("cloudflareChallengeExceptionEnabled", true));
+        String privPolicy = call.getString("privateSessionPolicy", "session-domains");
+        boolean diagLogging = Boolean.TRUE.equals(call.getBoolean("diagnosticLoggingEnabled", true));
+        WorkKitSmartBrowser.setEmbeddedBrowserConfig(
+            popupProtection,
+            popupMode,
+            duplicateTab,
+            cfCompat,
+            cfException,
+            privPolicy,
+            diagLogging
+        );
+        JSObject ret = new JSObject();
+        ret.put("ok", true);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void getBrowserDiagnostics(PluginCall call) {
+        final String tabId = call.getString("tabId", "");
+        Activity act = getActivity();
+        if (act == null || act.isFinishing()) {
+            call.resolve(WorkKitSmartBrowser.getBrowserDiagnostics(getContext().getApplicationContext(), tabId));
+            return;
+        }
+        act.runOnUiThread(() -> {
+            JSObject diag = WorkKitSmartBrowser.getBrowserDiagnostics(getContext().getApplicationContext(), tabId);
+            call.resolve(diag);
+        });
     }
 
     @PluginMethod

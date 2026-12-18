@@ -154,6 +154,7 @@ export interface WorkKitNativePlugin {
         | 'blocked_intent'
         | 'blocked_ad'
         | 'blocked_popup'
+        | 'blocked_duplicate'
         | 'media_detected'
         | 'page_started'
         | 'page_progress'
@@ -161,7 +162,8 @@ export interface WorkKitNativePlugin {
         | 'media_state'
         | 'open_new_tab'
         | 'desktop_mode_changed'
-        | 'fullscreen_changed';
+        | 'fullscreen_changed'
+        | 'diag_log';
       tabId?: string;
       detail?: string;
       url?: string;
@@ -175,6 +177,11 @@ export interface WorkKitNativePlugin {
       canAllow?: boolean;
       desktopMode?: boolean;
       inFullscreen?: boolean;
+      isPrivate?: boolean;
+      rule?: string;
+      suppressToast?: boolean;
+      category?: 'Cloudflare' | 'Popup' | 'Privacy' | 'Navigation';
+      level?: 'info' | 'warning' | 'error';
     }) => void
   ): Promise<PluginListenerHandle>;
   addListener(
@@ -217,12 +224,27 @@ export interface WorkKitNativePlugin {
     canGoForward?: boolean;
     currentUrl?: string;
     currentTitle?: string;
+    isPrivate?: boolean;
   }>;
   closeEmbeddedTab(options: { tabId: string }): Promise<{ ok: boolean }>;
+  closePrivateSession(options?: {
+    tabIds?: string[];
+    strictAllSiteData?: boolean;
+  }): Promise<{ ok: boolean; clearedDomains?: number }>;
   navigateEmbeddedBrowser(options: { url: string; tabId?: string }): Promise<{ ok: boolean }>;
   exitEmbeddedFullscreen(): Promise<{ exited: boolean }>;
-  embeddedBrowserBack(options?: { tabId?: string }): Promise<{ ok: boolean; wentBack?: boolean }>;
-  embeddedBrowserForward(options?: { tabId?: string }): Promise<{ ok: boolean }>;
+  embeddedBrowserBack(options?: { tabId?: string }): Promise<{
+    ok: boolean;
+    wentBack?: boolean;
+    canGoBack?: boolean;
+    canGoForward?: boolean;
+  }>;
+  embeddedBrowserForward(options?: { tabId?: string }): Promise<{
+    ok: boolean;
+    wentForward?: boolean;
+    canGoBack?: boolean;
+    canGoForward?: boolean;
+  }>;
   embeddedBrowserReload(options?: { tabId?: string }): Promise<{ ok: boolean }>;
   setEmbeddedBrowserVisible(options: {
     visible: boolean;
@@ -234,6 +256,45 @@ export interface WorkKitNativePlugin {
   setEmbeddedBrowserAdShield(options: { adShield: boolean }): Promise<{ ok: boolean }>;
   setEmbeddedDesktopMode(options: { desktopMode: boolean; manual?: boolean }): Promise<{ ok: boolean }>;
   setEmbeddedPrivacyMode(options: { privacyMode: boolean }): Promise<{ ok: boolean; privacyMode: boolean }>;
+  setEmbeddedBrowserConfig(options: {
+    popupProtectionEnabled?: boolean;
+    popupHandlingMode?: 'block-suspicious' | 'allow-trusted';
+    duplicateTabProtectionEnabled?: boolean;
+    cloudflareCompatibilityEnabled?: boolean;
+    cloudflareChallengeExceptionEnabled?: boolean;
+    privateSessionPolicy?: 'session-domains' | 'strict-all-site-data';
+    diagnosticLoggingEnabled?: boolean;
+  }): Promise<{ ok: boolean }>;
+  getBrowserDiagnostics(options?: { tabId?: string }): Promise<{
+    platform: 'android-webview';
+    webViewVersion: string;
+    userAgent: string;
+    userAgentConsistent: boolean;
+    javascriptEnabled: boolean;
+    domStorageEnabled: boolean;
+    cookiesEnabled: boolean;
+    thirdPartyCookiesEnabled: boolean;
+    adShieldEnabled: boolean;
+    popupProtectionEnabled: boolean;
+    duplicateTabProtectionEnabled: boolean;
+    cloudflareCompatibilityEnabled: boolean;
+    cloudflareChallengeExceptionEnabled: boolean;
+    cloudflareChallengeRequestsAllowed: number;
+    cloudflareChallengeRequestsBlocked: number;
+    cloudflareChallengePageDetected: boolean;
+    cloudflareLoopDetected: boolean;
+    cloudflareLastStatus: string;
+    popupBlockedCount: number;
+    duplicateTabBlockedCount: number;
+    activeTabId: string;
+    activeTabUrl: string;
+    activeTabPrivate: boolean;
+    canGoBack: boolean;
+    canGoForward: boolean;
+    activeRedirectHops: number;
+    privateTabsCount: number;
+    privateSessionActive: boolean;
+  }>;
   getBrowserCookies(options: { urls?: string[] }): Promise<{
     hasCookies: boolean;
     domains: BrowserCookieSummaryItem[];

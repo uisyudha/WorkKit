@@ -125,6 +125,89 @@ const SECOND_LEVEL_SUFFIXES = new Set([
   'com.my',
 ]);
 
+export const CLOUDFLARE_CHALLENGE_HOSTS = [
+  'challenges.cloudflare.com',
+];
+
+export const CLOUDFLARE_CHALLENGE_PATH_PREFIXES = [
+  '/cdn-cgi/challenge-platform/',
+  '/cdn-cgi/scripts/',
+  '/cdn-cgi/images/trace/',
+  '/turnstile/',
+];
+
+export function isCloudflareChallengeResource(rawUrl: string): boolean {
+  if (!rawUrl) return false;
+  try {
+    const u = new URL(rawUrl);
+    const host = u.hostname.toLowerCase();
+    const path = u.pathname.toLowerCase();
+    if (CLOUDFLARE_CHALLENGE_HOSTS.some((cfHost) => host === cfHost || host.endsWith(`.${cfHost}`))) {
+      return true;
+    }
+    if (CLOUDFLARE_CHALLENGE_PATH_PREFIXES.some((prefix) => path.startsWith(prefix) || path.includes(prefix))) {
+      return true;
+    }
+    if (
+      u.searchParams.has('__cf_chl_rt_tk') ||
+      u.searchParams.has('__cf_chl_tk') ||
+      u.searchParams.has('__cf_chl_f_tk') ||
+      u.searchParams.has('__cf_chl_jschl_tk__')
+    ) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+export function isCloudflareChallengePage(rawUrl: string): boolean {
+  if (!rawUrl) return false;
+  try {
+    const u = new URL(rawUrl);
+    const host = u.hostname.toLowerCase();
+    const path = u.pathname.toLowerCase();
+    if (host === 'challenges.cloudflare.com' || host.endsWith('.challenges.cloudflare.com')) {
+      return true;
+    }
+    if (path.startsWith('/cdn-cgi/challenge-platform/')) {
+      return true;
+    }
+    return (
+      u.searchParams.has('__cf_chl_rt_tk') ||
+      u.searchParams.has('__cf_chl_tk') ||
+      u.searchParams.has('__cf_chl_f_tk') ||
+      u.searchParams.has('__cf_chl_jschl_tk__')
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function isOAuthOrAuthUrl(rawUrl: string): boolean {
+  if (!rawUrl) return false;
+  try {
+    const u = new URL(rawUrl);
+    const host = u.hostname.toLowerCase();
+    const path = u.pathname.toLowerCase();
+    if (
+      host === 'accounts.google.com' ||
+      host === 'appleid.apple.com' ||
+      host === 'login.microsoftonline.com' ||
+      host === 'login.live.com' ||
+      host === 'auth0.com' ||
+      host.endsWith('.auth0.com') ||
+      host === 'challenges.cloudflare.com'
+    ) {
+      return true;
+    }
+    return /(\/oauth|\/authorize|\/sso|\/signin|\/login\/oauth|\/auth\/callback)/i.test(path);
+  } catch {
+    return false;
+  }
+}
+
 export function getRegistrableDomain(rawUrl: string): string {
   try {
     const host = new URL(rawUrl).hostname.toLowerCase().replace(/^www\./, '');
@@ -150,30 +233,72 @@ export function isSameSiteOrTrusted(baseUrl: string, targetUrl: string): boolean
       h === 'accounts.google.com' ||
       h === 'www.google.com' ||
       h === 'youtube.com' ||
-      h.endsWith('.youtube.com')
+      h.endsWith('.youtube.com') ||
+      h === 'challenges.cloudflare.com'
     );
   } catch {
     return false;
   }
 }
 
-export function isAdOrTrackerUrl(rawUrl: string): boolean {
+export interface UrlShieldEvaluation {
+  blocked: boolean;
+  reason: 'allowed' | 'cloudflare-challenge-exception' | 'ad-domain' | 'ad-path' | 'external-intent';
+  scheme?: string;
+}
+
+export function evaluateUrlShield(
+  rawUrl: string,
+  options: {
+    adShieldEnabled?: boolean;
+    cloudflareChallengeExceptionEnabled?: boolean;
+  } = {}
+): UrlShieldEvaluation {
+  const adShieldEnabled = options.adShieldEnabled ?? true;
+  const cfException = options.cloudflareChallengeExceptionEnabled ?? true;
+
+  const intentCheck = isExternalAppIntent(rawUrl);
+  if (intentCheck.blocked && adShieldEnabled) {
+    return { blocked: true, reason: 'external-intent', scheme: intentCheck.scheme };
+  }
+
+  if (cfException && isCloudflareChallengeResource(rawUrl)) {
+    return { blocked: false, reason: 'cloudflare-challenge-exception' };
+  }
+
+  if (!adShieldEnabled) {
+    return { blocked: false, reason: 'allowed' };
+  }
+
   try {
     const u = new URL(rawUrl);
     const host = u.hostname.toLowerCase();
     const full = `${u.pathname}${u.search}`.toLowerCase();
-    if (
-      host.endsWith('googlevideo.com') &&
-      /[?&](oad=|adformat=)/i.test(full)
-    ) {
-      return true;
+    if (host.endsWith('googlevideo.com') && /[?&](oad=|adformat=)/i.test(full)) {
+      return { blocked: true, reason: 'ad-domain' };
     }
-    if (AD_DOMAIN_PATTERNS.some((re) => re.test(host))) return true;
-    if (AD_PATH_PATTERNS.some((re) => re.test(full))) return true;
-    return false;
+    if (AD_DOMAIN_PATTERNS.some((re) => re.test(host))) {
+      return { blocked: true, reason: 'ad-domain' };
+    }
+    if (AD_PATH_PATTERNS.some((re) => re.test(full))) {
+      return { blocked: true, reason: 'ad-path' };
+    }
   } catch {
-    return false;
+    return { blocked: false, reason: 'allowed' };
   }
+
+  return { blocked: false, reason: 'allowed' };
+}
+
+export function isAdOrTrackerUrl(
+  rawUrl: string,
+  cloudflareChallengeExceptionEnabled = true
+): boolean {
+  const evalRes = evaluateUrlShield(rawUrl, {
+    adShieldEnabled: true,
+    cloudflareChallengeExceptionEnabled,
+  });
+  return evalRes.blocked && (evalRes.reason === 'ad-domain' || evalRes.reason === 'ad-path');
 }
 
 export function isExternalAppIntent(rawUrl: string): { blocked: boolean; scheme: string } {
