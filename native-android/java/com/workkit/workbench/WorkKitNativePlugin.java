@@ -1489,15 +1489,15 @@ public class WorkKitNativePlugin extends Plugin {
             privPolicy,
             diagLogging
         );
-        if (call.hasOption("adBlockingEnabled")
-            || call.hasOption("trackerBlockingEnabled")
-            || call.hasOption("strictTrackingProtection")
-            || call.hasOption("cosmeticFilteringEnabled")
-            || call.hasOption("smartScoringEnabled")
-            || call.hasOption("adSpyglassProtectionEnabled")
-            || call.hasOption("notificationPromptGuardEnabled")
-            || call.hasOption("redirectProtectionLevel")
-            || call.hasOption("adBlockDiagnosticMode")) {
+        if (hasCallOption(call, "adBlockingEnabled")
+            || hasCallOption(call, "trackerBlockingEnabled")
+            || hasCallOption(call, "strictTrackingProtection")
+            || hasCallOption(call, "cosmeticFilteringEnabled")
+            || hasCallOption(call, "smartScoringEnabled")
+            || hasCallOption(call, "adSpyglassProtectionEnabled")
+            || hasCallOption(call, "notificationPromptGuardEnabled")
+            || hasCallOption(call, "redirectProtectionLevel")
+            || hasCallOption(call, "adBlockDiagnosticMode")) {
             WorkKitSmartBrowser.setAdBlockAdvancedConfig(
                 Boolean.TRUE.equals(call.getBoolean("adBlockingEnabled", true)),
                 Boolean.TRUE.equals(call.getBoolean("trackerBlockingEnabled", true)),
@@ -1513,6 +1513,14 @@ public class WorkKitNativePlugin extends Plugin {
         JSObject ret = new JSObject();
         ret.put("ok", true);
         call.resolve(ret);
+    }
+
+    private static boolean hasCallOption(PluginCall call, String key) {
+        if (call == null || key == null) {
+            return false;
+        }
+        JSObject data = call.getData();
+        return data != null && data.has(key) && !data.isNull(key);
     }
 
     private static List<String> parseJsonStringArray(String rawJson) {
