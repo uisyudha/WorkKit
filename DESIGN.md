@@ -1,7 +1,7 @@
 # Design System & UI/UX Specification
 **Proyek:** WorkKit / WorkBench
 **Filosofi Desain:** WorkKit Tactical Utility (Clean, High-Contrast, Mobile-First Precision)
-**Terakhir Diperbarui:** 2026-12-16
+**Terakhir Diperbarui:** 2026-12-18
 
 ---
 
@@ -54,9 +54,9 @@ Aplikasi ini menggunakan sistem desain **WorkBench** berbasis referensi Google S
 * Kartu input dan opsi `rounded-md` dengan kontrol satu baris (`MP4`/`Audio`, `H.265`/`H.264`, filter `Download Manager`) dan target sentuh `≥ 44px`.
 * Tombol aksi utama (`48px`) disematkan lengket (`sticky bottom-0`) pada layar ponsel; **`EditorView`** menyediakan kontrol transport/undo/redo `44×44px`, filmstrip `no-scrollbar`, serta bilah bawah mobile (`Add Clips | From Files | Export Video`) sambil mempertahankan tata letak desktop penuh.
 
-### C. Smart Browser & AdShield Sheet (`SmartBrowserView`)
-* **Header Ringkas:** `TopBar` dengan tombol status AdShield (`#shield-sheet-btn` pil `rounded-full`), address bar `44px` (`Buka`), dan strip chip horizontal `no-scrollbar` (`BOOKMARKS`, `Desktop`/`Mobile`, `PiP`).
-* **Navigasi Bawah & Bottom Sheet:** Bilah navigasi bawah sticky 5 kolom (Back, Forward, Reload, Tab Switcher badge, Shield quick button) serta **AdShield Bottom Sheet** (statistik pemblokiran, toggle AdShield ON/OFF, dan uji blokir redirect eksternal) yang tersinkron dengan `syncNativeViewport`.
+### C. Smart Browser, AdShield Sheet & Filter Manager (`SmartBrowserView`)
+* **Omnibox Gaya Chrome & Progress Bar:** Bilah atas ringkas (`h-[54px]`) dengan tombol Back, Omnibox *pill* (`rounded-full`) berisi tombol Perisai/Privasi (`#shield-sheet-btn` dengan badge total blokir), input URL + overlay pintasan cepat (Google, YouTube, YouTube Music), tombol refresh, ikon penghitung tab kotak `[N]`, menu 3 titik (`⋮`), dan bilah progres linear `0%–100%` tanpa pergeseran layout.
+* **Navigasi Bawah, Long-Press Menu & Bottom Sheets:** Bilah kontrol bawah 5 tombol (`Back`, `Forward`, `Video Sniffer`, `History`, `Home`), **Tab Grid Switcher** layar penuh (termasuk toggle Mode Privasi beraksen gelap), **Menu Konteks Tekan-Tahan Tautan** bergaya Chrome, **AdShield Bottom Sheet** (4 kartu statistik: Permintaan Diblokir [Iklan/Tracker], Elemen Disembunyikan, Pop-up Dicegah, Redirect Dicegah + toggle cepat allowlist per situs), serta modal **Diagnostik & Pengaturan Browser** 3 tab (**`Proteksi Web | Filter & AdBlock | Diagnostik Situs`**) lengkap dengan manajer 5 daftar filter, pengelola allowlist, log diagnostik terprivasi, dan dialog konfirmasi reset — seluruh overlay tersinkron dengan `syncNativeViewport`.
 
 ### D. Pola Layar Healthcare API Explorer (`HealthApiView`, `SatuSehatExplorer`, `BpjsVclaimExplorer`)
 * **Responsif Mobile-to-Desktop:** Menggunakan lebar `max-w-[480px]` pada ponsel dengan kontrol segmen 4 tab (**`Params | Headers | Body | Response`**) dan tombol Send lengket (`48px`) di bawah, lalu meluas hingga `1180px` pada layar desktop (`lg:grid-cols-12`) dengan Panel Request di kiri dan Response Viewer di kanan.

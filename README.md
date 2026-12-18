@@ -7,9 +7,10 @@ WorkKit (ditampilkan sebagai **WorkBench** di antarmuka aplikasi) adalah aplikas
 1. **VideoGrab** — Inspeksi tautan media, pemilihan resolusi/format (`MP4` / `MP3`), antrean unduhan paralel, dan dukungan ekstraksi on-device (`yt-dlp` via Chaquopy pada Android APK).
 2. **Video Compressor** — Kompresi video lokal dengan pilihan resolusi (`Original`, `720p`, `480p`, `360p`), preset target ukuran berbasis durasi (`Balanced ~50%`, `Small ~33%`, `Max ~20%`, `Custom MB`), pilihan codec `H.265 (HEVC)` / `H.264`, serta estimasi ukuran output.
 3. **Video Editor** — Timeline horizontal multi-klip terpadu untuk melakukan trim per klip (dengan *Precision Frame Scrubber*), duplikasi segmen, pengurutan ulang, kontrol resolusi (`Original` tertinggi / preset / `Custom`), target ukuran/bitrate, dan export MP4.
-4. **Smart Browser** — Peramban pintar tersemat (`WorkKitSmartBrowser` WebView di Android) dengan **AdShield** & bottom sheet diagnostik, strip chip pintasan (`BOOKMARKS`, `Desktop`/`Mobile`, `PiP`), pemutaran audio latar belakang, dan **Video Sniffer** yang terhubung langsung ke Download Manager.
+4. **Smart Browser** — Peramban pintar tersemat (`WorkKitSmartBrowser` WebView di Android) bergaya Google Chrome dengan **Multi-Layer AdShield** (`@ghostery/adblocker`, EasyList/EasyPrivacy/AdGuard/Peter Lowe, `RedirectGuard`, *Smart Scoring*, per-site allowlist, & *Cosmetic/MutationObserver Shield*), **Menu Tautan Tekan-Tahan**, **Mode Privasi** (dengan Back/Forward tab tetap aktif), pemutaran audio latar belakang & PiP, dan **Video Sniffer** yang terhubung ke Download Manager.
 5. **Download Manager** — Manajer unduhan multi-thread HTTP Range (`IndexedDB` pause/resume), dukungan Magnet URI & file `.torrent`, serta antrean terpadu dengan VideoGrab dan Smart Browser.
-6. **SATUSEHAT & BPJS API Explorer** — Eksplorasi penuh **193 endpoint SATUSEHAT FHIR R4** (35 resource/grup) dari Postman Collection resmi, **87 endpoint BPJS Kesehatan VClaim (FKRTL)** dalam 8 modul dengan auto-signature `HMAC-SHA256` & dekripsi `AES-256-CBC + LZString`, serta **Custom Endpoint**.
+6. **Image Converter** — Konversi & kompresi gambar batch 100% offline (`JPG`, `PNG`, `WEBP`, `PDF` multi-halaman via `jsPDF`) termasuk dukungan **HEIC/HEIF/HEIFZ** (`heic-to`), kontrol kualitas `10%–100%`, resize rasio aspek, dan penyimpanan native Android.
+7. **SATUSEHAT & BPJS API Explorer** — Eksplorasi penuh **193 endpoint SATUSEHAT FHIR R4** (35 resource/grup) dari Postman Collection resmi, **87 endpoint BPJS Kesehatan VClaim (FKRTL)** dalam 8 modul dengan auto-signature `HMAC-SHA256` & dekripsi `AES-256-CBC + LZString`, serta **Custom Endpoint**.
 
 ## Antarmuka & Fitur Unggulan
 
@@ -31,16 +32,19 @@ Workflow `.github/workflows/build-apk.yml` membangun APK secara otomatis dengan:
 ## Struktur Proyek
 
 ```text
-├── server.ts                          # Express server + Vite middleware + /api/videograb/*, /api/downloads/* & /api/health/* proxy
+├── server.ts                          # Express server + Vite middleware + /api/videograb/*, /api/downloads/*, /api/browser/* & /api/health/* proxy
 ├── PRD.md / DESIGN.md / CHANGELOG.md  # Dokumentasi produk, sistem desain Stitch, dan riwayat perubahan
+├── tests/
+│   └── adblock-engine.test.ts         # 15 skenario uji otomatis Multi-Layer Smart Ad Filtering Engine
+├── native-android/java/com/workkit/   # Native Android plugin, Chromium WebView AdShield & ForegroundService
 ├── src/
 │   ├── App.tsx                        # Root state, navigasi history/back/swipe, manajemen tema & log
 │   ├── index.css                      # Token warna Light/Dark Stitch, tipografi, & utilitas no-scrollbar
-│   ├── types.ts & src/types/          # Definisi tipe WorkKit, katalog SATUSEHAT, & BPJS VClaim
+│   ├── types.ts & src/types/          # Definisi tipe WorkKit, AdBlock, katalog SATUSEHAT, & BPJS VClaim
 │   ├── data/                          # Katalog Postman SATUSEHAT (193) & BPJS VClaim (87)
-│   ├── utils/                         # Helper media, adShield, downloadEngine, torrentParser, nativeBridge, & storage
+│   ├── utils/                         # FilterListManager, smartAdScoring, domShieldScriptBuilder, builtinFilterRules, adShield, popupClassifier, media, downloadEngine, torrentParser, imageConverter, nativeBridge, & storage
 │   └── components/
-│       ├── TopBar.tsx                 # Header sticky 56px dengan navigasi kembali & toggle tema Terang/Gelap
+│       ├── TopBar.tsx                 # Header sticky seragam dengan navigasi kembali & toggle tema Terang/Gelap
 │       ├── DashboardGrid.tsx          # Home WorkBench terkelompok (Tools, Queue, Logs)
 │       ├── HealthApiView.tsx          # Shell API Explorer (SATUSEHAT, BPJS, Custom) & eksekusi OAuth2/Proxy
 │       ├── SatuSehatExplorer.tsx      # Explorer Postman SATUSEHAT + 4-tab mobile workspace + quick form
@@ -50,9 +54,10 @@ Workflow `.github/workflows/build-apk.yml` membangun APK secara otomatis dengan:
 │       ├── BpjsVclaimSheet.tsx        # Bottom sheet pencari modul & endpoint BPJS VClaim
 │       ├── BpjsFriendlyViewer.tsx     # Parser ringkasan user-friendly response BPJS VClaim
 │       ├── JsonPrettyViewer.tsx       # Syntax-highlighted Pretty JSON viewer
-│       ├── SmartBrowserView.tsx       # Smart Browser + AdShield bottom sheet + Video Sniffer
+│       ├── SmartBrowserView.tsx       # Smart Browser bergaya Chrome, Multi-Layer AdShield, Filter Manager & Video Sniffer
 │       ├── YouTubeMiniPlayer.tsx      # Mini player PiP pemutar latar belakang
 │       ├── DownloadManagerView.tsx    # Manajer unduhan HTTP multi-thread & Torrent
+│       ├── ImageConverterView.tsx     # Modul konversi & kompresi gambar batch (+ HEIC/HEIFZ & PDF)
 │       ├── SettingsModal.tsx          # Pengaturan direktori output & kredensial BPJS/SATUSEHAT
 │       ├── VideoGrabView.tsx          # Modul VideoGrab
 │       ├── CompressorView.tsx         # Modul Video Compressor
@@ -70,10 +75,11 @@ npm run dev
 
 Aplikasi berjalan di `http://localhost:3000`.
 
-### Build & Validasi
+### Build, Pengujian & Validasi
 
 ```bash
-npm run lint     # Pemeriksaan tipe TypeScript (tsc --noEmit)
-npm run build    # Build bundle produksi ke dist/
-npm run start    # Menjalankan server produksi (NODE_ENV=production tsx server.ts)
+npx tsx tests/adblock-engine.test.ts  # Uji 15 skenario Multi-Layer Smart Ad Filtering Engine
+npm run lint                          # Pemeriksaan tipe TypeScript (tsc --noEmit)
+npm run build                         # Build bundle produksi ke dist/
+npm run start                         # Menjalankan server produksi (NODE_ENV=production tsx server.ts)
 ```

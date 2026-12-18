@@ -83,6 +83,8 @@ export interface BrowserTabItem {
   isYoutube: boolean;
   youtubeVideoId?: string | null;
   blockedAds: number;
+  blockedTrackers?: number;
+  hiddenElements?: number;
   blockedPopups: number;
   blockedRedirects: number;
   detectedMedia: SniffedMediaItem[];
@@ -90,7 +92,66 @@ export interface BrowserTabItem {
 }
 
 export type PopupHandlingMode = 'block-suspicious' | 'allow-trusted';
+export type RedirectProtectionLevel = 'off' | 'balanced' | 'strict';
 export type PrivateSessionCleanupPolicy = 'session-domains' | 'strict-all-site-data';
+
+export type FilterListId =
+  | 'easylist'
+  | 'easyprivacy'
+  | 'adguard-base'
+  | 'adguard-tracking'
+  | 'peter-lowe';
+
+export interface FilterListEntry {
+  id: FilterListId;
+  name: string;
+  description: string;
+  category: 'ads' | 'tracking' | 'hosts';
+  sourceUrl: string;
+  enabled: boolean;
+  version: string;
+  lastUpdated: number | null;
+  ruleCount: number;
+  status: 'bundled' | 'cached' | 'updating' | 'error';
+  lastError?: string | null;
+}
+
+export interface AdBlockEngineSettings {
+  adBlockingEnabled: boolean;
+  trackerBlockingEnabled: boolean;
+  strictTrackingProtection: boolean;
+  cosmeticFilteringEnabled: boolean;
+  smartScoringEnabled: boolean;
+  adSpyglassProtectionEnabled: boolean;
+  notificationPromptGuardEnabled: boolean;
+  redirectProtectionLevel: RedirectProtectionLevel;
+  adBlockDiagnosticMode: boolean;
+  perSiteExceptions: string[];
+}
+
+export interface AdBlockDiagnosticEvent {
+  id: string;
+  kind: 'network' | 'tracker' | 'cosmetic' | 'popup' | 'redirect';
+  category: 'ad' | 'tracker' | 'popup' | 'redirect' | 'cosmetic' | 'allow';
+  domain: string;
+  redactedUrl: string;
+  resourceType: string;
+  matchedRule: string;
+  reason: string;
+  confidenceScore?: number;
+  selector?: string;
+  isPrivateSession?: boolean;
+  timestamp: string;
+}
+
+export interface AdBlockStats {
+  blockedRequests: number;
+  blockedAds: number;
+  blockedTrackers: number;
+  hiddenElements: number;
+  blockedPopups: number;
+  blockedRedirects: number;
+}
 
 export interface BrowserProtectionSettings {
   popupProtectionEnabled: boolean;
@@ -140,6 +201,9 @@ export interface NativeBrowserDiagnosticsSnapshot {
   cloudflareLastStatus: string;
   popupBlockedCount: number;
   duplicateTabBlockedCount: number;
+  trackerBlockedCount?: number;
+  redirectBlockedCount?: number;
+  hiddenElementCount?: number;
   activeTabId: string;
   activeTabUrl: string;
   activeTabPrivate: boolean;

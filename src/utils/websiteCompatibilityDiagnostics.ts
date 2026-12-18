@@ -96,6 +96,9 @@ export class WebsiteCompatibilityDiagnostics {
     protectionSettings: BrowserProtectionSettings;
     popupBlockedCount: number;
     duplicateTabBlockedCount: number;
+    trackerBlockedCount?: number;
+    redirectBlockedCount?: number;
+    hiddenElementCount?: number;
     cloudflareChallengeRequestsAllowed: number;
     cloudflareChallengeRequestsBlocked: number;
     cloudflareLoopDetected: boolean;
@@ -143,6 +146,9 @@ export class WebsiteCompatibilityDiagnostics {
           : 'Idle',
       popupBlockedCount: params.popupBlockedCount,
       duplicateTabBlockedCount: params.duplicateTabBlockedCount,
+      trackerBlockedCount: params.trackerBlockedCount ?? 0,
+      redirectBlockedCount: params.redirectBlockedCount ?? 0,
+      hiddenElementCount: params.hiddenElementCount ?? 0,
       activeTabId: params.activeTabId,
       activeTabUrl: params.activeTabPrivate ? '[private-tab]' : sanitizeUrlForLog(params.activeTabUrl),
       activeTabPrivate: params.activeTabPrivate,

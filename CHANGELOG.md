@@ -2,6 +2,25 @@
 
 All notable changes to **WorkKit / WorkBench** are documented in this file.
 
+## [1.2.2] - 2026-12-18
+
+### Added
+- **Smart Ad Filtering Engine Multi-Layer (`filterListManager`, `builtinFilterRules`, `smartAdScoring`, `domShieldScriptBuilder`, `WorkKitSmartBrowser`, `WorkKitNativePlugin`, `SmartBrowserView`, `server.ts`, `tests/adblock-engine.test.ts`)**:
+  - **Layer A (Network Filtering via `@ghostery/adblocker`)**: Mengintegrasikan `FiltersEngine` dengan 5 daftar filter standar industri (**EasyList**, **EasyPrivacy**, **AdGuard Base Filter**, **AdGuard Tracking Protection**, dan **Peter Lowe's Ad & Tracking Server List**), mendukung domain blocking, pola URL, deteksi *third-party*, tipe resource (`script`, `sub_frame`, `image`, `xhr`, `ping`, `media`), `@@` allowlisting, `$domain=`, `$important`, serta *strict tracking query parameter stripping* (`fbclid`, `gclid`, `mc_cid`, dll.).
+  - **Manajer Daftar Filter & Pembaruan Aman (HTTPS + IndexedDB)**: Cache daftar filter di `IndexedDB` (`workkit_adblock_db_v1`), paket inti *offline-first* (`builtinFilterRules.ts`), pembaruan aman lewat `nativeHttpRequest` (Android) atau endpoint proxy SSRF-safe `GET /api/browser/filter-list` (Web), batas payload 10 MB, dan penolakan muatan HTML/script berbahaya sebelum aturan disinkronkan ke `shouldInterceptRequest` native via `WorkKitNativePlugin.syncAdBlockRules`.
+  - **Layer B & C (Cosmetic Filtering & Dynamic DOM Shield)**: Generator skrip terpadu (`buildUnifiedDomShieldScript`) untuk CSS generik/spesifik domain dengan pengecualian `#@#`, pemindaian *open Shadow DOM*, `MutationObserver` ter-*debounce* (`120ms`) + `WeakSet` anti-loop yang berhenti otomatis pada `pagehide`, deteksi AdSpyglass & *click-trap* transparan, serta pencegahan prompt spam `Notification.requestPermission`.
+  - **Layer D & E (Popup Guard & `RedirectGuard`)**: Evaluasi context redirect `{ previousUrl, destinationUrl, initiator, userGesture, redirectCount, timestamp }` dengan 3 tingkat (`off | balanced | strict`) di navigasi WebView (`shouldOverrideUrlLoading`), JS (`location.replace`, `<meta http-equiv="refresh">`), dan proxy Express, sembari melindungi alur **Login/OAuth**, **Payment Gateway**, dan **Cloudflare Turnstile**.
+  - **Layer F (Smart Detection Scoring Engine)**: Pembobotan multi-sinyal (`+50` domain/filter iklan, `+40` tracker/pixel, `+30` perilaku pop-up, `+20` selektor iklan, `+15` iframe 3P, `+10` `fixed/sticky`, `+10` `z-index` tinggi, `-30` konten 1P) yang memastikan modal sah situs (`[role="dialog"]` atau elemen `fixed`+`z-index` tanpa sinyal iklan) dan kontrol pemutar YouTube/video tidak disembunyikan.
+  - **Kontrol UI, Per-Site Allowlist & Diagnostik Terprivasi**: Shield Bottom Sheet menampilkan statistik 4 kategori (*Permintaan Diblokir [Iklan/Tracker]*, *Elemen Disembunyikan*, *Pop-up Dicegah*, *Redirect Dicegah*) serta tombol cepat *Nonaktifkan/Aktifkan Proteksi di situs ini*; tab **Filter & AdBlock** pada modal *Diagnostik & Pengaturan Browser* menyediakan toggle per lapisan, manajer 5 daftar filter, pengelola pengecualian situs, catatan batasan cakupan WebView, dialog konfirmasi reset, serta log diagnostik AdBlock opsional yang menyensor token dan URL Mode Privasi (`clearAdBlockRuntimeState` saat sesi privat berakhir).
+  - **Pengujian Otomatis 15 Skenario**: Menambahkan `tests/adblock-engine.test.ts` yang memverifikasi seluruh 15 skenario penyaringan iklan, tracker, pop-up, redirect, overlay, OAuth/pembayaran, YouTube, allowlist, dan isolasi Mode Privasi.
+- **Menu Konteks Tautan Tekan-Tahan Gaya Google Chrome (`WorkKitSmartBrowser`, `WorkKitNativePlugin`, `SmartBrowserView`, `nativeBridge`, `server.ts`)**:
+  - Menambahkan deteksi tekan-tahan tautan (`HitTestResult` di WebView Android + event `contextmenu` di pratinjau web) dengan dialog aksi Chrome: **Buka di tab baru**, **Buka di tab baru (latar belakang)**, **Buka di tab privasi**, **Salin alamat link**, **Salin teks link**, **Unduh link** (ke Download Manager), dan **Bagikan link**.
+
+### Fixed & Changed
+- **Pemisahan Stack Navigasi Private Mode, Pintasan Cepat & Konsistensi Diagnostik (`WorkKitSmartBrowser`, `SmartBrowserView`, `websiteCompatibilityDiagnostics`)**:
+  - Memisahkan **Navigation History** (stack *Back/Forward* sementara per tab yang tetap berfungsi penuh untuk navigasi, redirect, dan JS di Normal maupun Private Mode) dari **Browsing History** permanen (tetap tidak pernah ditulis di Private Mode).
+  - Menjaga konsistensi `User-Agent` antar-tab dan navigasi untuk diagnostik kompatibilitas situs serta merapikan pintasan cepat Smart Browser menjadi Google, YouTube, dan YouTube Music.
+
 ## [1.2.1] - 2026-12-17
 
 ### Added

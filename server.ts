@@ -11,6 +11,17 @@ const app = express();
 app.use(express.json({ limit: '5mb' }));
 
 import { isAdOrTrackerUrl, isExternalAppIntent } from './src/utils/adShield';
+import { TRUSTED_FILTER_LIST_DEFINITIONS } from './src/utils/builtinFilterRules';
+import { buildUnifiedDomShieldScript } from './src/utils/domShieldScriptBuilder';
+import {
+  DEFAULT_ADBLOCK_ENGINE_SETTINGS,
+  FilterListManager,
+  isTrustedFilterListUrl,
+  validateDownloadedFilterText,
+} from './src/utils/filterListManager';
+import type { FilterListId } from './src/types';
+
+const serverFilterManager = new FilterListManager();
 
 function isPublicHttpUrl(rawUrl: string): URL | null {
   try {
@@ -519,6 +530,35 @@ function buildBrowserShieldScript(pageUrl: string, adShieldEnabled: boolean): st
     }
   }, true);
 
+  // Long-press / contextmenu on links -> Chrome-style link context menu
+  var emitLinkContextMenu = function(el) {
+    if (!el) return false;
+    var rawHref = el.getAttribute('href') || '';
+    if (!rawHref || rawHref.charAt(0) === '#') return false;
+    try {
+      var resolved = new URL(rawHref, document.baseURI || CFG.pageUrl).toString();
+      if (!/^https?:/i.test(resolved)) return false;
+      var img = el.querySelector ? el.querySelector('img') : null;
+      var imgSrc = img && img.src ? img.src : '';
+      post('WB_LINK_CONTEXT_MENU', {
+        url: resolved,
+        title: String(el.textContent || '').trim().slice(0, 140),
+        imageUrl: imgSrc,
+        kind: imgSrc ? 'image_link' : 'link'
+      });
+      return true;
+    } catch (e) { return false; }
+  };
+
+  document.addEventListener('contextmenu', function(ev) {
+    var el = ev.target && ev.target.closest ? ev.target.closest('a[href]') : null;
+    if (!el) return;
+    if (emitLinkContextMenu(el)) {
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+    }
+  }, true);
+
   // Intercept GET forms (e.g., Google Search, DuckDuckGo) so submitting navigates the Smart Browser cleanly
   document.addEventListener('submit', function(ev) {
     var form = ev.target;
@@ -592,18 +632,51 @@ function buildBrowserShieldScript(pageUrl: string, adShieldEnabled: boolean): st
       });
     }
   };
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', function() {
-      post('WB_PAGE_META', { title: document.title || CFG.pageUrl, url: CFG.pageUrl });
-      scanDomMedia();
-    });
-  } else {
+  var boot = function() {
     post('WB_PAGE_META', { title: document.title || CFG.pageUrl, url: CFG.pageUrl });
-    scanDomMedia();
+    document.querySelectorAll('video, source, audio').forEach(function(node) {
+      var src = node.currentSrc || node.getAttribute('src') || '';
+      if (src) reportMedia(src, node.getAttribute('type') || '');
+    });
+  };
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', boot);
+  } else {
+    boot();
   }
-  setInterval(scanDomMedia, 1800);
 })();
+</script>
+<script>
+${buildUnifiedDomShieldScript({
+  pageUrl,
+  adShieldEnabled,
+  cosmeticFilteringEnabled: true,
+  smartScoringEnabled: true,
+  adSpyglassProtectionEnabled: true,
+  notificationPromptGuardEnabled: true,
+  popupProtectionEnabled: true,
+  redirectProtectionLevel: 'balanced',
+  diagnosticMode: false,
+  siteExceptionActive: false,
+  genericSelectors: serverFilterManager.extractNativeRulePack(DEFAULT_ADBLOCK_ENGINE_SETTINGS).genericCosmeticSelectors,
+  domainCosmeticRules: serverFilterManager.extractNativeRulePack(DEFAULT_ADBLOCK_ENGINE_SETTINGS).domainCosmeticRules,
+  cosmeticExceptionRules: serverFilterManager.extractNativeRulePack(DEFAULT_ADBLOCK_ENGINE_SETTINGS).cosmeticExceptionRules,
+  dynamicBlockedDomains: serverFilterManager.extractNativeRulePack(DEFAULT_ADBLOCK_ENGINE_SETTINGS).blockedDomains.slice(0, 250),
+  transport: 'iframe',
+})}
 </script>`;
+}
+
+function isServerAdOrTracker(targetUrl: string, sourceUrl = '', reqType: 'script' | 'image' | 'sub_frame' | 'other' = 'other'): boolean {
+  if (isAdOrTrackerUrl(targetUrl, true)) return true;
+  const evalRes = serverFilterManager.evaluateNetworkRequest({
+    url: targetUrl,
+    sourceUrl: sourceUrl || targetUrl,
+    type: reqType,
+    settings: DEFAULT_ADBLOCK_ENGINE_SETTINGS,
+    cloudflareChallengeExceptionEnabled: true,
+  });
+  return evalRes.blocked;
 }
 
 function rewriteHtmlForBrowser(
@@ -615,11 +688,11 @@ function rewriteHtmlForBrowser(
   let out = html;
 
   if (adShieldEnabled) {
-    // Strip external ad scripts & ad iframes
+    // Strip external ad scripts & ad iframes matched by EasyList/EasyPrivacy/AdGuard
     out = out.replace(/<script\b[^>]*src\s*=\s*["']([^"']+)["'][^>]*>[\s\S]*?<\/script>/gi, (full, src) => {
       try {
         const abs = new URL(src, baseUrl).toString();
-        if (isAdOrTrackerUrl(abs)) {
+        if (isServerAdOrTracker(abs, baseUrl, 'script')) {
           blockedCount++;
           return '<!-- blocked by AdShield -->';
         }
@@ -628,9 +701,22 @@ function rewriteHtmlForBrowser(
       }
       return full;
     });
+
+    out = out.replace(/<iframe\b[^>]*src\s*=\s*["']([^"']+)["'][^>]*>[\s\S]*?<\/iframe>/gi, (full, src) => {
+      try {
+        const abs = new URL(src, baseUrl).toString();
+        if (isServerAdOrTracker(abs, baseUrl, 'sub_frame')) {
+          blockedCount++;
+          return '<!-- blocked ad iframe by AdShield -->';
+        }
+      } catch {
+        // ignore invalid URL
+      }
+      return full;
+    });
   }
 
-  // Rewrite src / poster / action attributes on media/css/scripts cleanly through /api/browser/asset
+  // Rewrite src / poster attributes cleanly through /api/browser/asset
   const assetAttrRegex = /\b(src|poster)\s*=\s*["']([^"']+)["']/gi;
   out = out.replace(assetAttrRegex, (full, attr, rawVal) => {
     const trimmed = String(rawVal).trim();
@@ -644,11 +730,11 @@ function rewriteHtmlForBrowser(
     }
     try {
       const abs = new URL(trimmed, baseUrl).toString();
-      if (adShieldEnabled && isAdOrTrackerUrl(abs)) {
+      if (adShieldEnabled && isServerAdOrTracker(abs, baseUrl, 'other')) {
         blockedCount++;
         return `${attr}="about:blank"`;
       }
-      const proxied = `/api/browser/asset?url=${encodeURIComponent(abs)}&adShield=${adShieldEnabled ? '1' : '0'}`;
+      const proxied = `/api/browser/asset?url=${encodeURIComponent(abs)}&source=${encodeURIComponent(baseUrl)}&adShield=${adShieldEnabled ? '1' : '0'}`;
       return `${attr}="${proxied}"`;
     } catch {
       return full;
@@ -656,16 +742,56 @@ function rewriteHtmlForBrowser(
   });
 
   const baseTag = `<base href="${baseUrl.replace(/"/g, '&quot;')}">`;
+  const cosmeticRes = adShieldEnabled
+    ? serverFilterManager.getCosmeticRulesForPage(baseUrl, DEFAULT_ADBLOCK_ENGINE_SETTINGS.perSiteExceptions)
+    : { styles: '', allowed: false };
+  const cosmeticTag = cosmeticRes.styles
+    ? `<style id="__wb_server_cosmetics">${cosmeticRes.styles}</style>`
+    : '';
   const shieldScript = buildBrowserShieldScript(baseUrl, adShieldEnabled);
 
   if (/<head\b[^>]*>/i.test(out)) {
-    out = out.replace(/<head\b[^>]*>/i, (m) => `${m}\n${baseTag}\n${shieldScript}`);
+    out = out.replace(/<head\b[^>]*>/i, (m) => `${m}\n${baseTag}\n${cosmeticTag}\n${shieldScript}`);
   } else {
-    out = `${baseTag}\n${shieldScript}\n${out}`;
+    out = `${baseTag}\n${cosmeticTag}\n${shieldScript}\n${out}`;
   }
 
   return { html: out, blockedCount };
 }
+
+app.get('/api/browser/filter-list', async (req, res) => {
+  const rawId = typeof req.query.id === 'string' ? req.query.id.trim() : '';
+  if (!Object.prototype.hasOwnProperty.call(TRUSTED_FILTER_LIST_DEFINITIONS, rawId)) {
+    return res.status(400).send('Invalid filter list id');
+  }
+  const def = TRUSTED_FILTER_LIST_DEFINITIONS[rawId as FilterListId];
+  if (!isTrustedFilterListUrl(def.sourceUrl)) {
+    return res.status(403).send('Untrusted filter source URL');
+  }
+
+  try {
+    const { response: upstream } = await fetchWithSafeRedirects(def.sourceUrl, {
+      headers: {
+        'User-Agent': 'WorkKit-SmartBrowser-FilterUpdater/1.0',
+        Accept: 'text/plain,text/*;q=0.9',
+      },
+      timeoutMs: 20000,
+    });
+    if (!upstream.ok) {
+      return res.status(upstream.status).send(`Upstream HTTP ${upstream.status}`);
+    }
+    const text = await upstream.text();
+    const validation = validateDownloadedFilterText(text);
+    if (!validation.valid) {
+      return res.status(422).send(validation.reason || 'Filter validation failed');
+    }
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    return res.send(text);
+  } catch (err) {
+    return res.status(502).send(err instanceof Error ? err.message : 'Failed to fetch filter list');
+  }
+});
 
 app.get('/api/browser/fetch', async (req, res) => {
   const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
@@ -745,12 +871,13 @@ app.get('/api/browser/fetch', async (req, res) => {
 
 app.get('/api/browser/asset', async (req, res) => {
   const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
+  const sourceUrl = typeof req.query.source === 'string' ? req.query.source.trim() : '';
   const adShieldEnabled = req.query.adShield !== '0';
 
   if (!isPublicHttpUrl(rawUrl)) {
     return res.status(400).end();
   }
-  if (adShieldEnabled && isAdOrTrackerUrl(rawUrl)) {
+  if (adShieldEnabled && isServerAdOrTracker(rawUrl, sourceUrl, 'other')) {
     res.setHeader('X-WorkBench-Blocked', 'ad');
     return res.status(204).end();
   }

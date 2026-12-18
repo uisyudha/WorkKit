@@ -12,12 +12,14 @@ import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Message;
 import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
@@ -190,10 +192,29 @@ public final class WorkKitSmartBrowser {
     private static volatile boolean cloudflareChallengeExceptionEnabled = true;
     private static volatile String privateSessionPolicy = "session-domains";
     private static volatile boolean diagnosticLoggingEnabled = true;
+    private static volatile boolean adBlockingEnabled = true;
+    private static volatile boolean trackerBlockingEnabled = true;
+    private static volatile boolean strictTrackingProtection = false;
+    private static volatile boolean cosmeticFilteringEnabled = true;
+    private static volatile boolean smartScoringEnabled = true;
+    private static volatile boolean adSpyglassProtectionEnabled = true;
+    private static volatile boolean notificationPromptGuardEnabled = true;
+    private static volatile String redirectProtectionLevel = "balanced";
+    private static volatile boolean adBlockDiagnosticMode = false;
+    private static volatile String syncedDomShieldScript = "";
+    private static final Set<String> dynamicBlockedAdDomains = ConcurrentHashMap.newKeySet();
+    private static final Set<String> dynamicBlockedTrackerDomains = ConcurrentHashMap.newKeySet();
+    private static final Set<String> dynamicExceptionDomains = ConcurrentHashMap.newKeySet();
+    private static final Set<String> dynamicPerSiteExceptions = ConcurrentHashMap.newKeySet();
+    private static volatile List<String> dynamicUrlPatterns = Collections.emptyList();
+    private static volatile List<String> dynamicImportantPatterns = Collections.emptyList();
     private static final AtomicInteger cfChallengeRequestsAllowed = new AtomicInteger(0);
     private static final AtomicInteger cfChallengeRequestsBlocked = new AtomicInteger(0);
     private static final AtomicInteger popupBlockedCounter = new AtomicInteger(0);
     private static final AtomicInteger duplicateTabBlockedCounter = new AtomicInteger(0);
+    private static final AtomicInteger trackerBlockedCounter = new AtomicInteger(0);
+    private static final AtomicInteger redirectBlockedCounter = new AtomicInteger(0);
+    private static final AtomicInteger hiddenElementCounter = new AtomicInteger(0);
     private static volatile String lastAppliedUserAgent = MOBILE_CHROME_UA;
     private static volatile boolean userAgentConsistent = true;
     private static volatile String lastTapLegitAnchorUrl = "";
@@ -537,6 +558,128 @@ public final class WorkKitSmartBrowser {
         emitSinkEvent("diag_log", session != null ? session.tabId : embeddedActiveTabId, ev);
     }
 
+    private static boolean matchesHostSet(String host, Set<String> domainSet) {
+        if (host == null || host.isEmpty() || domainSet.isEmpty()) return false;
+        String clean = host.toLowerCase(Locale.US);
+        if (clean.startsWith("www.")) clean = clean.substring(4);
+        if (domainSet.contains(clean)) return true;
+        int dot = clean.indexOf('.');
+        while (dot != -1 && dot + 1 < clean.length()) {
+            String suffix = clean.substring(dot + 1);
+            if (domainSet.contains(suffix)) return true;
+            dot = clean.indexOf('.', dot + 1);
+        }
+        return false;
+    }
+
+    public static boolean isSiteExceptionActive(String pageUrl) {
+        if (pageUrl == null || pageUrl.isEmpty() || dynamicPerSiteExceptions.isEmpty()) return false;
+        try {
+            String host = Uri.parse(pageUrl).getHost();
+            return matchesHostSet(host, dynamicPerSiteExceptions);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    public static boolean isProtectedAuthOrPaymentFlow(String rawUrl) {
+        if (rawUrl == null || rawUrl.isEmpty()) return false;
+        if (isOAuthOrAuthUrl(rawUrl) || isCloudflareChallengeResource(rawUrl)) return true;
+        try {
+            Uri uri = Uri.parse(rawUrl);
+            String host = uri.getHost() != null ? uri.getHost().toLowerCase(Locale.US) : "";
+            String path = uri.getPath() != null ? uri.getPath().toLowerCase(Locale.US) : "";
+            if (
+                host.contains("stripe.com") ||
+                host.contains("paypal.com") ||
+                host.contains("midtrans.com") ||
+                host.contains("xendit.co") ||
+                host.contains("doku.com") ||
+                host.contains("gopay") ||
+                host.contains("ovo.id") ||
+                host.contains("dana.id") ||
+                host.contains("bpjs-kesehatan.go.id")
+            ) {
+                return true;
+            }
+            return path.contains("/checkout") || path.contains("/payment") || path.contains("/3ds") || path.contains("/callback");
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static String classifyNetworkRequest(String reqUrl, String pageUrl) {
+        if (reqUrl == null || reqUrl.isEmpty()) return "ALLOW";
+        if (cloudflareChallengeExceptionEnabled && isCloudflareChallengeResource(reqUrl)) {
+            return "ALLOW";
+        }
+        if (pageUrl != null && !pageUrl.isEmpty() && isSiteExceptionActive(pageUrl)) {
+            return "ALLOW";
+        }
+        String lower = reqUrl.toLowerCase(Locale.US);
+        try {
+            Uri uri = Uri.parse(lower);
+            String host = uri.getHost();
+            if (host != null) {
+                if (host.endsWith("googlevideo.com")) {
+                    String q = uri.getQuery();
+                    return (adBlockingEnabled && q != null && (q.contains("oad=") || q.contains("adformat=")))
+                        ? "BLOCK_AD"
+                        : "ALLOW";
+                }
+                if (matchesHostSet(host, dynamicExceptionDomains)) {
+                    return "ALLOW";
+                }
+                if (adBlockingEnabled) {
+                    List<String> imp = dynamicImportantPatterns;
+                    for (String pat : imp) {
+                        if (pat != null && !pat.isEmpty() && lower.contains(pat)) {
+                            return "BLOCK_AD";
+                        }
+                    }
+                    if (matchesHostSet(host, dynamicBlockedAdDomains)) {
+                        return "BLOCK_AD";
+                    }
+                }
+                if (trackerBlockingEnabled || strictTrackingProtection) {
+                    if (matchesHostSet(host, dynamicBlockedTrackerDomains)) {
+                        return "BLOCK_TRACKER";
+                    }
+                    if (
+                        host.contains("google-analytics.com") ||
+                        host.contains("googletagmanager.com") ||
+                        host.contains("scorecardresearch.com") ||
+                        host.contains("quantserve.com") ||
+                        host.contains("histats.com") ||
+                        host.contains("hotjar.") ||
+                        host.contains("clarity.ms") ||
+                        host.contains("mixpanel.com") ||
+                        host.contains("fingerprintjs.com") ||
+                        host.contains("fpjs.io")
+                    ) {
+                        return "BLOCK_TRACKER";
+                    }
+                }
+            }
+            if (adBlockingEnabled) {
+                List<String> patterns = dynamicUrlPatterns;
+                for (String pat : patterns) {
+                    if (pat != null && !pat.isEmpty() && lower.contains(pat)) {
+                        return "BLOCK_AD";
+                    }
+                }
+                if (isAdUrl(reqUrl)) {
+                    return "BLOCK_AD";
+                }
+            }
+            if (strictTrackingProtection && (lower.contains("/pixel.gif") || lower.contains("/beacon.js") || lower.contains("/collect?v="))) {
+                return "BLOCK_TRACKER";
+            }
+        } catch (Throwable ignored) {
+        }
+        return "ALLOW";
+    }
+
     public static boolean isAdUrl(String rawUrl) {
         if (rawUrl == null || rawUrl.isEmpty()) return false;
         if (cloudflareChallengeExceptionEnabled && isCloudflareChallengeResource(rawUrl)) {
@@ -551,6 +694,9 @@ public final class WorkKitSmartBrowser {
                 if (host.endsWith("googlevideo.com")) {
                     String query = uri.getQuery();
                     return query != null && (query.contains("oad=") || query.contains("adformat="));
+                }
+                if (matchesHostSet(host, dynamicBlockedAdDomains)) {
+                    return true;
                 }
                 for (String adDom : AD_DOMAINS) {
                     if (adDom.endsWith(".")) {
@@ -639,13 +785,10 @@ public final class WorkKitSmartBrowser {
     private static void applyUserAgentForMode(WebSettings ws, boolean desktopMode) {
         try {
             String targetUa = desktopMode ? DESKTOP_CHROME_UA : MOBILE_CHROME_UA;
-            String existing = ws.getUserAgentString();
-            if (existing != null && !existing.isEmpty() && !existing.equals(lastAppliedUserAgent) &&
-                !existing.equals(DESKTOP_CHROME_UA) && !existing.equals(MOBILE_CHROME_UA)) {
-                userAgentConsistent = false;
-            }
             ws.setUserAgentString(targetUa);
-            lastAppliedUserAgent = targetUa;
+            String applied = ws.getUserAgentString();
+            lastAppliedUserAgent = applied != null && !applied.isEmpty() ? applied : targetUa;
+            userAgentConsistent = targetUa.equals(lastAppliedUserAgent);
             ws.setUseWideViewPort(true);
             ws.setLoadWithOverviewMode(desktopMode);
         } catch (Throwable ignored) {
@@ -1006,6 +1149,98 @@ public final class WorkKitSmartBrowser {
         };
         wv.addJavascriptInterface(bridge, "WBAndroidSniffer");
 
+        Object adShieldBridge = new Object() {
+            @JavascriptInterface
+            public void onBlockedPopup(String popupUrl, boolean canAllow) {
+                emitBlockedPopup(session.tabId, session, popupUrl, canAllow, "js-dom-shield", false);
+            }
+
+            @JavascriptInterface
+            public void onBlockedIntent(String scheme, String intentUrl) {
+                JSObject ev = new JSObject();
+                ev.put("detail", scheme != null ? scheme : "app");
+                ev.put("url", intentUrl != null ? intentUrl : "");
+                emitSinkEvent("blocked_intent", session.tabId, ev);
+            }
+
+            @JavascriptInterface
+            public void onBlockedRedirect(String redirectUrl, String reason) {
+                redirectBlockedCounter.incrementAndGet();
+                JSObject ev = new JSObject();
+                ev.put("url", redirectUrl != null ? redirectUrl : "");
+                ev.put("reason", reason != null ? reason : "Blocked suspicious redirect");
+                ev.put("rule", "js-redirect-guard");
+                ev.put("isPrivate", session.isPrivate);
+                emitSinkEvent("blocked_redirect", session.tabId, ev);
+            }
+
+            @JavascriptInterface
+            public void onCosmeticHidden(int count, String selector, int score) {
+                int add = Math.max(1, count);
+                hiddenElementCounter.addAndGet(add);
+                JSObject ev = new JSObject();
+                ev.put("progress", add);
+                ev.put("selector", selector != null ? selector : "");
+                ev.put("score", score);
+                ev.put("isPrivate", session.isPrivate);
+                emitSinkEvent("cosmetic_hidden", session.tabId, ev);
+            }
+
+            @JavascriptInterface
+            public void onAdBlockDiag(String jsonPayload) {
+                if (!adBlockDiagnosticMode || jsonPayload == null || jsonPayload.isEmpty()) return;
+                JSObject ev = new JSObject();
+                ev.put("detail", jsonPayload);
+                ev.put("isPrivate", session.isPrivate);
+                emitSinkEvent("adblock_diag", session.tabId, ev);
+            }
+        };
+        wv.addJavascriptInterface(adShieldBridge, "WorkKitBrowserBridge");
+        wv.setLongClickable(true);
+        wv.setHapticFeedbackEnabled(true);
+        wv.setOnLongClickListener(v -> {
+            WebView.HitTestResult hit = wv.getHitTestResult();
+            if (hit == null) return false;
+            final int hitType = hit.getType();
+            if (
+                hitType != WebView.HitTestResult.SRC_ANCHOR_TYPE &&
+                hitType != WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE
+            ) {
+                return false;
+            }
+            final String fallbackExtra = hit.getExtra();
+            v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+            Handler hrefHandler = new Handler(Looper.getMainLooper(), msg -> {
+                Bundle data = msg.getData();
+                String linkUrl = data != null ? data.getString("url") : null;
+                if ((linkUrl == null || linkUrl.trim().isEmpty()) &&
+                    hitType == WebView.HitTestResult.SRC_ANCHOR_TYPE) {
+                    linkUrl = fallbackExtra;
+                }
+                String linkTitle = data != null ? data.getString("title") : "";
+                String imgSrc = data != null ? data.getString("src") : "";
+                if ((imgSrc == null || imgSrc.trim().isEmpty()) &&
+                    hitType == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE) {
+                    imgSrc = fallbackExtra;
+                }
+                String cleanLink = linkUrl != null ? linkUrl.trim() : "";
+                if (!cleanLink.startsWith("http://") && !cleanLink.startsWith("https://")) {
+                    return true;
+                }
+                JSObject ev = new JSObject();
+                ev.put("url", cleanLink);
+                ev.put("title", linkTitle != null ? linkTitle.trim() : "");
+                if (imgSrc != null && !imgSrc.trim().isEmpty()) {
+                    ev.put("imageUrl", imgSrc.trim());
+                }
+                ev.put("kind", hitType == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE ? "image_link" : "link");
+                emitSinkEvent("link_context_menu", session.tabId, ev);
+                return true;
+            });
+            wv.requestFocusNodeHref(hrefHandler.obtainMessage());
+            return true;
+        });
+
         wv.setWebChromeClient(new WebChromeClient() {
             @Override
             public boolean onCreateWindow(
@@ -1176,7 +1411,9 @@ public final class WorkKitSmartBrowser {
                 String target = request != null && request.getUrl() != null
                     ? request.getUrl().toString()
                     : "";
-                if (request != null && request.isRedirect()) {
+                boolean isRedirect = request != null && request.isRedirect();
+                boolean hasGesture = request != null && request.hasGesture();
+                if (isRedirect) {
                     session.activeRedirectHops = Math.min(20, session.activeRedirectHops + 1);
                     emitDiagLog("Cloudflare", "Redirect detected during navigation (hop #" + session.activeRedirectHops + ")", "info", session);
                 }
@@ -1185,7 +1422,7 @@ public final class WorkKitSmartBrowser {
                     emitDiagLog("Cloudflare", "Challenge page navigation requested", "info", session);
                 }
 
-                if (embeddedAdShield) {
+                if (embeddedAdShield && !isSiteExceptionActive(session.lastUrl)) {
                     String blockedScheme = getBlockedIntentScheme(target);
                     if (blockedScheme != null) {
                         JSObject ev = new JSObject();
@@ -1199,21 +1436,50 @@ public final class WorkKitSmartBrowser {
                         ).show());
                         return true;
                     }
-                    if (cloudflareChallengeExceptionEnabled && isCloudflareChallengeResource(target)) {
-                        cfChallengeRequestsAllowed.incrementAndGet();
-                        emitDiagLog("Cloudflare", "Challenge resource allowed in navigation", "info", session);
+                    if (isProtectedAuthOrPaymentFlow(target) || isProtectedAuthOrPaymentFlow(session.lastUrl)) {
+                        if (cloudflareChallengeExceptionEnabled && isCloudflareChallengeResource(target)) {
+                            cfChallengeRequestsAllowed.incrementAndGet();
+                            emitDiagLog("Cloudflare", "Challenge resource allowed in navigation", "info", session);
+                        }
                         return false;
                     }
-                    if (isAdUrl(target)) {
-                        JSObject ev = new JSObject();
-                        ev.put("url", target);
-                        emitSinkEvent("blocked_ad", session.tabId, ev);
-                        return true;
+                    if (!"off".equals(redirectProtectionLevel)) {
+                        String netClass = classifyNetworkRequest(target, session.lastUrl);
+                        if (!"ALLOW".equals(netClass) || target.toLowerCase(Locale.US).contains("/afu.php") || target.toLowerCase(Locale.US).contains("/apu.php")) {
+                            redirectBlockedCounter.incrementAndGet();
+                            JSObject ev = new JSObject();
+                            ev.put("url", target);
+                            ev.put("reason", "Redirect ke domain iklan/redirector diblokir");
+                            ev.put("rule", "native-redirect-guard");
+                            ev.put("isPrivate", session.isPrivate);
+                            emitSinkEvent("blocked_redirect", session.tabId, ev);
+                            return true;
+                        }
+                        boolean isCrossDomain = !getRegistrableDomain(session.lastUrl).isEmpty()
+                            && !getRegistrableDomain(target).isEmpty()
+                            && !getRegistrableDomain(session.lastUrl).equals(getRegistrableDomain(target));
+                        if (isRedirect && !hasGesture && isCrossDomain && (session.activeRedirectHops >= 2 || "strict".equals(redirectProtectionLevel))) {
+                            redirectBlockedCounter.incrementAndGet();
+                            JSObject ev = new JSObject();
+                            ev.put("url", target);
+                            ev.put("reason", "Auto-redirect lintas domain beruntun diblokir");
+                            ev.put("rule", "auto-redirect-chain");
+                            ev.put("isPrivate", session.isPrivate);
+                            emitSinkEvent("blocked_redirect", session.tabId, ev);
+                            return true;
+                        }
                     }
                 }
                 return false;
             }
 
+            /**
+             * Layer A Network Interception (Android WebView).
+             * Engine limitation note: Android WebView's shouldInterceptRequest intercepts subresources, scripts,
+             * styles, images, XHR/fetch, and iframes, but CANNOT intercept WebSocket frames, ServiceWorker background
+             * fetches outside WebView context, opaque 3xx Location redirect headers prior to routing, or stream-rewrite
+             * raw response bodies. Layer B/C/D/E (Cosmetic + DOM MutationObserver + Popup/Redirect Guard) cover those gaps.
+             */
             @Override
             public WebResourceResponse shouldInterceptRequest(
                 WebView view,
@@ -1235,10 +1501,25 @@ public final class WorkKitSmartBrowser {
                     }
                 }
 
-                if (embeddedAdShield && isAdUrl(reqUrl)) {
-                    JSObject ev = new JSObject();
-                    ev.put("url", reqUrl);
-                    emitSinkEvent("blocked_ad", session.tabId, ev);
+                String decision = embeddedAdShield ? classifyNetworkRequest(reqUrl, session.lastUrl) : "ALLOW";
+                if (!"ALLOW".equals(decision)) {
+                    if ("BLOCK_TRACKER".equals(decision)) {
+                        trackerBlockedCounter.incrementAndGet();
+                        JSObject ev = new JSObject();
+                        ev.put("url", reqUrl);
+                        ev.put("category", "tracker");
+                        ev.put("rule", "tracker-filter-list");
+                        ev.put("isPrivate", session.isPrivate);
+                        emitSinkEvent("blocked_tracker", session.tabId, ev);
+                    } else {
+                        JSObject ev = new JSObject();
+                        ev.put("url", reqUrl);
+                        ev.put("category", "ad");
+                        ev.put("rule", "ad-filter-list");
+                        ev.put("isPrivate", session.isPrivate);
+                        emitSinkEvent("blocked_ad", session.tabId, ev);
+                    }
+
                     String lowerReq = reqUrl.toLowerCase(Locale.US);
                     java.util.Map<String, String> corsHeaders = new java.util.HashMap<>();
                     String reqOrigin = request != null && request.getRequestHeaders() != null
@@ -2122,6 +2403,107 @@ public final class WorkKitSmartBrowser {
         });
     }
 
+    public static void setAdBlockAdvancedConfig(
+        final boolean adBlocking,
+        final boolean trackerBlocking,
+        final boolean strictTracking,
+        final boolean cosmeticFiltering,
+        final boolean smartScoring,
+        final boolean adSpyglassProtection,
+        final boolean notificationPromptGuard,
+        final String redirectLevel,
+        final boolean diagnosticMode
+    ) {
+        adBlockingEnabled = adBlocking;
+        trackerBlockingEnabled = trackerBlocking;
+        strictTrackingProtection = strictTracking;
+        cosmeticFilteringEnabled = cosmeticFiltering;
+        smartScoringEnabled = smartScoring;
+        adSpyglassProtectionEnabled = adSpyglassProtection;
+        notificationPromptGuardEnabled = notificationPromptGuard;
+        redirectProtectionLevel = (redirectLevel != null && !redirectLevel.isEmpty()) ? redirectLevel : "balanced";
+        adBlockDiagnosticMode = diagnosticMode;
+    }
+
+    public static int syncAdBlockRules(
+        final List<String> blockedDomains,
+        final List<String> trackerDomains,
+        final List<String> exceptionDomains,
+        final List<String> urlPatterns,
+        final List<String> importantPatterns,
+        final List<String> perSiteExceptions,
+        final String domShieldScript
+    ) {
+        dynamicBlockedAdDomains.clear();
+        if (blockedDomains != null) {
+            for (String d : blockedDomains) {
+                if (d != null && !d.trim().isEmpty()) {
+                    dynamicBlockedAdDomains.add(d.trim().toLowerCase(Locale.US));
+                }
+            }
+        }
+        dynamicBlockedTrackerDomains.clear();
+        if (trackerDomains != null) {
+            for (String d : trackerDomains) {
+                if (d != null && !d.trim().isEmpty()) {
+                    dynamicBlockedTrackerDomains.add(d.trim().toLowerCase(Locale.US));
+                }
+            }
+        }
+        dynamicExceptionDomains.clear();
+        if (exceptionDomains != null) {
+            for (String d : exceptionDomains) {
+                if (d != null && !d.trim().isEmpty()) {
+                    dynamicExceptionDomains.add(d.trim().toLowerCase(Locale.US));
+                }
+            }
+        }
+        dynamicPerSiteExceptions.clear();
+        if (perSiteExceptions != null) {
+            for (String d : perSiteExceptions) {
+                if (d != null && !d.trim().isEmpty()) {
+                    String clean = d.trim().toLowerCase(Locale.US);
+                    if (clean.startsWith("www.")) clean = clean.substring(4);
+                    dynamicPerSiteExceptions.add(clean);
+                }
+            }
+        }
+        dynamicUrlPatterns = urlPatterns != null
+            ? Collections.unmodifiableList(new ArrayList<>(urlPatterns))
+            : Collections.emptyList();
+        dynamicImportantPatterns = importantPatterns != null
+            ? Collections.unmodifiableList(new ArrayList<>(importantPatterns))
+            : Collections.emptyList();
+        if (domShieldScript != null && !domShieldScript.trim().isEmpty()) {
+            syncedDomShieldScript = domShieldScript;
+        }
+        mainHandler.post(() -> {
+            TabSession active = getActiveSession();
+            if (active != null && active.webView != null) {
+                injectAdShieldAndSniffer(active.webView, embeddedAdShield, false, active.lastUrl);
+            }
+        });
+        return dynamicBlockedAdDomains.size() + dynamicBlockedTrackerDomains.size() +
+            dynamicUrlPatterns.size() + dynamicImportantPatterns.size();
+    }
+
+    public static void clearAdBlockRuntimeState(final String tabId) {
+        mainHandler.post(() -> {
+            if (tabId != null && !tabId.trim().isEmpty()) {
+                TabSession s = embeddedTabs.get(tabId.trim());
+                if (s != null) {
+                    s.activeRedirectHops = 0;
+                    s.recentPopupTimestamps.clear();
+                }
+            } else {
+                for (TabSession s : embeddedTabs.values()) {
+                    s.activeRedirectHops = 0;
+                    s.recentPopupTimestamps.clear();
+                }
+            }
+        });
+    }
+
     public static void setPipFullScreenMode(final boolean inPip) {
         embeddedInPip = inPip;
         mainHandler.post(() -> {
@@ -2408,13 +2790,15 @@ public final class WorkKitSmartBrowser {
         } catch (Throwable ignored) {
         }
 
-        String ua = embeddedDesktopMode ? DESKTOP_CHROME_UA : MOBILE_CHROME_UA;
+        String expectedUa = embeddedDesktopMode ? DESKTOP_CHROME_UA : MOBILE_CHROME_UA;
+        String ua = expectedUa;
         boolean jsEnabled = true;
         boolean domStorage = true;
         boolean cookiesEnabled = true;
         boolean thirdPartyCookies = cloudflareCompatibilityEnabled;
         boolean canGoBack = session != null && session.canGoBack;
         boolean canGoForward = session != null && session.canGoForward;
+        boolean liveUaConsistent = true;
 
         try {
             CookieManager cm = CookieManager.getInstance();
@@ -2427,7 +2811,20 @@ public final class WorkKitSmartBrowser {
                 thirdPartyCookies = cm.acceptThirdPartyCookies(wv);
                 canGoBack = wv.canGoBack();
                 canGoForward = wv.canGoForward();
+                if (ua == null || !ua.equals(expectedUa)) {
+                    liveUaConsistent = false;
+                }
             }
+            for (TabSession ts : embeddedTabs.values()) {
+                if (ts != null && ts.webView != null) {
+                    String tabUa = ts.webView.getSettings().getUserAgentString();
+                    if (tabUa == null || !tabUa.equals(expectedUa)) {
+                        liveUaConsistent = false;
+                        break;
+                    }
+                }
+            }
+            userAgentConsistent = liveUaConsistent;
         } catch (Throwable ignored) {
         }
 
@@ -2456,6 +2853,9 @@ public final class WorkKitSmartBrowser {
         ret.put("cloudflareLastStatus", session != null ? session.cloudflareLastStatus : "Idle");
         ret.put("popupBlockedCount", popupBlockedCounter.get());
         ret.put("duplicateTabBlockedCount", duplicateTabBlockedCounter.get());
+        ret.put("trackerBlockedCount", trackerBlockedCounter.get());
+        ret.put("redirectBlockedCount", redirectBlockedCounter.get());
+        ret.put("hiddenElementCount", hiddenElementCounter.get());
         ret.put("activeTabId", session != null ? session.tabId : "");
         ret.put("activeTabUrl", sanitizedUrl);
         ret.put("activeTabPrivate", isPriv);
@@ -2742,9 +3142,10 @@ public final class WorkKitSmartBrowser {
         js.append("var oParse=JSON.parse;JSON.parse=function(){var res=oParse.apply(this,arguments);return cleanYtObj(res,0);};");
         js.append("if(Response&&Response.prototype&&Response.prototype.json){var oRJson=Response.prototype.json;Response.prototype.json=function(){return oRJson.call(this).then(function(d){return cleanYtObj(d,0);});};}}}");
 
-        // 5. CSS ad & overlay removal (skipped on Cloudflare challenge pages)
-        js.append("if(SHIELD&&!IS_CF_PAGE){var st=document.getElementById('wb-adshield-css');if(!st){st=document.createElement('style');st.id='wb-adshield-css';");
-        js.append("st.textContent='.ytp-ad-module,.ytp-ad-overlay-container,.ytp-ad-progress-list,.video-ads,.ytp-ad-player-overlay,.ytp-ad-player-overlay-instream-info,ytd-ad-slot-renderer,ytd-in-feed-ad-layout-renderer,ytd-promoted-sparkles-web-renderer,ytm-ad-slot-renderer,ytm-promoted-sparkles-web-renderer,ytm-companion-slot-renderer,ytd-companion-slot-renderer,ytd-banner-promo-renderer,ytd-statement-banner-renderer,#masthead-ad,#player-ads,ins.adsbygoogle,[id*=\"popunder\"],[class*=\"ad-banner\"],[class*=\"ad-overlay\"],[id*=\"popup-ad\"],[data-ad-slot]{display:none!important;visibility:hidden!important;pointer-events:none!important;}';");
+        // 5. CSS ad & overlay removal (skipped on Cloudflare challenge pages and site exceptions)
+        boolean siteAllowlisted = isSiteExceptionActive(pageUrlHint);
+        js.append("if(SHIELD&&!IS_CF_PAGE&&").append(cosmeticFilteringEnabled && !siteAllowlisted ? "true" : "false").append("){var st=document.getElementById('wb-adshield-css');if(!st){st=document.createElement('style');st.id='wb-adshield-css';");
+        js.append("st.textContent='.ytp-ad-module,.ytp-ad-overlay-container,.ytp-ad-progress-list,.video-ads,.ytp-ad-player-overlay,.ytp-ad-player-overlay-instream-info,ytd-ad-slot-renderer,ytd-in-feed-ad-layout-renderer,ytd-promoted-sparkles-web-renderer,ytm-ad-slot-renderer,ytm-promoted-sparkles-web-renderer,ytm-companion-slot-renderer,ytd-companion-slot-renderer,ytd-banner-promo-renderer,ytd-statement-banner-renderer,#masthead-ad,#player-ads,ins.adsbygoogle,[data-adspyglass],[class*=\"adspyglass\"],[data-zone-id],[id*=\"popunder\"],[class*=\"ad-banner\"],[class*=\"ad-overlay\"],[id*=\"popup-ad\"],[data-ad-slot]{display:none!important;visibility:hidden!important;pointer-events:none!important;}';");
         js.append("(document.head||document.documentElement).appendChild(st);}}");
 
         // 6. Fast loop for YouTube ad auto-skip/fast-forward, DOM cleanup, video sniffer & media state reporting
@@ -2770,6 +3171,12 @@ public final class WorkKitSmartBrowser {
 
         js.append("}catch(e){}})();");
         view.evaluateJavascript(js.toString(), null);
+
+        // Evaluate synced unified DOM Shield (MutationObserver, Shadow DOM, Scoring Engine, Notification Guard)
+        String unifiedScript = syncedDomShieldScript;
+        if (unifiedScript != null && !unifiedScript.isEmpty() && (!earlyPhase || adShieldEnabled)) {
+            view.evaluateJavascript(unifiedScript, null);
+        }
     }
 
     private static int dp(Context ctx, int dp) {

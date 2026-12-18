@@ -153,8 +153,12 @@ export interface WorkKitNativePlugin {
       type:
         | 'blocked_intent'
         | 'blocked_ad'
+        | 'blocked_tracker'
         | 'blocked_popup'
+        | 'blocked_redirect'
         | 'blocked_duplicate'
+        | 'cosmetic_hidden'
+        | 'adblock_diag'
         | 'media_detected'
         | 'page_started'
         | 'page_progress'
@@ -163,12 +167,15 @@ export interface WorkKitNativePlugin {
         | 'open_new_tab'
         | 'desktop_mode_changed'
         | 'fullscreen_changed'
-        | 'diag_log';
+        | 'diag_log'
+        | 'link_context_menu';
       tabId?: string;
       detail?: string;
       url?: string;
       mimeType?: string;
       title?: string;
+      imageUrl?: string;
+      kind?: string;
       artist?: string;
       playing?: boolean;
       progress?: number;
@@ -179,8 +186,12 @@ export interface WorkKitNativePlugin {
       inFullscreen?: boolean;
       isPrivate?: boolean;
       rule?: string;
+      selector?: string;
+      reason?: string;
+      resourceType?: string;
+      score?: number;
       suppressToast?: boolean;
-      category?: 'Cloudflare' | 'Popup' | 'Privacy' | 'Navigation';
+      category?: 'Cloudflare' | 'Popup' | 'Privacy' | 'Navigation' | 'ad' | 'tracker' | 'popup' | 'redirect' | 'cosmetic' | 'allow';
       level?: 'info' | 'warning' | 'error';
     }) => void
   ): Promise<PluginListenerHandle>;
@@ -264,7 +275,30 @@ export interface WorkKitNativePlugin {
     cloudflareChallengeExceptionEnabled?: boolean;
     privateSessionPolicy?: 'session-domains' | 'strict-all-site-data';
     diagnosticLoggingEnabled?: boolean;
+    adBlockingEnabled?: boolean;
+    trackerBlockingEnabled?: boolean;
+    strictTrackingProtection?: boolean;
+    cosmeticFilteringEnabled?: boolean;
+    smartScoringEnabled?: boolean;
+    adSpyglassProtectionEnabled?: boolean;
+    notificationPromptGuardEnabled?: boolean;
+    redirectProtectionLevel?: 'off' | 'balanced' | 'strict';
+    adBlockDiagnosticMode?: boolean;
   }): Promise<{ ok: boolean }>;
+  syncAdBlockRules(options: {
+    blockedDomainsJson: string;
+    trackerDomainsJson: string;
+    exceptionDomainsJson: string;
+    urlPatternsJson: string;
+    importantPatternsJson: string;
+    genericCosmeticSelectorsJson: string;
+    domainCosmeticRulesJson: string;
+    cosmeticExceptionRulesJson: string;
+    perSiteExceptionsJson: string;
+    domShieldScript: string;
+    configJson?: string;
+  }): Promise<{ ok: boolean; syncedRules?: number }>;
+  clearAdBlockRuntimeState(options?: { tabId?: string }): Promise<{ ok: boolean }>;
   getBrowserDiagnostics(options?: { tabId?: string }): Promise<{
     platform: 'android-webview';
     webViewVersion: string;
@@ -286,6 +320,9 @@ export interface WorkKitNativePlugin {
     cloudflareLastStatus: string;
     popupBlockedCount: number;
     duplicateTabBlockedCount: number;
+    trackerBlockedCount?: number;
+    redirectBlockedCount?: number;
+    hiddenElementCount?: number;
     activeTabId: string;
     activeTabUrl: string;
     activeTabPrivate: boolean;

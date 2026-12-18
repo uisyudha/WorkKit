@@ -1,12 +1,19 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
+import { Clipboard } from '@capacitor/clipboard';
+import { Share } from '@capacitor/share';
 import {
+  AdBlockDiagnosticEvent,
+  AdBlockEngineSettings,
   AppLogEntry,
   BrowserCookieSummaryItem,
   BrowserHistoryEntry,
   BrowserProtectionSettings,
   BrowserTabItem,
   DiagnosticStatus,
+  FilterListEntry,
+  FilterListId,
+  RedirectProtectionLevel,
   SniffedMediaItem,
   WebsiteCompatibilityReport,
   WorkKitSettings,
@@ -29,6 +36,18 @@ import {
   DEFAULT_BROWSER_PROTECTION_SETTINGS,
   sharedWebsiteDiagnostics,
 } from '../utils/websiteCompatibilityDiagnostics';
+import {
+  DEFAULT_ADBLOCK_ENGINE_SETTINGS,
+  isHostAllowlisted,
+  normalizeSiteExceptionDomain,
+  sharedFilterListManager,
+} from '../utils/filterListManager';
+import {
+  scoreNetworkRequest,
+  sharedAdBlockDiagnostics,
+  sharedRedirectGuard,
+} from '../utils/smartAdScoring';
+import { buildUnifiedDomShieldScript } from '../utils/domShieldScriptBuilder';
 import { isNativeBridgeAvailable, WorkKitNative } from '../utils/nativeBridge';
 
 export interface SmartBrowserDownloadPayload {
@@ -91,6 +110,7 @@ const RESOLUTION_PRESETS = [
 const BROWSER_HISTORY_STORAGE_KEY = 'workkit_smart_browser_history_v1';
 const BROWSER_PRIVACY_STORAGE_KEY = 'workkit_smart_browser_privacy_v1';
 const BROWSER_PROTECTION_STORAGE_KEY = 'workkit_smart_browser_protection_v1';
+const ADBLOCK_ENGINE_STORAGE_KEY = 'workkit_adblock_settings_v1';
 const MAX_HISTORY_ENTRIES = 150;
 
 function extractDomainLabel(rawUrl: string): string {
@@ -287,6 +307,71 @@ function saveProtectionSettings(next: BrowserProtectionSettings): void {
   }
 }
 
+function loadAdBlockSettings(): AdBlockEngineSettings {
+  if (typeof window === 'undefined') return DEFAULT_ADBLOCK_ENGINE_SETTINGS;
+  try {
+    const raw = window.localStorage.getItem(ADBLOCK_ENGINE_STORAGE_KEY);
+    if (!raw) return DEFAULT_ADBLOCK_ENGINE_SETTINGS;
+    const parsed = JSON.parse(raw) as Partial<AdBlockEngineSettings>;
+    const level: RedirectProtectionLevel =
+      parsed.redirectProtectionLevel === 'off' ||
+      parsed.redirectProtectionLevel === 'strict'
+        ? parsed.redirectProtectionLevel
+        : 'balanced';
+    return {
+      adBlockingEnabled:
+        typeof parsed.adBlockingEnabled === 'boolean'
+          ? parsed.adBlockingEnabled
+          : DEFAULT_ADBLOCK_ENGINE_SETTINGS.adBlockingEnabled,
+      trackerBlockingEnabled:
+        typeof parsed.trackerBlockingEnabled === 'boolean'
+          ? parsed.trackerBlockingEnabled
+          : DEFAULT_ADBLOCK_ENGINE_SETTINGS.trackerBlockingEnabled,
+      strictTrackingProtection:
+        typeof parsed.strictTrackingProtection === 'boolean'
+          ? parsed.strictTrackingProtection
+          : DEFAULT_ADBLOCK_ENGINE_SETTINGS.strictTrackingProtection,
+      cosmeticFilteringEnabled:
+        typeof parsed.cosmeticFilteringEnabled === 'boolean'
+          ? parsed.cosmeticFilteringEnabled
+          : DEFAULT_ADBLOCK_ENGINE_SETTINGS.cosmeticFilteringEnabled,
+      smartScoringEnabled:
+        typeof parsed.smartScoringEnabled === 'boolean'
+          ? parsed.smartScoringEnabled
+          : DEFAULT_ADBLOCK_ENGINE_SETTINGS.smartScoringEnabled,
+      adSpyglassProtectionEnabled:
+        typeof parsed.adSpyglassProtectionEnabled === 'boolean'
+          ? parsed.adSpyglassProtectionEnabled
+          : DEFAULT_ADBLOCK_ENGINE_SETTINGS.adSpyglassProtectionEnabled,
+      notificationPromptGuardEnabled:
+        typeof parsed.notificationPromptGuardEnabled === 'boolean'
+          ? parsed.notificationPromptGuardEnabled
+          : DEFAULT_ADBLOCK_ENGINE_SETTINGS.notificationPromptGuardEnabled,
+      redirectProtectionLevel: level,
+      adBlockDiagnosticMode:
+        typeof parsed.adBlockDiagnosticMode === 'boolean'
+          ? parsed.adBlockDiagnosticMode
+          : DEFAULT_ADBLOCK_ENGINE_SETTINGS.adBlockDiagnosticMode,
+      perSiteExceptions: Array.isArray(parsed.perSiteExceptions)
+        ? parsed.perSiteExceptions
+            .map((d) => (typeof d === 'string' ? normalizeSiteExceptionDomain(d) : ''))
+            .filter(Boolean)
+        : [],
+    };
+  } catch {
+    return DEFAULT_ADBLOCK_ENGINE_SETTINGS;
+  }
+}
+
+function saveAdBlockSettings(next: AdBlockEngineSettings): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(ADBLOCK_ENGINE_STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // ignore storage errors
+  }
+}
+
 function getDiagnosticStatusBadgeClass(status: DiagnosticStatus): string {
   switch (status) {
     case 'PASS':
@@ -346,10 +431,20 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
   const [historyEntries, setHistoryEntries] = useState<BrowserHistoryEntry[]>(loadBrowserHistory);
   const [historySheetOpen, setHistorySheetOpen] = useState(false);
   const [diagnosticsSheetOpen, setDiagnosticsSheetOpen] = useState(false);
-  const [diagnosticsTab, setDiagnosticsTab] = useState<'settings' | 'report'>('settings');
+  const [diagnosticsTab, setDiagnosticsTab] = useState<'settings' | 'adblock' | 'report'>('settings');
   const [protectionSettings, setProtectionSettings] = useState<BrowserProtectionSettings>(
     loadProtectionSettings
   );
+  const [adBlockSettings, setAdBlockSettings] = useState<AdBlockEngineSettings>(loadAdBlockSettings);
+  const [filterLists, setFilterLists] = useState<FilterListEntry[]>(() =>
+    sharedFilterListManager.getEntries()
+  );
+  const [updatingFilterLists, setUpdatingFilterLists] = useState(false);
+  const [adBlockDiagnostics, setAdBlockDiagnostics] = useState<AdBlockDiagnosticEvent[]>(() =>
+    sharedAdBlockDiagnostics.getEvents()
+  );
+  const [newExceptionInput, setNewExceptionInput] = useState('');
+  const [resetFiltersConfirmOpen, setResetFiltersConfirmOpen] = useState(false);
   const [compatibilityReport, setCompatibilityReport] = useState<WebsiteCompatibilityReport | null>(null);
   const [diagnosticsLoading, setDiagnosticsLoading] = useState(false);
   const [historyTab, setHistoryTab] = useState<'history' | 'cookies'>('history');
@@ -365,6 +460,13 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
   }>({ hasCookies: false, domains: [], loading: false });
   const [loadProgress, setLoadProgress] = useState(0);
   const [progressVisible, setProgressVisible] = useState(false);
+  const [linkContextMenu, setLinkContextMenu] = useState<{
+    url: string;
+    title: string;
+    imageUrl?: string;
+    kind?: string;
+  } | null>(null);
+  const [linkPreviewBroken, setLinkPreviewBroken] = useState(false);
 
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const inlineYtIframeRef = useRef<HTMLIFrameElement | null>(null);
@@ -377,15 +479,27 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
   privacyModeRef.current = privacyMode;
   const protectionSettingsRef = useRef<BrowserProtectionSettings>(protectionSettings);
   protectionSettingsRef.current = protectionSettings;
+  const adBlockSettingsRef = useRef<AdBlockEngineSettings>(adBlockSettings);
+  adBlockSettingsRef.current = adBlockSettings;
   const activeTabIdRef = useRef<string>(activeTab?.id || '');
   activeTabIdRef.current = activeTab?.id || '';
   const tabsRef = useRef<BrowserTabItem[]>(tabs);
   tabsRef.current = tabs;
   const nativeAttachedRef = useRef(false);
-  const openNewTabRef = useRef<(url: string, openerTabId?: string, manual?: boolean) => void>(() => {});
+  const openNewTabRef = useRef<
+    (
+      url: string,
+      openerTabId?: string,
+      manual?: boolean,
+      options?: { switchToTab?: boolean; forcePrivate?: boolean }
+    ) => void
+  >(() => {});
   const diagCountersRef = useRef({
     popupBlockedCount: 0,
     duplicateTabBlockedCount: 0,
+    trackerBlockedCount: 0,
+    redirectBlockedCount: 0,
+    hiddenElementCount: 0,
     cloudflareChallengeRequestsAllowed: 0,
     cloudflareChallengeRequestsBlocked: 0,
     cloudflareLoopDetected: false,
@@ -511,6 +625,37 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
         enabled: protectionSettingsRef.current.diagnosticLoggingEnabled,
         isPrivateSession: isPrivateTab ?? privacyModeRef.current,
       });
+    },
+    []
+  );
+
+  const recordAdBlockDiag = useCallback(
+    (params: {
+      kind: AdBlockDiagnosticEvent['kind'];
+      category: AdBlockDiagnosticEvent['category'];
+      rawUrl: string;
+      resourceType?: string;
+      matchedRule: string;
+      reason: string;
+      confidenceScore?: number;
+      selector?: string;
+      isPrivateSession?: boolean;
+    }) => {
+      const recorded = sharedAdBlockDiagnostics.record({
+        kind: params.kind,
+        category: params.category,
+        rawUrl: params.rawUrl,
+        resourceType: params.resourceType || 'other',
+        matchedRule: params.matchedRule,
+        reason: params.reason,
+        confidenceScore: params.confidenceScore,
+        selector: params.selector,
+        isPrivateSession: params.isPrivateSession ?? privacyModeRef.current,
+        enabled: adBlockSettingsRef.current.adBlockDiagnosticMode,
+      });
+      if (recorded) {
+        setAdBlockDiagnostics(sharedAdBlockDiagnostics.getEvents());
+      }
     },
     []
   );
@@ -700,11 +845,98 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
     ]
   );
 
+  const syncAdBlockToNative = useCallback(
+    async (nextAdBlock: AdBlockEngineSettings, currentUrl?: string) => {
+      if (!nativeAvailable) return;
+      try {
+        const pack = sharedFilterListManager.extractNativeRulePack(nextAdBlock);
+        let siteExceptionActive = false;
+        if (currentUrl) {
+          try {
+            const host = new URL(currentUrl).hostname;
+            siteExceptionActive = isHostAllowlisted(host, nextAdBlock.perSiteExceptions);
+          } catch {
+            siteExceptionActive = false;
+          }
+        }
+        const domScript = buildUnifiedDomShieldScript({
+          pageUrl: currentUrl || '',
+          adShieldEnabled,
+          cosmeticFilteringEnabled: nextAdBlock.cosmeticFilteringEnabled,
+          smartScoringEnabled: nextAdBlock.smartScoringEnabled,
+          adSpyglassProtectionEnabled: nextAdBlock.adSpyglassProtectionEnabled,
+          notificationPromptGuardEnabled: nextAdBlock.notificationPromptGuardEnabled,
+          popupProtectionEnabled: protectionSettingsRef.current.popupProtectionEnabled,
+          redirectProtectionLevel: nextAdBlock.redirectProtectionLevel,
+          diagnosticMode: nextAdBlock.adBlockDiagnosticMode,
+          siteExceptionActive,
+          genericSelectors: pack.genericCosmeticSelectors,
+          domainCosmeticRules: pack.domainCosmeticRules,
+          cosmeticExceptionRules: pack.cosmeticExceptionRules,
+          dynamicBlockedDomains: pack.blockedDomains,
+          transport: 'webview',
+        });
+
+        await WorkKitNative.setEmbeddedBrowserConfig({
+          ...protectionSettingsRef.current,
+          adBlockingEnabled: nextAdBlock.adBlockingEnabled,
+          trackerBlockingEnabled: nextAdBlock.trackerBlockingEnabled,
+          strictTrackingProtection: nextAdBlock.strictTrackingProtection,
+          cosmeticFilteringEnabled: nextAdBlock.cosmeticFilteringEnabled,
+          smartScoringEnabled: nextAdBlock.smartScoringEnabled,
+          adSpyglassProtectionEnabled: nextAdBlock.adSpyglassProtectionEnabled,
+          notificationPromptGuardEnabled: nextAdBlock.notificationPromptGuardEnabled,
+          redirectProtectionLevel: nextAdBlock.redirectProtectionLevel,
+          adBlockDiagnosticMode: nextAdBlock.adBlockDiagnosticMode,
+        });
+        await WorkKitNative.syncAdBlockRules({
+          blockedDomainsJson: JSON.stringify(pack.blockedDomains),
+          trackerDomainsJson: JSON.stringify(pack.trackerDomains),
+          exceptionDomainsJson: JSON.stringify(pack.exceptionDomains),
+          urlPatternsJson: JSON.stringify(pack.urlPatterns),
+          importantPatternsJson: JSON.stringify(pack.importantPatterns),
+          genericCosmeticSelectorsJson: JSON.stringify(pack.genericCosmeticSelectors),
+          domainCosmeticRulesJson: JSON.stringify(pack.domainCosmeticRules),
+          cosmeticExceptionRulesJson: JSON.stringify(pack.cosmeticExceptionRules),
+          perSiteExceptionsJson: JSON.stringify(pack.perSiteExceptions),
+          domShieldScript: domScript,
+          configJson: JSON.stringify({
+            adBlockingEnabled: nextAdBlock.adBlockingEnabled,
+            trackerBlockingEnabled: nextAdBlock.trackerBlockingEnabled,
+            strictTrackingProtection: nextAdBlock.strictTrackingProtection,
+            cosmeticFilteringEnabled: nextAdBlock.cosmeticFilteringEnabled,
+            smartScoringEnabled: nextAdBlock.smartScoringEnabled,
+            adSpyglassProtectionEnabled: nextAdBlock.adSpyglassProtectionEnabled,
+            notificationPromptGuardEnabled: nextAdBlock.notificationPromptGuardEnabled,
+            redirectProtectionLevel: nextAdBlock.redirectProtectionLevel,
+            adBlockDiagnosticMode: nextAdBlock.adBlockDiagnosticMode,
+          }),
+        });
+      } catch {
+        // Keep browser responsive if native bridge is temporarily detached
+      }
+    },
+    [adShieldEnabled, nativeAvailable]
+  );
+
+  // Initialize cached filter lists from IndexedDB on mount
+  useEffect(() => {
+    let cancelled = false;
+    void sharedFilterListManager.initialize().then((entries) => {
+      if (cancelled) return;
+      setFilterLists(entries);
+      void syncAdBlockToNative(adBlockSettingsRef.current, activeTab?.url);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [syncAdBlockToNative]);
+
   // Sync protection & compatibility configuration into native WebView
   useEffect(() => {
     if (!nativeAvailable) return;
-    void WorkKitNative.setEmbeddedBrowserConfig(protectionSettings).catch(() => {});
-  }, [nativeAvailable, protectionSettings]);
+    void syncAdBlockToNative(adBlockSettings, activeTab?.url);
+  }, [activeTab?.url, adBlockSettings, nativeAvailable, protectionSettings, syncAdBlockToNative]);
 
   const refreshDiagnosticsReport = useCallback(async () => {
     setDiagnosticsLoading(true);
@@ -726,6 +958,9 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
           protectionSettings: protectionSettingsRef.current,
           popupBlockedCount: diagCountersRef.current.popupBlockedCount,
           duplicateTabBlockedCount: diagCountersRef.current.duplicateTabBlockedCount,
+          trackerBlockedCount: diagCountersRef.current.trackerBlockedCount,
+          redirectBlockedCount: diagCountersRef.current.redirectBlockedCount,
+          hiddenElementCount: diagCountersRef.current.hiddenElementCount,
           cloudflareChallengeRequestsAllowed:
             diagCountersRef.current.cloudflareChallengeRequestsAllowed,
           cloudflareChallengeRequestsBlocked:
@@ -748,13 +983,149 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
         const next = { ...prev, ...patch };
         saveProtectionSettings(next);
         if (nativeAvailable) {
-          void WorkKitNative.setEmbeddedBrowserConfig(next).catch(() => {});
+          void WorkKitNative.setEmbeddedBrowserConfig({
+            ...next,
+            adBlockingEnabled: adBlockSettingsRef.current.adBlockingEnabled,
+            trackerBlockingEnabled: adBlockSettingsRef.current.trackerBlockingEnabled,
+            strictTrackingProtection: adBlockSettingsRef.current.strictTrackingProtection,
+            cosmeticFilteringEnabled: adBlockSettingsRef.current.cosmeticFilteringEnabled,
+            smartScoringEnabled: adBlockSettingsRef.current.smartScoringEnabled,
+            adSpyglassProtectionEnabled: adBlockSettingsRef.current.adSpyglassProtectionEnabled,
+            notificationPromptGuardEnabled: adBlockSettingsRef.current.notificationPromptGuardEnabled,
+            redirectProtectionLevel: adBlockSettingsRef.current.redirectProtectionLevel,
+            adBlockDiagnosticMode: adBlockSettingsRef.current.adBlockDiagnosticMode,
+          }).catch(() => {});
         }
         return next;
       });
     },
     [nativeAvailable]
   );
+
+  const updateAdBlockSettings = useCallback(
+    (patch: Partial<AdBlockEngineSettings>) => {
+      setAdBlockSettings((prev) => {
+        const next: AdBlockEngineSettings = {
+          ...prev,
+          ...patch,
+          perSiteExceptions: patch.perSiteExceptions
+            ? Array.from(new Set(patch.perSiteExceptions.map(normalizeSiteExceptionDomain).filter(Boolean)))
+            : prev.perSiteExceptions,
+        };
+        saveAdBlockSettings(next);
+        if (nativeAvailable) {
+          void syncAdBlockToNative(next, activeTab?.url);
+        } else if (
+          patch.perSiteExceptions !== undefined ||
+          patch.cosmeticFilteringEnabled !== undefined ||
+          patch.adBlockingEnabled !== undefined
+        ) {
+          setIframeRefreshKey((k) => k + 1);
+        }
+        return next;
+      });
+    },
+    [activeTab?.url, nativeAvailable, syncAdBlockToNative]
+  );
+
+  const handleToggleSiteException = useCallback(
+    (targetDomainRaw?: string) => {
+      const cleanHost = normalizeSiteExceptionDomain(targetDomainRaw || activeTab?.url || '');
+      if (!cleanHost) return;
+      const currentlyAllowed = isHostAllowlisted(cleanHost, adBlockSettingsRef.current.perSiteExceptions);
+      if (currentlyAllowed) {
+        const remaining = adBlockSettingsRef.current.perSiteExceptions.filter(
+          (entry) => normalizeSiteExceptionDomain(entry) !== cleanHost
+        );
+        updateAdBlockSettings({ perSiteExceptions: remaining });
+        showToast(`Perlindungan AdBlock diaktifkan kembali di ${cleanHost}`);
+      } else {
+        updateAdBlockSettings({
+          perSiteExceptions: [...adBlockSettingsRef.current.perSiteExceptions, cleanHost],
+        });
+        showToast(`AdBlock dinonaktifkan untuk ${cleanHost}`);
+      }
+      if (nativeAvailable && nativeAttachedRef.current) {
+        void WorkKitNative.embeddedBrowserReload({ tabId: activeTab?.id });
+      }
+    },
+    [activeTab?.id, activeTab?.url, nativeAvailable, showToast, updateAdBlockSettings]
+  );
+
+  const handleAddCustomException = useCallback(() => {
+    const clean = normalizeSiteExceptionDomain(newExceptionInput);
+    if (!clean || !clean.includes('.')) {
+      showToast('Masukkan domain valid (contoh: example.com)');
+      return;
+    }
+    if (!isHostAllowlisted(clean, adBlockSettingsRef.current.perSiteExceptions)) {
+      updateAdBlockSettings({
+        perSiteExceptions: [...adBlockSettingsRef.current.perSiteExceptions, clean],
+      });
+    }
+    setNewExceptionInput('');
+    showToast(`${clean} ditambahkan ke pengecualian situs`);
+  }, [newExceptionInput, showToast, updateAdBlockSettings]);
+
+  const handleRemoveException = useCallback(
+    (domain: string) => {
+      const target = normalizeSiteExceptionDomain(domain);
+      updateAdBlockSettings({
+        perSiteExceptions: adBlockSettingsRef.current.perSiteExceptions.filter(
+          (item) => normalizeSiteExceptionDomain(item) !== target
+        ),
+      });
+      showToast(`${target} dihapus dari pengecualian`);
+    },
+    [showToast, updateAdBlockSettings]
+  );
+
+  const handleToggleFilterList = useCallback(
+    (id: FilterListId, enabled: boolean) => {
+      const nextEntries = sharedFilterListManager.setListEnabled(id, enabled);
+      setFilterLists(nextEntries);
+      void syncAdBlockToNative(adBlockSettingsRef.current, activeTab?.url);
+      if (!nativeAvailable) {
+        setIframeRefreshKey((k) => k + 1);
+      }
+    },
+    [activeTab?.url, nativeAvailable, syncAdBlockToNative]
+  );
+
+  const handleRefreshFilterLists = useCallback(async () => {
+    if (updatingFilterLists) return;
+    setUpdatingFilterLists(true);
+    try {
+      const result = await sharedFilterListManager.updateAllEnabledLists(true);
+      setFilterLists(result.entries);
+      await syncAdBlockToNative(adBlockSettingsRef.current, activeTab?.url);
+      if (result.failedIds.length === 0) {
+        showToast(`Daftar filter diperbarui (${result.updatedIds.length} list aktif)`);
+      } else if (result.updatedIds.length > 0) {
+        showToast(
+          `${result.updatedIds.length} list diperbarui, ${result.failedIds.length} memakai cache offline`
+        );
+      } else {
+        showToast('Gagal mengunduh pembaruan — tetap memakai daftar lokal');
+      }
+    } catch {
+      showToast('Gagal memperbarui daftar filter');
+    } finally {
+      setUpdatingFilterLists(false);
+    }
+  }, [activeTab?.url, showToast, syncAdBlockToNative, updatingFilterLists]);
+
+  const handleConfirmResetFilters = useCallback(async () => {
+    setResetFiltersConfirmOpen(false);
+    const resetEntries = await sharedFilterListManager.resetToBundledDefaults();
+    setFilterLists(resetEntries);
+    saveAdBlockSettings(DEFAULT_ADBLOCK_ENGINE_SETTINGS);
+    setAdBlockSettings(DEFAULT_ADBLOCK_ENGINE_SETTINGS);
+    sharedAdBlockDiagnostics.clear();
+    setAdBlockDiagnostics([]);
+    await syncAdBlockToNative(DEFAULT_ADBLOCK_ENGINE_SETTINGS, activeTab?.url);
+    showToast('Pengaturan & daftar filter dikembalikan ke default');
+  }, [activeTab?.url, showToast, syncAdBlockToNative]);
 
   // Measure viewport & attach/update real native Android WebView when running on APK
   const syncNativeViewport = useCallback(
@@ -772,6 +1143,8 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
               !shieldSheetOpen &&
               !historySheetOpen &&
               !diagnosticsSheetOpen &&
+              !resetFiltersConfirmOpen &&
+              !linkContextMenu &&
               !externalModalOpen &&
               !menuOpen);
 
@@ -789,7 +1162,7 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
           height: rect.height,
           visible: shouldShow,
         });
-        void WorkKitNative.setEmbeddedBrowserConfig(protectionSettingsRef.current).catch(() => {});
+        void syncAdBlockToNative(adBlockSettingsRef.current, activeTab.url);
       } else {
         void WorkKitNative.setEmbeddedBrowserVisible({
           visible: shouldShow,
@@ -809,10 +1182,13 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
       externalModalOpen,
       historySheetOpen,
       isNativeFullscreen,
+      linkContextMenu,
       menuOpen,
       nativeAvailable,
       privacyMode,
+      resetFiltersConfirmOpen,
       shieldSheetOpen,
+      syncAdBlockToNative,
       tabsOpen,
     ]
   );
@@ -946,6 +1322,7 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
       const tabIsPrivate = Boolean(ev.isPrivate ?? targetTab?.isPrivate ?? privacyModeRef.current);
 
       if (ev.type === 'blocked_intent') {
+        diagCountersRef.current.redirectBlockedCount += 1;
         updateTab(targetTabId, (t) => ({
           ...t,
           blockedRedirects: t.blockedRedirects + 1,
@@ -954,11 +1331,99 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
         if (isActiveTabEvent) showToast(msg);
         onAddLog('Smart Browser', msg, 'warning');
         recordBrowserDiagLog('Popup', `External intent blocked (${ev.detail || 'app'})`, 'warning', tabIsPrivate);
+        recordAdBlockDiag({
+          kind: 'redirect',
+          category: 'redirect',
+          rawUrl: ev.url || targetTab?.url || '',
+          matchedRule: `intent:${ev.detail || 'external'}`,
+          reason: msg,
+          isPrivateSession: tabIsPrivate,
+        });
       } else if (ev.type === 'blocked_ad') {
         updateTab(targetTabId, (t) => ({
           ...t,
           blockedAds: t.blockedAds + 1,
         }));
+        recordAdBlockDiag({
+          kind: 'network',
+          category: 'ad',
+          rawUrl: ev.url || ev.detail || targetTab?.url || '',
+          resourceType: ev.resourceType,
+          matchedRule: ev.rule || 'ad-network-filter',
+          reason: ev.reason || 'Permintaan iklan jaringan diblokir',
+          confidenceScore: ev.score,
+          isPrivateSession: tabIsPrivate,
+        });
+      } else if (ev.type === 'blocked_tracker') {
+        diagCountersRef.current.trackerBlockedCount += 1;
+        updateTab(targetTabId, (t) => ({
+          ...t,
+          blockedTrackers: (t.blockedTrackers || 0) + 1,
+        }));
+        recordAdBlockDiag({
+          kind: 'tracker',
+          category: 'tracker',
+          rawUrl: ev.url || ev.detail || targetTab?.url || '',
+          resourceType: ev.resourceType,
+          matchedRule: ev.rule || 'tracker-filter',
+          reason: ev.reason || 'Pelacak / pixel analitik diblokir',
+          confidenceScore: ev.score,
+          isPrivateSession: tabIsPrivate,
+        });
+      } else if (ev.type === 'blocked_redirect') {
+        diagCountersRef.current.redirectBlockedCount += 1;
+        updateTab(targetTabId, (t) => ({
+          ...t,
+          blockedRedirects: t.blockedRedirects + 1,
+        }));
+        if (isActiveTabEvent && !ev.suppressToast) {
+          showToast('1 redirect iklan dicegah oleh RedirectGuard');
+        }
+        recordBrowserDiagLog('Navigation', `Redirect blocked (${ev.reason || 'ad-redirect'})`, 'warning', tabIsPrivate);
+        recordAdBlockDiag({
+          kind: 'redirect',
+          category: 'redirect',
+          rawUrl: ev.url || targetTab?.url || '',
+          matchedRule: ev.rule || 'redirect-guard',
+          reason: ev.reason || 'Redirect iklan otomatis diblokir',
+          confidenceScore: ev.score,
+          isPrivateSession: tabIsPrivate,
+        });
+      } else if (ev.type === 'cosmetic_hidden') {
+        diagCountersRef.current.hiddenElementCount += 1;
+        updateTab(targetTabId, (t) => ({
+          ...t,
+          hiddenElements: (t.hiddenElements || 0) + 1,
+        }));
+        recordAdBlockDiag({
+          kind: 'cosmetic',
+          category: 'cosmetic',
+          rawUrl: ev.url || targetTab?.url || '',
+          matchedRule: ev.selector || 'cosmetic-selector',
+          selector: ev.selector,
+          reason: ev.reason || 'Elemen iklan / overlay disembunyikan',
+          confidenceScore: ev.score,
+          isPrivateSession: tabIsPrivate,
+        });
+      } else if (ev.type === 'adblock_diag') {
+        recordAdBlockDiag({
+          kind: (ev.kind as AdBlockDiagnosticEvent['kind']) || 'network',
+          category:
+            ev.category === 'tracker' ||
+            ev.category === 'popup' ||
+            ev.category === 'redirect' ||
+            ev.category === 'cosmetic' ||
+            ev.category === 'allow'
+              ? ev.category
+              : 'ad',
+          rawUrl: ev.url || targetTab?.url || '',
+          resourceType: ev.resourceType,
+          matchedRule: ev.rule || ev.selector || 'adblock-engine',
+          reason: ev.reason || ev.detail || 'Event pemfilteran AdBlock',
+          confidenceScore: ev.score,
+          selector: ev.selector,
+          isPrivateSession: tabIsPrivate,
+        });
       } else if (ev.type === 'blocked_duplicate') {
         diagCountersRef.current.duplicateTabBlockedCount += 1;
         updateTab(targetTabId, (t) => ({
@@ -983,9 +1448,24 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
           }
         }
         recordBrowserDiagLog('Popup', `Native popup blocked (${ev.rule || 'popup'})`, 'warning', tabIsPrivate);
+        recordAdBlockDiag({
+          kind: 'popup',
+          category: 'popup',
+          rawUrl: ev.url || targetTab?.url || '',
+          matchedRule: ev.rule || 'popup-guard',
+          reason: 'Pop-up / tab liar dicegah',
+          isPrivateSession: tabIsPrivate,
+        });
       } else if (ev.type === 'diag_log' && ev.detail) {
+        const mappedCat =
+          ev.category === 'Cloudflare' ||
+          ev.category === 'Popup' ||
+          ev.category === 'Privacy' ||
+          ev.category === 'Navigation'
+            ? ev.category
+            : 'Navigation';
         recordBrowserDiagLog(
-          ev.category || 'Navigation',
+          mappedCat,
           ev.detail,
           ev.level || 'info',
           tabIsPrivate
@@ -1057,6 +1537,19 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
         }
       } else if (ev.type === 'fullscreen_changed') {
         setIsNativeFullscreen(Boolean(ev.inFullscreen));
+      } else if (ev.type === 'link_context_menu' && ev.url && isActiveTabEvent) {
+        const cleanUrl = ev.url.trim();
+        if (/^https?:\/\//i.test(cleanUrl)) {
+          setMenuOpen(false);
+          setQuickAccessOpen(false);
+          setLinkPreviewBroken(false);
+          setLinkContextMenu({
+            url: cleanUrl,
+            title: (ev.title || '').trim(),
+            imageUrl: ev.imageUrl && /^https?:\/\//i.test(ev.imageUrl) ? ev.imageUrl : undefined,
+            kind: ev.kind,
+          });
+        }
       }
     }).then((h) => handles.push(h));
 
@@ -1074,6 +1567,7 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
     finishProgressBar,
     nativeAvailable,
     onAddLog,
+    recordAdBlockDiag,
     recordBrowserDiagLog,
     recordVisitedHistory,
     registerSniffedMedia,
@@ -1096,6 +1590,7 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
 
       // 1. Check external app intent / deep links
       if (shieldCheck.blocked && shieldCheck.reason === 'external-intent') {
+        diagCountersRef.current.redirectBlockedCount += 1;
         updateTab(activeTab.id, (t) => ({
           ...t,
           blockedRedirects: t.blockedRedirects + 1,
@@ -1112,15 +1607,65 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
         cloudflareChallengeExceptionEnabled: cfExcept,
       });
 
-      // 2. Check ad/tracker URL navigation (honoring Cloudflare challenge resource exception)
-      if (navShield.blocked) {
-        updateTab(activeTab.id, (t) => ({
-          ...t,
-          blockedAds: t.blockedAds + 1,
-        }));
-        showToast('Domain iklan / tracker diblokir oleh AdShield');
-        onAddLog('Smart Browser', `Blocked ad navigation: ${normalized}`, 'warning');
-        return;
+      const currentAdBlock = adBlockSettingsRef.current;
+      let targetHost = '';
+      try {
+        targetHost = new URL(normalized).hostname;
+      } catch {
+        targetHost = '';
+      }
+      const siteAllowlisted = Boolean(
+        targetHost && isHostAllowlisted(targetHost, currentAdBlock.perSiteExceptions)
+      );
+
+      // 2. Check Layer A + Smart Scoring (honoring per-site exceptions & Cloudflare challenge resources)
+      if (!siteAllowlisted && adShieldEnabled) {
+        const filterRes = sharedFilterListManager.evaluateNetworkRequest({
+          url: normalized,
+          sourceUrl: activeTab.url || normalized,
+          type: 'main_frame',
+          settings: currentAdBlock,
+          cloudflareChallengeExceptionEnabled: cfExcept,
+        });
+        const scored = scoreNetworkRequest({
+          url: normalized,
+          pageUrl: activeTab.url || normalized,
+          resourceType: 'main_frame',
+          filterResult: filterRes,
+          settings: currentAdBlock,
+        });
+
+        const blockedByEngine =
+          (navShield.blocked && !filterRes.allowedByException) ||
+          (scored.shouldBlockOrHide &&
+            ((filterRes.category === 'tracker' &&
+              (currentAdBlock.trackerBlockingEnabled || currentAdBlock.strictTrackingProtection)) ||
+              (filterRes.category !== 'tracker' && currentAdBlock.adBlockingEnabled)));
+
+        if (blockedByEngine) {
+          const isTracker = filterRes.category === 'tracker';
+          if (isTracker) {
+            diagCountersRef.current.trackerBlockedCount += 1;
+          }
+          updateTab(activeTab.id, (t) => ({
+            ...t,
+            blockedAds: isTracker ? t.blockedAds : t.blockedAds + 1,
+            blockedTrackers: isTracker ? (t.blockedTrackers || 0) + 1 : t.blockedTrackers || 0,
+          }));
+          recordAdBlockDiag({
+            kind: isTracker ? 'tracker' : 'network',
+            category: isTracker ? 'tracker' : 'ad',
+            rawUrl: normalized,
+            resourceType: 'main_frame',
+            matchedRule: filterRes.matchedRule || navShield.reason,
+            reason: isTracker ? 'Navigasi pelacak diblokir' : 'Navigasi domain iklan diblokir',
+            confidenceScore: scored.score,
+            isPrivateSession: Boolean(activeTab.isPrivate || privacyModeRef.current),
+          });
+          showToast('Domain iklan / tracker diblokir oleh AdShield');
+          onAddLog('Smart Browser', `Blocked ad navigation: ${normalized}`, 'warning');
+          return;
+        }
       }
 
       if (navShield.reason === 'cloudflare-challenge-exception' || isCloudflareChallengePage(normalized)) {
@@ -1203,6 +1748,7 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
       loadYouTubeContext,
       nativeAvailable,
       onAddLog,
+      recordAdBlockDiag,
       recordBrowserDiagLog,
       recordVisitedHistory,
       registerSniffedMedia,
@@ -1239,15 +1785,23 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
         scheme?: string;
         mimeType?: string;
         title?: string;
+        imageUrl?: string;
+        kind?: string;
         urls?: string[];
         blockedCount?: number;
         canAllow?: boolean;
+        selector?: string;
+        reason?: string;
+        score?: number;
+        count?: number;
+        category?: AdBlockDiagnosticEvent['category'];
       } | null;
 
       if (!payload || !payload.__workbenchBrowser || !activeTab) return;
 
       switch (payload.type) {
         case 'WB_BLOCKED_INTENT': {
+          diagCountersRef.current.redirectBlockedCount += 1;
           updateTab(activeTab.id, (t) => ({
             ...t,
             blockedRedirects: t.blockedRedirects + 1,
@@ -1270,6 +1824,79 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
             showToast('1 pop-up / tab liar diblokir oleh AdShield');
           }
           recordBrowserDiagLog('Popup', 'Web fallback blocked popup attempt', 'warning', activeTab.isPrivate);
+          recordAdBlockDiag({
+            kind: 'popup',
+            category: 'popup',
+            rawUrl: payload.url || activeTab.url,
+            matchedRule: 'popup-guard',
+            reason: payload.reason || 'Pop-up / tab liar diblokir',
+            isPrivateSession: activeTab.isPrivate,
+          });
+          break;
+        }
+        case 'WB_BLOCKED_TRACKER': {
+          diagCountersRef.current.trackerBlockedCount += 1;
+          updateTab(activeTab.id, (t) => ({
+            ...t,
+            blockedTrackers: (t.blockedTrackers || 0) + 1,
+          }));
+          recordAdBlockDiag({
+            kind: 'tracker',
+            category: 'tracker',
+            rawUrl: payload.url || activeTab.url,
+            matchedRule: 'tracker-filter',
+            reason: payload.reason || 'Pelacak diblokir',
+            isPrivateSession: activeTab.isPrivate,
+          });
+          break;
+        }
+        case 'WB_BLOCKED_REDIRECT': {
+          diagCountersRef.current.redirectBlockedCount += 1;
+          updateTab(activeTab.id, (t) => ({
+            ...t,
+            blockedRedirects: t.blockedRedirects + 1,
+          }));
+          showToast('1 redirect iklan dicegah oleh RedirectGuard');
+          recordAdBlockDiag({
+            kind: 'redirect',
+            category: 'redirect',
+            rawUrl: payload.url || activeTab.url,
+            matchedRule: 'redirect-guard',
+            reason: payload.reason || 'Redirect iklan diblokir',
+            isPrivateSession: activeTab.isPrivate,
+          });
+          break;
+        }
+        case 'WB_COSMETIC_HIDDEN': {
+          const cnt = Math.max(1, Number(payload.count || 1));
+          diagCountersRef.current.hiddenElementCount += cnt;
+          updateTab(activeTab.id, (t) => ({
+            ...t,
+            hiddenElements: (t.hiddenElements || 0) + cnt,
+          }));
+          recordAdBlockDiag({
+            kind: 'cosmetic',
+            category: 'cosmetic',
+            rawUrl: payload.url || activeTab.url,
+            matchedRule: payload.selector || 'cosmetic-filter',
+            selector: payload.selector,
+            reason: payload.reason || 'Elemen iklan disembunyikan',
+            confidenceScore: payload.score,
+            isPrivateSession: activeTab.isPrivate,
+          });
+          break;
+        }
+        case 'WB_ADBLOCK_DIAG': {
+          recordAdBlockDiag({
+            kind: (payload.kind as AdBlockDiagnosticEvent['kind']) || 'network',
+            category: payload.category || 'ad',
+            rawUrl: payload.url || activeTab.url,
+            matchedRule: payload.selector || 'dom-shield',
+            selector: payload.selector,
+            reason: payload.reason || 'Event filter AdBlock',
+            confidenceScore: payload.score,
+            isPrivateSession: activeTab.isPrivate,
+          });
           break;
         }
         case 'WB_OPEN_NEW_TAB': {
@@ -1289,6 +1916,14 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
             ...t,
             blockedAds: t.blockedAds + 1,
           }));
+          recordAdBlockDiag({
+            kind: 'network',
+            category: 'ad',
+            rawUrl: payload.url || activeTab.url,
+            matchedRule: 'network-filter',
+            reason: 'Permintaan iklan diblokir',
+            isPrivateSession: activeTab.isPrivate,
+          });
           break;
         }
         case 'WB_MEDIA_DETECTED': {
@@ -1336,6 +1971,24 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
           }
           break;
         }
+        case 'WB_LINK_CONTEXT_MENU': {
+          const cleanUrl = (payload.url || '').trim();
+          if (cleanUrl && /^https?:\/\//i.test(cleanUrl)) {
+            setMenuOpen(false);
+            setQuickAccessOpen(false);
+            setLinkPreviewBroken(false);
+            setLinkContextMenu({
+              url: cleanUrl,
+              title: (payload.title || '').trim(),
+              imageUrl:
+                payload.imageUrl && /^https?:\/\//i.test(payload.imageUrl)
+                  ? payload.imageUrl
+                  : undefined,
+              kind: payload.kind,
+            });
+          }
+          break;
+        }
       }
     };
 
@@ -1348,6 +2001,7 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
     nativeAvailable,
     navigateTo,
     onAddLog,
+    recordAdBlockDiag,
     recordBrowserDiagLog,
     recordVisitedHistory,
     registerSniffedMedia,
@@ -1410,6 +2064,14 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
       }
 
       // Priority 2: Close open modals / dialogs / sheets
+      if (resetFiltersConfirmOpen) {
+        setResetFiltersConfirmOpen(false);
+        return true;
+      }
+      if (linkContextMenu) {
+        setLinkContextMenu(null);
+        return true;
+      }
       if (diagnosticsSheetOpen) {
         setDiagnosticsSheetOpen(false);
         return true;
@@ -1544,11 +2206,13 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
     historySearchOpen,
     historySheetOpen,
     historyTab,
+    linkContextMenu,
     menuOpen,
     nativeAvailable,
     privacyMode,
     quickAccessOpen,
     registerBackHandler,
+    resetFiltersConfirmOpen,
     setActiveTabId,
     setTabs,
     shieldSheetOpen,
@@ -1770,6 +2434,9 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
     } else {
       // Leaving Private Mode: perform session cleanup for private session cookies/storage/cache
       const privateTabIds = tabsRef.current.filter((t) => t.isPrivate).map((t) => t.id);
+      privateTabIds.forEach((id) => sharedRedirectGuard.clearTab(id));
+      sharedAdBlockDiagnostics.clear();
+      setAdBlockDiagnostics([]);
       setTabs((prev) =>
         prev.map((t) => ({
           ...t,
@@ -1784,6 +2451,7 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
       setNativeCanGoForward(false);
       if (nativeAvailable && nativeAttachedRef.current) {
         try {
+          await WorkKitNative.clearAdBlockRuntimeState();
           await WorkKitNative.closePrivateSession({
             tabIds: privateTabIds,
             strictAllSiteData:
@@ -1841,7 +2509,12 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
   };
 
   const handleNewTab = useCallback(
-    (initialUrl = 'https://www.google.com', openerTabId?: string, manualNewTab = true) => {
+    (
+      initialUrl = 'https://www.google.com',
+      openerTabId?: string,
+      manualNewTab = true,
+      options?: { switchToTab?: boolean; forcePrivate?: boolean }
+    ) => {
       const normalizedUrl = normalizeBrowserInput(initialUrl);
       // Duplicate tab check ONLY for non-manual / programmatic new-tab requests
       if (
@@ -1854,9 +2527,27 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
         return;
       }
 
+      const shouldSwitch = options?.switchToTab !== false;
+      const shouldForcePrivate = Boolean(options?.forcePrivate);
+      if (shouldForcePrivate && !privacyModeRef.current) {
+        setPrivacyMode(true);
+        privacyModeRef.current = true;
+        if (typeof window !== 'undefined') {
+          try {
+            window.localStorage.setItem(BROWSER_PRIVACY_STORAGE_KEY, '1');
+          } catch {
+            // ignore storage errors
+          }
+        }
+        if (nativeAvailable && nativeAttachedRef.current) {
+          void WorkKitNative.setEmbeddedPrivacyMode({ privacyMode: true }).catch(() => {});
+        }
+        recordBrowserDiagLog('Privacy', 'Private session started from link context menu', 'info', true);
+      }
+
       const newId = `tab_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
       const ytId = extractYouTubeVideoId(normalizedUrl);
-      const isPrivateTab = privacyModeRef.current;
+      const isPrivateTab = shouldForcePrivate ? true : privacyModeRef.current;
       const nextTab: BrowserTabItem = {
         id: newId,
         openerTabId,
@@ -1867,10 +2558,12 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
         historyIndex: 0,
         canGoBack: false,
         canGoForward: false,
-        loading: nativeAvailable,
+        loading: shouldSwitch ? nativeAvailable : false,
         isYoutube: Boolean(ytId),
         youtubeVideoId: ytId,
         blockedAds: 0,
+        blockedTrackers: 0,
+        hiddenElements: 0,
         blockedPopups: 0,
         blockedRedirects: 0,
         detectedMedia: ytId
@@ -1889,6 +2582,12 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
           : [],
       };
       setTabs((prev) => [...prev, nextTab]);
+
+      if (!shouldSwitch) {
+        showToast('Tab baru dibuka di latar belakang');
+        return;
+      }
+
       setActiveTabId(newId);
       setAddressInput(normalizedUrl);
       setNativeCanGoBack(false);
@@ -1916,10 +2615,153 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
       recordBrowserDiagLog,
       setActiveTabId,
       setTabs,
+      showToast,
     ]
   );
 
   openNewTabRef.current = handleNewTab;
+
+  const copyLinkText = useCallback(async (text: string): Promise<boolean> => {
+    try {
+      if (Capacitor.isNativePlatform()) {
+        await Clipboard.write({ string: text });
+        return true;
+      }
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+      await Clipboard.write({ string: text });
+      return true;
+    } catch {
+      return false;
+    }
+  }, []);
+
+  const handleLinkContextAction = useCallback(
+    async (
+      action:
+        | 'open_new_tab'
+        | 'open_background_tab'
+        | 'open_private_tab'
+        | 'copy_url'
+        | 'copy_text'
+        | 'download_link'
+        | 'share_link'
+    ) => {
+      if (!linkContextMenu) return;
+      const targetUrl = linkContextMenu.url;
+      const targetTitle = linkContextMenu.title.trim();
+      const targetDomain = extractDomainLabel(targetUrl);
+      setLinkContextMenu(null);
+
+      switch (action) {
+        case 'open_new_tab': {
+          handleNewTab(targetUrl, activeTab?.id, true, { switchToTab: true });
+          break;
+        }
+        case 'open_background_tab': {
+          handleNewTab(targetUrl, activeTab?.id, true, { switchToTab: false });
+          break;
+        }
+        case 'open_private_tab': {
+          handleNewTab(targetUrl, activeTab?.id, true, { switchToTab: true, forcePrivate: true });
+          showToast('Link dibuka di tab privasi');
+          break;
+        }
+        case 'copy_url': {
+          const ok = await copyLinkText(targetUrl);
+          showToast(ok ? 'Alamat link disalin' : 'Gagal menyalin alamat link');
+          break;
+        }
+        case 'copy_text': {
+          if (targetTitle) {
+            const ok = await copyLinkText(targetTitle);
+            showToast(ok ? 'Teks link disalin' : 'Gagal menyalin teks link');
+          }
+          break;
+        }
+        case 'download_link': {
+          let filename = 'download_link';
+          let ext = '';
+          try {
+            const parsed = new URL(targetUrl);
+            const segment = parsed.pathname.split('/').filter(Boolean).pop() || '';
+            const cleanSeg = decodeURIComponent(segment).replace(/[^\w.-]+/g, '_');
+            if (cleanSeg) {
+              filename = cleanSeg.slice(0, 64);
+              const dotIdx = cleanSeg.lastIndexOf('.');
+              if (dotIdx > 0 && dotIdx < cleanSeg.length - 1) {
+                ext = cleanSeg.slice(dotIdx + 1).toLowerCase();
+              }
+            }
+          } catch {
+            // fallback filename
+          }
+          const isAudio = ['mp3', 'm4a', 'aac', 'wav', 'ogg', 'flac'].includes(ext);
+          const mimeMap: Record<string, string> = {
+            mp3: 'audio/mpeg',
+            m4a: 'audio/mp4',
+            aac: 'audio/aac',
+            wav: 'audio/wav',
+            ogg: 'audio/ogg',
+            mp4: 'video/mp4',
+            webm: 'video/webm',
+            mkv: 'video/x-matroska',
+            pdf: 'application/pdf',
+            zip: 'application/zip',
+            apk: 'application/vnd.android.package-archive',
+            jpg: 'image/jpeg',
+            jpeg: 'image/jpeg',
+            png: 'image/png',
+            webp: 'image/webp',
+          };
+          const mimeType = mimeMap[ext] || (isAudio ? 'audio/mpeg' : 'application/octet-stream');
+          if (!ext) {
+            const base = (targetTitle || targetDomain || 'link_file')
+              .replace(/[^\w.-]+/g, '_')
+              .slice(0, 48);
+            filename = base || 'link_file';
+          }
+          onSendToDownloadManager({
+            url: targetUrl,
+            pageUrl: activeTab?.url || targetUrl,
+            title: targetTitle || filename,
+            filename,
+            qualityLabel: 'Direct Link',
+            formatMode: isAudio ? 'mp3' : 'mp4',
+            mimeType,
+          });
+          showToast('Ditambahkan ke Download Manager');
+          break;
+        }
+        case 'share_link': {
+          try {
+            if (Capacitor.isNativePlatform()) {
+              await Share.share({
+                title: targetTitle || targetDomain,
+                text: targetUrl,
+                url: targetUrl,
+                dialogTitle: 'Bagikan link',
+              });
+            } else if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+              await navigator.share({
+                title: targetTitle || targetDomain,
+                url: targetUrl,
+              });
+            } else {
+              const ok = await copyLinkText(targetUrl);
+              showToast(ok ? 'Link disalin untuk dibagikan' : 'Fitur bagikan tidak tersedia');
+            }
+          } catch {
+            // Ignore user canceling native share sheet
+          }
+          break;
+        }
+      }
+    },
+    [activeTab?.id, activeTab?.url, copyLinkText, handleNewTab, linkContextMenu, onSendToDownloadManager, showToast]
+  );
 
   const handleToggleDesktopMode = () => {
     const next = !desktopMode;
@@ -1943,6 +2785,7 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
       remaining[0];
 
     sharedPopupClassifier.resetTab(tabId);
+    sharedRedirectGuard.clearTab(tabId);
     setTabs(remaining);
     if (activeTabIdRef.current === tabId && nextActive) {
       setActiveTabId(nextActive.id);
@@ -2058,13 +2901,24 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
 
   const totalBlocked =
     (activeTab?.blockedAds || 0) +
+    (activeTab?.blockedTrackers || 0) +
     (activeTab?.blockedPopups || 0) +
     (activeTab?.blockedRedirects || 0);
+
+  const activeSiteDomain = useMemo(
+    () => (activeTab?.url ? normalizeSiteExceptionDomain(activeTab.url) : ''),
+    [activeTab?.url]
+  );
+
+  const activeSiteAllowlisted = useMemo(
+    () => Boolean(activeSiteDomain && isHostAllowlisted(activeSiteDomain, adBlockSettings.perSiteExceptions)),
+    [activeSiteDomain, adBlockSettings.perSiteExceptions]
+  );
 
   const proxyIframeSrc =
     activeTab && canUseWebProxy
       ? `${apiBase}/api/browser/fetch?url=${encodeURIComponent(activeTab.url)}&adShield=${
-          adShieldEnabled ? '1' : '0'
+          adShieldEnabled && !activeSiteAllowlisted ? '1' : '0'
         }&desktopMode=${desktopMode ? '1' : '0'}&_r=${iframeRefreshKey}`
       : '';
 
@@ -2641,6 +3495,8 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
               !shieldSheetOpen &&
               !historySheetOpen &&
               !diagnosticsSheetOpen &&
+              !resetFiltersConfirmOpen &&
+              !linkContextMenu &&
               !externalModalOpen &&
               !menuOpen && (
                 <div className="text-center px-6 py-8 text-light-on-surface-variant dark:text-dark-on-surface-variant select-none">
@@ -2943,7 +3799,7 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
         </div>
       )}
 
-      {/* Bottom Sheet: Detail Statistik Perisai */}
+      {/* Bottom Sheet: Detail Statistik Perisai & Multi-Layer AdBlock */}
       {shieldSheetOpen && (
         <div
           role="dialog"
@@ -2954,33 +3810,42 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
           }}
           className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 p-0 sm:p-4 backdrop-blur-xs"
         >
-          <div className="w-full max-w-[440px] bg-light-surface-container-low dark:bg-dark-surface-container-low border-t sm:border border-light-outline-variant dark:border-dark-outline-variant rounded-t-2xl sm:rounded-xl p-4 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] flex flex-col gap-4">
+          <div className="w-full max-w-[440px] bg-light-surface-container-low dark:bg-dark-surface-container-low border-t sm:border border-light-outline-variant dark:border-dark-outline-variant rounded-t-2xl sm:rounded-xl p-4 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] flex flex-col gap-3.5 max-h-[88vh] overflow-y-auto">
             <div className="w-10 h-1 rounded-full bg-light-outline-variant dark:bg-dark-outline-variant mx-auto sm:hidden" aria-hidden="true" />
 
             <div className="flex items-center justify-between gap-gutter-sm">
-              <div className="flex items-center gap-gutter-sm">
+              <div className="flex items-center gap-gutter-sm min-w-0">
                 <span
-                  className={`material-symbols-outlined text-[22px] ${
-                    adShieldEnabled
-                      ? 'text-light-success dark:text-dark-success'
-                      : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
+                  className={`material-symbols-outlined text-[24px] shrink-0 ${
+                    !adShieldEnabled || activeSiteAllowlisted
+                      ? 'text-amber-600 dark:text-amber-400'
+                      : 'text-light-success dark:text-dark-success'
                   }`}
                   aria-hidden="true"
                 >
-                  {adShieldEnabled ? 'verified_user' : 'shield'}
+                  {adShieldEnabled && !activeSiteAllowlisted ? 'verified_user' : 'shield'}
                 </span>
-                <h2
-                  id="shield-sheet-title"
-                  className="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface"
-                >
-                  Perlindungan Perisai
-                </h2>
+                <div className="min-w-0">
+                  <h2
+                    id="shield-sheet-title"
+                    className="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface truncate"
+                  >
+                    Perlindungan Perisai
+                  </h2>
+                  <p className="font-body text-[12px] text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">
+                    {!adShieldEnabled
+                      ? 'AdShield dimatikan secara global'
+                      : activeSiteAllowlisted
+                        ? `Dijeda di ${activeSiteDomain}`
+                        : `Multi-Layer AdShield aktif${activeSiteDomain ? ` · ${activeSiteDomain}` : ''}`}
+                  </p>
+                </div>
               </div>
               <button
                 type="button"
                 onClick={() => setShieldSheetOpen(false)}
                 aria-label="Tutup ringkasan perisai"
-                className="inline-flex items-center justify-center w-11 h-11 rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant"
+                className="inline-flex items-center justify-center w-11 h-11 rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0"
               >
                 <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
                   close
@@ -2989,36 +3854,48 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
             </div>
 
             <div className="grid grid-cols-2 gap-gutter-sm">
-              <div className="p-gutter-md rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant flex flex-col gap-1">
+              <div className="p-gutter-md rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant flex flex-col gap-0.5">
                 <span className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                  Iklan Diblokir
+                  Permintaan Diblokir
                 </span>
                 <span className="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface tabular-nums">
-                  {activeTab?.blockedAds || 0}
+                  {(activeTab?.blockedAds || 0) + (activeTab?.blockedTrackers || 0)}
+                </span>
+                <span className="font-mono text-[10px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                  Iklan: {activeTab?.blockedAds || 0} · Tracker: {activeTab?.blockedTrackers || 0}
                 </span>
               </div>
-              <div className="p-gutter-md rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant flex flex-col gap-1">
+              <div className="p-gutter-md rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant flex flex-col gap-0.5">
+                <span className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                  Elemen Disembunyikan
+                </span>
+                <span className="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface tabular-nums">
+                  {activeTab?.hiddenElements || 0}
+                </span>
+                <span className="font-mono text-[10px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                  Kosmetik &amp; Overlay DOM
+                </span>
+              </div>
+              <div className="p-gutter-md rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant flex flex-col gap-0.5">
                 <span className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
                   Pop-up Dicegah
                 </span>
                 <span className="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface tabular-nums">
                   {activeTab?.blockedPopups || 0}
                 </span>
+                <span className="font-mono text-[10px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                  Pop-under &amp; Tab Liar
+                </span>
               </div>
-              <div className="p-gutter-md rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant flex flex-col gap-1">
+              <div className="p-gutter-md rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant flex flex-col gap-0.5">
                 <span className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                  Pelacak Intent
+                  Redirect Dicegah
                 </span>
                 <span className="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface tabular-nums">
                   {activeTab?.blockedRedirects || 0}
                 </span>
-              </div>
-              <div className="p-gutter-md rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant flex flex-col gap-1">
-                <span className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                  Media Terdeteksi
-                </span>
-                <span className="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface tabular-nums">
-                  {activeTab?.detectedMedia.length || 0}
+                <span className="font-mono text-[10px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                  RedirectGuard: {adBlockSettings.redirectProtectionLevel}
                 </span>
               </div>
             </div>
@@ -3031,6 +3908,33 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
             )}
 
             <div className="flex flex-col gap-gutter-xs">
+              {activeSiteDomain && (
+                <button
+                  type="button"
+                  onClick={() => handleToggleSiteException(activeSiteDomain)}
+                  aria-pressed={!activeSiteAllowlisted}
+                  className={`w-full min-h-[46px] px-3 rounded-md border font-label text-label-sm inline-flex items-center justify-between gap-2 transition-colors ${
+                    activeSiteAllowlisted
+                      ? 'bg-emerald-600/12 border-emerald-600/35 text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-300'
+                      : 'bg-light-surface-container dark:bg-dark-surface-container border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface'
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-2 truncate">
+                    <span className="material-symbols-outlined text-[18px] shrink-0">
+                      {activeSiteAllowlisted ? 'add_moderator' : 'remove_moderator'}
+                    </span>
+                    <span className="truncate">
+                      {activeSiteAllowlisted
+                        ? `Aktifkan Proteksi di ${activeSiteDomain}`
+                        : `Nonaktifkan di ${activeSiteDomain}`}
+                    </span>
+                  </span>
+                  <span className="font-mono text-[11px] shrink-0">
+                    {activeSiteAllowlisted ? 'Allowlist' : 'Dilindungi'}
+                  </span>
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() => {
@@ -3048,7 +3952,20 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
                     : 'bg-light-success-container dark:bg-dark-success-container text-light-on-success-container dark:text-dark-on-success-container'
                 }`}
               >
-                {adShieldEnabled ? 'Nonaktifkan Perisai Sementara' : 'Aktifkan Perisai Kembali'}
+                {adShieldEnabled ? 'Nonaktifkan Perisai Global Sementara' : 'Aktifkan Perisai Global Kembali'}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setShieldSheetOpen(false);
+                  setDiagnosticsTab('adblock');
+                  setDiagnosticsSheetOpen(true);
+                }}
+                className="w-full min-h-[44px] rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface font-label text-label-sm inline-flex items-center justify-center gap-1.5"
+              >
+                <span className="material-symbols-outlined text-[16px]">filter_alt</span>
+                <span>Kelola Filter, Pelacak &amp; Pengecualian</span>
               </button>
 
               <button
@@ -3718,17 +4635,28 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
               </div>
             </div>
 
-            <div className="px-4 py-2 border-b border-light-outline-variant/60 dark:border-dark-outline-variant/60 flex items-center gap-2 shrink-0">
+            <div className="px-4 py-2 border-b border-light-outline-variant/60 dark:border-dark-outline-variant/60 flex items-center gap-2 overflow-x-auto shrink-0">
               <button
                 type="button"
                 onClick={() => setDiagnosticsTab('settings')}
-                className={`min-h-[38px] px-4 rounded-full font-label text-label-md transition-colors ${
+                className={`min-h-[38px] px-3.5 rounded-full font-label text-label-md whitespace-nowrap transition-colors ${
                   diagnosticsTab === 'settings'
                     ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary'
                     : 'bg-light-surface-container dark:bg-dark-surface-container text-light-on-surface-variant dark:text-dark-on-surface-variant'
                 }`}
               >
-                Pengaturan Proteksi
+                Proteksi Web
+              </button>
+              <button
+                type="button"
+                onClick={() => setDiagnosticsTab('adblock')}
+                className={`min-h-[38px] px-3.5 rounded-full font-label text-label-md whitespace-nowrap transition-colors ${
+                  diagnosticsTab === 'adblock'
+                    ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary'
+                    : 'bg-light-surface-container dark:bg-dark-surface-container text-light-on-surface-variant dark:text-dark-on-surface-variant'
+                }`}
+              >
+                Filter &amp; AdBlock
               </button>
               <button
                 type="button"
@@ -3736,7 +4664,7 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
                   setDiagnosticsTab('report');
                   void refreshDiagnosticsReport();
                 }}
-                className={`min-h-[38px] px-4 rounded-full font-label text-label-md transition-colors ${
+                className={`min-h-[38px] px-3.5 rounded-full font-label text-label-md whitespace-nowrap transition-colors ${
                   diagnosticsTab === 'report'
                     ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary'
                     : 'bg-light-surface-container dark:bg-dark-surface-container text-light-on-surface-variant dark:text-dark-on-surface-variant'
@@ -3747,7 +4675,374 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
             </div>
 
             <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 pb-8 flex flex-col gap-3">
-              {diagnosticsTab === 'settings' ? (
+              {diagnosticsTab === 'adblock' ? (
+                <>
+                  {/* Layered AdBlock Controls */}
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="font-title text-[13px] font-medium text-light-on-surface-variant dark:text-dark-on-surface-variant uppercase tracking-wide">
+                      Mesin Pemfilteran Multi-Layer
+                    </h3>
+                    <span className="font-mono text-[11px] text-light-primary dark:text-dark-primary">
+                      {filterLists
+                        .filter((l) => l.enabled)
+                        .reduce((acc, item) => acc + item.ruleCount, 0)
+                        .toLocaleString('id-ID')}{' '}
+                      aturan aktif
+                    </span>
+                  </div>
+
+                  {(
+                    [
+                      {
+                        key: 'adBlockingEnabled',
+                        title: 'Pemblokiran Iklan Jaringan (Layer A)',
+                        desc: 'Memblokir banner, skrip iklan, & iframe pihak ketiga melalui daftar EasyList / AdGuard.',
+                      },
+                      {
+                        key: 'trackerBlockingEnabled',
+                        title: 'Pemblokiran Pelacak & Pixel',
+                        desc: 'Memblokir skrip analitik, beacon pelacakan, dan pixel melalui EasyPrivacy & Peter Lowe.',
+                      },
+                      {
+                        key: 'strictTrackingProtection',
+                        title: 'Proteksi Pelacakan Ketat',
+                        desc: 'Menghapus parameter pelacak URL (fbclid/gclid) & memperketat pelacak lintas domain.',
+                      },
+                      {
+                        key: 'cosmeticFilteringEnabled',
+                        title: 'Pemfilteran Kosmetik & Shadow DOM (Layer B/C)',
+                        desc: 'Menyembunyikan slot iklan tersisa & memantau injeksi elemen dinamis secara efisien.',
+                      },
+                      {
+                        key: 'smartScoringEnabled',
+                        title: 'Smart Detection Scoring Engine',
+                        desc: 'Menilai elemen mencurigakan berdasar bobot sinyal agar modal sah situs tidak ikut hilang.',
+                      },
+                      {
+                        key: 'adSpyglassProtectionEnabled',
+                        title: 'Proteksi AdSpyglass & Overlay Jebakan',
+                        desc: 'Mendeteksi slot iklan dinamis AdSpyglass, overlay layar penuh, dan jebakan klik transparan.',
+                      },
+                      {
+                        key: 'notificationPromptGuardEnabled',
+                        title: 'Blokir Prompt Notifikasi Palsu',
+                        desc: 'Mencegah permintaan izin notifikasi spam yang sering muncul dari jaringan iklan pop.',
+                      },
+                    ] as const
+                  ).map((item) => {
+                    const enabled = adBlockSettings[item.key];
+                    return (
+                      <button
+                        key={item.key}
+                        type="button"
+                        onClick={() => updateAdBlockSettings({ [item.key]: !enabled })}
+                        aria-pressed={enabled}
+                        className="p-3.5 rounded-xl bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant/80 dark:border-dark-outline-variant/80 flex items-center justify-between gap-3 text-left"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <p className="font-title text-[14px] font-medium text-light-on-surface dark:text-dark-on-surface">
+                            {item.title}
+                          </p>
+                          <p className="font-body text-[12px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                            {item.desc}
+                          </p>
+                        </div>
+                        <span
+                          className={`px-2.5 py-1 rounded-full font-label text-[11px] shrink-0 ${
+                            enabled
+                              ? 'bg-emerald-600/15 text-emerald-700 dark:bg-emerald-400/20 dark:text-emerald-300'
+                              : 'bg-zinc-500/15 text-zinc-700 dark:text-zinc-300'
+                          }`}
+                        >
+                          {enabled ? 'Aktif' : 'Mati'}
+                        </span>
+                      </button>
+                    );
+                  })}
+
+                  {/* Redirect Protection Level */}
+                  <div className="p-3.5 rounded-xl bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant/80 dark:border-dark-outline-variant/80 flex flex-col gap-2">
+                    <div>
+                      <p className="font-title text-[14px] font-medium text-light-on-surface dark:text-dark-on-surface">
+                        Perlindungan Redirect Otomatis (RedirectGuard)
+                      </p>
+                      <p className="font-body text-[12px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                        Menghentikan redirect iklan otomatis sembari tetap menjaga alur login/OAuth, pembayaran, dan Cloudflare.
+                      </p>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2">
+                      {(
+                        [
+                          { id: 'off', label: 'Mati' },
+                          { id: 'balanced', label: 'Seimbang' },
+                          { id: 'strict', label: 'Ketat' },
+                        ] as const
+                      ).map((lvl) => (
+                        <button
+                          key={lvl.id}
+                          type="button"
+                          onClick={() => updateAdBlockSettings({ redirectProtectionLevel: lvl.id })}
+                          className={`min-h-[42px] px-2 rounded-lg border font-label text-[12px] transition-colors ${
+                            adBlockSettings.redirectProtectionLevel === lvl.id
+                              ? 'border-light-primary dark:border-dark-primary bg-light-primary-container/50 dark:bg-dark-secondary-container/60 text-light-on-surface dark:text-dark-on-surface'
+                              : 'border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant'
+                          }`}
+                        >
+                          {lvl.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Filter List Manager */}
+                  <div className="pt-2 flex items-center justify-between gap-2">
+                    <h3 className="font-title text-[13px] font-medium text-light-on-surface-variant dark:text-dark-on-surface-variant uppercase tracking-wide">
+                      Manajer Daftar Filter ({filterLists.length})
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={() => void handleRefreshFilterLists()}
+                      disabled={updatingFilterLists}
+                      className="min-h-[36px] px-3 rounded-full bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-[12px] inline-flex items-center gap-1.5 disabled:opacity-60"
+                    >
+                      <span
+                        className={`material-symbols-outlined text-[15px] ${
+                          updatingFilterLists ? 'animate-spin' : ''
+                        }`}
+                      >
+                        sync
+                      </span>
+                      <span>{updatingFilterLists ? 'Memperbarui...' : 'Perbarui Daftar Filter'}</span>
+                    </button>
+                  </div>
+
+                  <div className="flex flex-col gap-2">
+                    {filterLists.map((list) => (
+                      <div
+                        key={list.id}
+                        className="p-3 rounded-xl bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant/80 dark:border-dark-outline-variant/80 flex items-center justify-between gap-3"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <p className="font-title text-[13px] font-medium text-light-on-surface dark:text-dark-on-surface">
+                              {list.name}
+                            </p>
+                            <span className="px-2 py-0.5 rounded-full bg-light-surface-container dark:bg-dark-surface-container font-mono text-[10px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                              {list.ruleCount.toLocaleString('id-ID')} aturan
+                            </span>
+                          </div>
+                          <p className="font-mono text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant truncate mt-0.5">
+                            Versi: {list.version} ·{' '}
+                            {list.lastUpdated
+                              ? `Diperbarui ${new Date(list.lastUpdated).toLocaleDateString('id-ID')}`
+                              : 'Paket Bawaan Offline'}
+                          </p>
+                          {list.lastError && (
+                            <p className="font-body text-[11px] text-amber-700 dark:text-amber-300 mt-0.5">
+                              {list.lastError}
+                            </p>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleToggleFilterList(list.id, !list.enabled)}
+                          aria-pressed={list.enabled}
+                          className={`min-h-[38px] px-3 rounded-full font-label text-[11px] shrink-0 transition-colors ${
+                            list.enabled
+                              ? 'bg-emerald-600/15 text-emerald-700 dark:bg-emerald-400/20 dark:text-emerald-300'
+                              : 'bg-zinc-500/15 text-zinc-700 dark:text-zinc-300'
+                          }`}
+                        >
+                          {list.enabled ? 'Aktif' : 'Nonaktif'}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Site Exceptions Manager */}
+                  <div className="p-3.5 rounded-xl bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant/80 dark:border-dark-outline-variant/80 flex flex-col gap-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <p className="font-title text-[14px] font-medium text-light-on-surface dark:text-dark-on-surface">
+                          Pengecualian Situs (Allowlist)
+                        </p>
+                        <p className="font-body text-[12px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                          Situs di daftar ini tidak diblokir atau disembunyikan oleh AdShield.
+                        </p>
+                      </div>
+                      {activeSiteDomain && !activeSiteAllowlisted && (
+                        <button
+                          type="button"
+                          onClick={() => handleToggleSiteException(activeSiteDomain)}
+                          className="min-h-[34px] px-2.5 rounded-lg bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-label text-[11px] shrink-0"
+                        >
+                          + {activeSiteDomain}
+                        </button>
+                      )}
+                    </div>
+
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        handleAddCustomException();
+                      }}
+                      className="flex items-center gap-2"
+                    >
+                      <input
+                        type="text"
+                        value={newExceptionInput}
+                        onChange={(e) => setNewExceptionInput(e.target.value)}
+                        placeholder="contoh: bpjs-kesehatan.go.id"
+                        className="flex-1 min-w-0 h-10 px-3 rounded-lg bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-body text-[13px] text-light-on-surface dark:text-dark-on-surface"
+                      />
+                      <button
+                        type="submit"
+                        className="min-h-[40px] px-3.5 rounded-lg bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-[12px] shrink-0"
+                      >
+                        Tambah
+                      </button>
+                    </form>
+
+                    {adBlockSettings.perSiteExceptions.length === 0 ? (
+                      <p className="font-body text-[12px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                        Belum ada situs yang dikecualikan.
+                      </p>
+                    ) : (
+                      <div className="flex flex-col gap-1.5">
+                        {adBlockSettings.perSiteExceptions.map((dom) => (
+                          <div
+                            key={dom}
+                            className="px-3 py-2 rounded-lg bg-light-surface-container dark:bg-dark-surface-container flex items-center justify-between gap-2"
+                          >
+                            <span className="font-mono text-[12px] text-light-on-surface dark:text-dark-on-surface truncate">
+                              {dom}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveException(dom)}
+                              aria-label={`Hapus pengecualian ${dom}`}
+                              className="min-w-[36px] min-h-[36px] rounded-full inline-flex items-center justify-center text-light-error dark:text-dark-error hover:bg-rose-500/10"
+                            >
+                              <span className="material-symbols-outlined text-[18px]">delete</span>
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* AdBlock Diagnostic Mode & Event Inspector */}
+                  <div className="p-3.5 rounded-xl bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant/80 dark:border-dark-outline-variant/80 flex flex-col gap-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <p className="font-title text-[14px] font-medium text-light-on-surface dark:text-dark-on-surface">
+                          Mode Diagnostik AdBlock (Opsional)
+                        </p>
+                        <p className="font-body text-[12px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                          Mencatat permintaan/elemen diblokir tanpa menyimpan URL Mode Privasi maupun token sensitif.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateAdBlockSettings({
+                            adBlockDiagnosticMode: !adBlockSettings.adBlockDiagnosticMode,
+                          })
+                        }
+                        aria-pressed={adBlockSettings.adBlockDiagnosticMode}
+                        className={`px-3 py-1.5 rounded-full font-label text-[11px] shrink-0 ${
+                          adBlockSettings.adBlockDiagnosticMode
+                            ? 'bg-emerald-600/15 text-emerald-700 dark:bg-emerald-400/20 dark:text-emerald-300'
+                            : 'bg-zinc-500/15 text-zinc-700 dark:text-zinc-300'
+                        }`}
+                      >
+                        {adBlockSettings.adBlockDiagnosticMode ? 'Aktif' : 'Mati'}
+                      </button>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                        Event tercatat: {adBlockDiagnostics.length}
+                      </span>
+                      <div className="flex items-center gap-3">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            sharedAdBlockDiagnostics.clear();
+                            setAdBlockDiagnostics([]);
+                          }}
+                          className="font-label text-[12px] text-light-error dark:text-dark-error hover:underline"
+                        >
+                          Bersihkan
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            try {
+                              void navigator.clipboard?.writeText(
+                                JSON.stringify(adBlockDiagnostics, null, 2)
+                              );
+                              showToast('Log diagnostik AdBlock disalin');
+                            } catch {
+                              showToast('Clipboard tidak tersedia');
+                            }
+                          }}
+                          className="font-label text-[12px] text-light-primary dark:text-dark-primary hover:underline"
+                        >
+                          Salin Log
+                        </button>
+                      </div>
+                    </div>
+
+                    {adBlockDiagnostics.length > 0 && (
+                      <div className="max-h-56 overflow-y-auto flex flex-col gap-1.5">
+                        {adBlockDiagnostics.slice(0, 30).map((ev) => (
+                          <div
+                            key={ev.id}
+                            className="p-2 rounded-lg bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant/60 dark:border-dark-outline-variant/60 font-mono text-[11px] flex flex-col gap-0.5"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-semibold text-light-primary dark:text-dark-primary uppercase">
+                                {ev.kind} · {ev.category}
+                                {typeof ev.confidenceScore === 'number' ? ` (${ev.confidenceScore})` : ''}
+                              </span>
+                              <span className="text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                                {ev.timestamp}
+                              </span>
+                            </div>
+                            <span className="text-light-on-surface dark:text-dark-on-surface break-all">
+                              {ev.redactedUrl}
+                            </span>
+                            <span className="text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                              Aturan: {ev.matchedRule} · {ev.reason}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* WebView Limitations Honest Note */}
+                  <div className="p-3 rounded-xl bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant/60 dark:border-dark-outline-variant/60">
+                    <p className="font-title text-[12px] font-medium text-light-on-surface dark:text-dark-on-surface">
+                      Catatan Cakupan Android WebView
+                    </p>
+                    <p className="font-body text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant mt-0.5">
+                      Pemblokiran jaringan WebView (`shouldInterceptRequest`) tidak mencegat frame WebSocket secara langsung, fetch latar belakang Service Worker, atau body respons mentah, dan redirect HTTP 3xx ditangani pada tingkat navigasi oleh RedirectGuard.
+                    </p>
+                  </div>
+
+                  {/* Reset Filter Settings */}
+                  <button
+                    type="button"
+                    onClick={() => setResetFiltersConfirmOpen(true)}
+                    className="w-full min-h-[46px] rounded-xl bg-rose-600/10 hover:bg-rose-600/15 border border-rose-600/30 text-rose-700 dark:text-rose-300 font-label text-label-md inline-flex items-center justify-center gap-2"
+                  >
+                    <span className="material-symbols-outlined text-[18px]">restart_alt</span>
+                    <span>Reset Pengaturan &amp; Daftar Filter</span>
+                  </button>
+                </>
+              ) : diagnosticsTab === 'settings' ? (
                 <>
                   <button
                     type="button"
@@ -4067,6 +5362,281 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
                   )}
                 </>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Chrome-Style Long-Press Link Context Menu */}
+      {linkContextMenu && (
+        <div
+          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-3 sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Opsi tautan"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              setLinkContextMenu(null);
+            }
+          }}
+        >
+          <div
+            className={`w-full max-w-md rounded-3xl border overflow-hidden shadow-2xl ${
+              privacyMode
+                ? 'bg-zinc-900 border-zinc-700 text-zinc-100'
+                : 'bg-light-surface-container-low dark:bg-dark-surface-container-low border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface'
+            }`}
+          >
+            {/* Header: Preview & URL */}
+            <div
+              className={`px-4 py-3.5 border-b flex items-center gap-3 ${
+                privacyMode
+                  ? 'border-zinc-800 bg-zinc-950/60'
+                  : 'border-light-outline-variant/70 dark:border-dark-outline-variant/70 bg-light-surface-container/60 dark:bg-dark-surface-container/60'
+              }`}
+            >
+              {linkContextMenu.imageUrl && !linkPreviewBroken ? (
+                <img
+                  src={linkContextMenu.imageUrl}
+                  alt={linkContextMenu.title || extractDomainLabel(linkContextMenu.url)}
+                  referrerPolicy="no-referrer"
+                  onError={() => setLinkPreviewBroken(true)}
+                  className="w-10 h-10 rounded-xl object-cover shrink-0 border border-light-outline-variant/50 dark:border-dark-outline-variant/50"
+                />
+              ) : (
+                <DomainAvatar domain={extractDomainLabel(linkContextMenu.url)} />
+              )}
+              <div className="min-w-0 flex-1">
+                <p className="font-headline text-[14px] font-semibold truncate">
+                  {linkContextMenu.title || extractDomainLabel(linkContextMenu.url)}
+                </p>
+                <p
+                  className={`font-body text-[12px] line-clamp-2 break-all mt-0.5 ${
+                    privacyMode
+                      ? 'text-zinc-400'
+                      : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
+                  }`}
+                >
+                  {linkContextMenu.url}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setLinkContextMenu(null)}
+                aria-label="Tutup menu tautan"
+                className={`min-w-[44px] min-h-[44px] -mr-2 rounded-full inline-flex items-center justify-center transition-colors shrink-0 ${
+                  privacyMode
+                    ? 'text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100'
+                    : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container'
+                }`}
+              >
+                <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
+                  close
+                </span>
+              </button>
+            </div>
+
+            {/* Action Rows */}
+            <div className="py-1.5 flex flex-col">
+              <button
+                type="button"
+                onClick={() => void handleLinkContextAction('open_new_tab')}
+                className={`w-full min-h-[48px] px-4 flex items-center gap-3.5 text-left transition-colors ${
+                  privacyMode
+                    ? 'hover:bg-zinc-800/80 active:bg-zinc-800'
+                    : 'hover:bg-light-surface-container dark:hover:bg-dark-surface-container'
+                }`}
+              >
+                <span className="material-symbols-outlined text-[20px] text-light-primary dark:text-dark-primary shrink-0" aria-hidden="true">
+                  open_in_new
+                </span>
+                <span className="font-body text-[15px]">Buka di tab baru</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void handleLinkContextAction('open_background_tab')}
+                className={`w-full min-h-[48px] px-4 flex items-center gap-3.5 text-left transition-colors ${
+                  privacyMode
+                    ? 'hover:bg-zinc-800/80 active:bg-zinc-800'
+                    : 'hover:bg-light-surface-container dark:hover:bg-dark-surface-container'
+                }`}
+              >
+                <span
+                  className={`material-symbols-outlined text-[20px] shrink-0 ${
+                    privacyMode
+                      ? 'text-zinc-300'
+                      : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
+                  }`}
+                  aria-hidden="true"
+                >
+                  tab
+                </span>
+                <span className="font-body text-[15px]">Buka di tab baru (latar belakang)</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void handleLinkContextAction('open_private_tab')}
+                className={`w-full min-h-[48px] px-4 flex items-center gap-3.5 text-left transition-colors ${
+                  privacyMode
+                    ? 'hover:bg-zinc-800/80 active:bg-zinc-800'
+                    : 'hover:bg-light-surface-container dark:hover:bg-dark-surface-container'
+                }`}
+              >
+                <span
+                  className="material-symbols-outlined text-[20px] text-violet-600 dark:text-violet-400 shrink-0"
+                  aria-hidden="true"
+                >
+                  visibility_off
+                </span>
+                <span className="font-body text-[15px]">Buka di tab privasi</span>
+              </button>
+
+              <div
+                className={`my-1 border-t ${
+                  privacyMode
+                    ? 'border-zinc-800'
+                    : 'border-light-outline-variant/60 dark:border-dark-outline-variant/60'
+                }`}
+              />
+
+              <button
+                type="button"
+                onClick={() => void handleLinkContextAction('copy_url')}
+                className={`w-full min-h-[48px] px-4 flex items-center gap-3.5 text-left transition-colors ${
+                  privacyMode
+                    ? 'hover:bg-zinc-800/80 active:bg-zinc-800'
+                    : 'hover:bg-light-surface-container dark:hover:bg-dark-surface-container'
+                }`}
+              >
+                <span
+                  className={`material-symbols-outlined text-[20px] shrink-0 ${
+                    privacyMode
+                      ? 'text-zinc-300'
+                      : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
+                  }`}
+                  aria-hidden="true"
+                >
+                  content_copy
+                </span>
+                <span className="font-body text-[15px]">Salin alamat link</span>
+              </button>
+
+              {linkContextMenu.title.trim() !== '' &&
+                linkContextMenu.title.trim() !== linkContextMenu.url.trim() && (
+                  <button
+                    type="button"
+                    onClick={() => void handleLinkContextAction('copy_text')}
+                    className={`w-full min-h-[48px] px-4 flex items-center gap-3.5 text-left transition-colors ${
+                      privacyMode
+                        ? 'hover:bg-zinc-800/80 active:bg-zinc-800'
+                        : 'hover:bg-light-surface-container dark:hover:bg-dark-surface-container'
+                    }`}
+                  >
+                    <span
+                      className={`material-symbols-outlined text-[20px] shrink-0 ${
+                        privacyMode
+                          ? 'text-zinc-300'
+                          : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
+                      }`}
+                      aria-hidden="true"
+                    >
+                      text_fields
+                    </span>
+                    <span className="font-body text-[15px]">Salin teks link</span>
+                  </button>
+                )}
+
+              <button
+                type="button"
+                onClick={() => void handleLinkContextAction('download_link')}
+                className={`w-full min-h-[48px] px-4 flex items-center gap-3.5 text-left transition-colors ${
+                  privacyMode
+                    ? 'hover:bg-zinc-800/80 active:bg-zinc-800'
+                    : 'hover:bg-light-surface-container dark:hover:bg-dark-surface-container'
+                }`}
+              >
+                <span
+                  className={`material-symbols-outlined text-[20px] shrink-0 ${
+                    privacyMode
+                      ? 'text-zinc-300'
+                      : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
+                  }`}
+                  aria-hidden="true"
+                >
+                  download
+                </span>
+                <span className="font-body text-[15px]">Unduh link</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void handleLinkContextAction('share_link')}
+                className={`w-full min-h-[48px] px-4 flex items-center gap-3.5 text-left transition-colors ${
+                  privacyMode
+                    ? 'hover:bg-zinc-800/80 active:bg-zinc-800'
+                    : 'hover:bg-light-surface-container dark:hover:bg-dark-surface-container'
+                }`}
+              >
+                <span
+                  className={`material-symbols-outlined text-[20px] shrink-0 ${
+                    privacyMode
+                      ? 'text-zinc-300'
+                      : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
+                  }`}
+                  aria-hidden="true"
+                >
+                  share
+                </span>
+                <span className="font-body text-[15px]">Bagikan link</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Confirmation Dialog: Reset Filter Settings */}
+      {resetFiltersConfirmOpen && (
+        <div
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="reset-filters-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setResetFiltersConfirmOpen(false);
+          }}
+          className="fixed inset-0 z-[60] bg-black/65 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div className="w-full max-w-sm rounded-2xl bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-4 flex flex-col gap-3 shadow-2xl">
+            <div className="flex items-center gap-2.5">
+              <span className="material-symbols-outlined text-[22px] text-rose-600 dark:text-rose-400">
+                restart_alt
+              </span>
+              <h3
+                id="reset-filters-title"
+                className="font-headline text-title-md text-light-on-surface dark:text-dark-on-surface"
+              >
+                Reset Pengaturan Filter?
+              </h3>
+            </div>
+            <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+              Seluruh toggle pemfilteran, pengecualian situs, cache daftar filter unduhan, dan log diagnostik AdBlock akan dikembalikan ke bawaan awal.
+            </p>
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setResetFiltersConfirmOpen(false)}
+                className="min-h-[42px] px-4 rounded-lg bg-light-surface-container dark:bg-dark-surface-container text-light-on-surface dark:text-dark-on-surface font-label text-label-md"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleConfirmResetFilters()}
+                className="min-h-[42px] px-4 rounded-lg bg-rose-600 text-white font-label text-label-md"
+              >
+                Reset Sekarang
+              </button>
             </div>
           </div>
         </div>

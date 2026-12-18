@@ -55,6 +55,8 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 @CapacitorPlugin(name = "WorkKitNative")
 public class WorkKitNativePlugin extends Plugin {
@@ -1487,6 +1489,99 @@ public class WorkKitNativePlugin extends Plugin {
             privPolicy,
             diagLogging
         );
+        if (call.hasOption("adBlockingEnabled")
+            || call.hasOption("trackerBlockingEnabled")
+            || call.hasOption("strictTrackingProtection")
+            || call.hasOption("cosmeticFilteringEnabled")
+            || call.hasOption("smartScoringEnabled")
+            || call.hasOption("adSpyglassProtectionEnabled")
+            || call.hasOption("notificationPromptGuardEnabled")
+            || call.hasOption("redirectProtectionLevel")
+            || call.hasOption("adBlockDiagnosticMode")) {
+            WorkKitSmartBrowser.setAdBlockAdvancedConfig(
+                Boolean.TRUE.equals(call.getBoolean("adBlockingEnabled", true)),
+                Boolean.TRUE.equals(call.getBoolean("trackerBlockingEnabled", true)),
+                Boolean.TRUE.equals(call.getBoolean("strictTrackingProtection", false)),
+                Boolean.TRUE.equals(call.getBoolean("cosmeticFilteringEnabled", true)),
+                Boolean.TRUE.equals(call.getBoolean("smartScoringEnabled", true)),
+                Boolean.TRUE.equals(call.getBoolean("adSpyglassProtectionEnabled", true)),
+                Boolean.TRUE.equals(call.getBoolean("notificationPromptGuardEnabled", true)),
+                call.getString("redirectProtectionLevel", "balanced"),
+                Boolean.TRUE.equals(call.getBoolean("adBlockDiagnosticMode", false))
+            );
+        }
+        JSObject ret = new JSObject();
+        ret.put("ok", true);
+        call.resolve(ret);
+    }
+
+    private static List<String> parseJsonStringArray(String rawJson) {
+        List<String> out = new ArrayList<>();
+        if (rawJson == null || rawJson.trim().isEmpty()) {
+            return out;
+        }
+        try {
+            JSONArray arr = new JSONArray(rawJson);
+            for (int i = 0; i < arr.length(); i++) {
+                String val = arr.optString(i, "").trim();
+                if (!val.isEmpty()) {
+                    out.add(val);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return out;
+    }
+
+    @PluginMethod
+    public void syncAdBlockRules(PluginCall call) {
+        List<String> blockedDomains = parseJsonStringArray(call.getString("blockedDomainsJson", "[]"));
+        List<String> trackerDomains = parseJsonStringArray(call.getString("trackerDomainsJson", "[]"));
+        List<String> exceptionDomains = parseJsonStringArray(call.getString("exceptionDomainsJson", "[]"));
+        List<String> urlPatterns = parseJsonStringArray(call.getString("urlPatternsJson", "[]"));
+        List<String> importantPatterns = parseJsonStringArray(call.getString("importantPatternsJson", "[]"));
+        List<String> perSiteExceptions = parseJsonStringArray(call.getString("perSiteExceptionsJson", "[]"));
+        String domShieldScript = call.getString("domShieldScript", "");
+        String configJson = call.getString("configJson", "");
+
+        if (configJson != null && !configJson.trim().isEmpty()) {
+            try {
+                JSONObject cfg = new JSONObject(configJson);
+                WorkKitSmartBrowser.setAdBlockAdvancedConfig(
+                    cfg.optBoolean("adBlockingEnabled", true),
+                    cfg.optBoolean("trackerBlockingEnabled", true),
+                    cfg.optBoolean("strictTrackingProtection", false),
+                    cfg.optBoolean("cosmeticFilteringEnabled", true),
+                    cfg.optBoolean("smartScoringEnabled", true),
+                    cfg.optBoolean("adSpyglassProtectionEnabled", true),
+                    cfg.optBoolean("notificationPromptGuardEnabled", true),
+                    cfg.optString("redirectProtectionLevel", "balanced"),
+                    cfg.optBoolean("adBlockDiagnosticMode", false)
+                );
+            } catch (Throwable ignored) {
+            }
+        }
+
+        int total = WorkKitSmartBrowser.syncAdBlockRules(
+            blockedDomains,
+            trackerDomains,
+            exceptionDomains,
+            urlPatterns,
+            importantPatterns,
+            perSiteExceptions,
+            domShieldScript
+        );
+
+        JSObject ret = new JSObject();
+        ret.put("ok", true);
+        ret.put("syncedRules", total);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void clearAdBlockRuntimeState(PluginCall call) {
+        String tabId = call.getString("tabId", "");
+        WorkKitSmartBrowser.clearAdBlockRuntimeState(tabId);
         JSObject ret = new JSObject();
         ret.put("ok", true);
         call.resolve(ret);
