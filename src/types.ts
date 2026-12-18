@@ -73,6 +73,7 @@ export interface BrowserTabItem {
   id: string;
   title: string;
   url: string;
+  openerTabId?: string;
   history: string[];
   historyIndex: number;
   loading: boolean;

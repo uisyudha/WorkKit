@@ -1190,8 +1190,30 @@ public class WorkKitNativePlugin extends Plugin {
         });
     }
 
+    private WorkKitSmartBrowser.EventSink createEmbeddedEventSink() {
+        return new WorkKitSmartBrowser.EventSink() {
+            @Override
+            public void onEvent(String type, JSObject payload) {
+                JSObject ev = payload != null ? payload : new JSObject();
+                ev.put("type", type);
+                notifyListeners("smartBrowserEvent", ev);
+            }
+
+            @Override
+            public void onClosed(String finalUrl, String title, JSArray detectedMedia) {
+                // Embedded mode lifecycle is managed explicitly via closeEmbeddedBrowser
+            }
+
+            @Override
+            public void onError(String message) {
+                // Handled inline where applicable
+            }
+        };
+    }
+
     @PluginMethod
     public void openEmbeddedBrowser(PluginCall call) {
+        String tabId = call.getString("tabId", "tab_home");
         String url = call.getString("url", "https://www.google.com");
         boolean adShield = Boolean.TRUE.equals(call.getBoolean("adShield", true));
         boolean desktopMode = Boolean.TRUE.equals(call.getBoolean("desktopMode", false));
@@ -1204,9 +1226,11 @@ public class WorkKitNativePlugin extends Plugin {
 
         ensureOsMediaAndPipListeners();
         final AtomicBoolean settled = new AtomicBoolean(false);
+        final WorkKitSmartBrowser.EventSink baseSink = createEmbeddedEventSink();
 
         WorkKitSmartBrowser.attachOrUpdateEmbedded(
             getActivity(),
+            tabId != null && !tabId.trim().isEmpty() ? tabId.trim() : "tab_home",
             url != null ? url.trim() : "https://www.google.com",
             adShield,
             desktopMode,
@@ -1219,14 +1243,12 @@ public class WorkKitNativePlugin extends Plugin {
             new WorkKitSmartBrowser.EventSink() {
                 @Override
                 public void onEvent(String type, JSObject payload) {
-                    JSObject ev = payload != null ? payload : new JSObject();
-                    ev.put("type", type);
-                    notifyListeners("smartBrowserEvent", ev);
+                    baseSink.onEvent(type, payload);
                 }
 
                 @Override
                 public void onClosed(String finalUrl, String title, JSArray detectedMedia) {
-                    // Embedded mode lifecycle is managed explicitly via closeEmbeddedBrowser
+                    baseSink.onClosed(finalUrl, title, detectedMedia);
                 }
 
                 @Override
@@ -1246,13 +1268,58 @@ public class WorkKitNativePlugin extends Plugin {
     }
 
     @PluginMethod
+    public void switchEmbeddedTab(PluginCall call) {
+        String tabId = call.getString("tabId", "");
+        if (tabId == null || tabId.trim().isEmpty()) {
+            call.reject("tabId is required");
+            return;
+        }
+        String url = call.getString("url", "https://www.google.com");
+        boolean adShield = Boolean.TRUE.equals(call.getBoolean("adShield", true));
+        boolean desktopMode = Boolean.TRUE.equals(call.getBoolean("desktopMode", false));
+        boolean privacyMode = Boolean.TRUE.equals(call.getBoolean("privacyMode", false));
+
+        ensureOsMediaAndPipListeners();
+        WorkKitSmartBrowser.switchEmbeddedTab(
+            getActivity(),
+            tabId.trim(),
+            url != null ? url.trim() : "https://www.google.com",
+            adShield,
+            desktopMode,
+            privacyMode,
+            createEmbeddedEventSink(),
+            (canGoBack, canGoForward, currentUrl, currentTitle) -> {
+                JSObject ret = new JSObject();
+                ret.put("ok", true);
+                ret.put("canGoBack", canGoBack);
+                ret.put("canGoForward", canGoForward);
+                ret.put("currentUrl", currentUrl != null ? currentUrl : "");
+                ret.put("currentTitle", currentTitle != null ? currentTitle : "");
+                call.resolve(ret);
+            }
+        );
+    }
+
+    @PluginMethod
+    public void closeEmbeddedTab(PluginCall call) {
+        String tabId = call.getString("tabId", "");
+        if (tabId != null && !tabId.trim().isEmpty()) {
+            WorkKitSmartBrowser.closeEmbeddedTab(tabId.trim());
+        }
+        JSObject ret = new JSObject();
+        ret.put("ok", true);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
     public void navigateEmbeddedBrowser(PluginCall call) {
         String url = call.getString("url", "");
+        String tabId = call.getString("tabId", "");
         if (url == null || url.trim().isEmpty()) {
             call.reject("URL is required");
             return;
         }
-        WorkKitSmartBrowser.navigateEmbedded(url.trim());
+        WorkKitSmartBrowser.navigateEmbedded(url.trim(), tabId);
         JSObject ret = new JSObject();
         ret.put("ok", true);
         call.resolve(ret);
@@ -1277,6 +1344,7 @@ public class WorkKitNativePlugin extends Plugin {
 
     @PluginMethod
     public void embeddedBrowserBack(PluginCall call) {
+        final String tabId = call.getString("tabId", "");
         Activity act = getActivity();
         if (act == null || act.isFinishing()) {
             JSObject ret = new JSObject();
@@ -1286,7 +1354,7 @@ public class WorkKitNativePlugin extends Plugin {
             return;
         }
         act.runOnUiThread(() -> {
-            boolean wentBack = WorkKitSmartBrowser.goBackEmbeddedNow();
+            boolean wentBack = WorkKitSmartBrowser.goBackEmbeddedNow(tabId);
             JSObject ret = new JSObject();
             ret.put("ok", true);
             ret.put("wentBack", wentBack);
@@ -1296,7 +1364,8 @@ public class WorkKitNativePlugin extends Plugin {
 
     @PluginMethod
     public void embeddedBrowserForward(PluginCall call) {
-        WorkKitSmartBrowser.goForwardEmbedded();
+        String tabId = call.getString("tabId", "");
+        WorkKitSmartBrowser.goForwardEmbedded(tabId);
         JSObject ret = new JSObject();
         ret.put("ok", true);
         call.resolve(ret);
@@ -1304,7 +1373,8 @@ public class WorkKitNativePlugin extends Plugin {
 
     @PluginMethod
     public void embeddedBrowserReload(PluginCall call) {
-        WorkKitSmartBrowser.reloadEmbedded();
+        String tabId = call.getString("tabId", "");
+        WorkKitSmartBrowser.reloadEmbedded(tabId);
         JSObject ret = new JSObject();
         ret.put("ok", true);
         call.resolve(ret);

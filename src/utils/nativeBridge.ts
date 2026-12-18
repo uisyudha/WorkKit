@@ -162,6 +162,7 @@ export interface WorkKitNativePlugin {
         | 'open_new_tab'
         | 'desktop_mode_changed'
         | 'fullscreen_changed';
+      tabId?: string;
       detail?: string;
       url?: string;
       mimeType?: string;
@@ -193,6 +194,7 @@ export interface WorkKitNativePlugin {
     detectedMedia?: Array<{ url: string; mimeType?: string }>;
   }>;
   openEmbeddedBrowser(options: {
+    tabId?: string;
     url: string;
     adShield?: boolean;
     desktopMode?: boolean;
@@ -203,11 +205,25 @@ export interface WorkKitNativePlugin {
     height: number;
     visible?: boolean;
   }): Promise<{ ok: boolean }>;
-  navigateEmbeddedBrowser(options: { url: string }): Promise<{ ok: boolean }>;
+  switchEmbeddedTab(options: {
+    tabId: string;
+    url: string;
+    adShield?: boolean;
+    desktopMode?: boolean;
+    privacyMode?: boolean;
+  }): Promise<{
+    ok: boolean;
+    canGoBack?: boolean;
+    canGoForward?: boolean;
+    currentUrl?: string;
+    currentTitle?: string;
+  }>;
+  closeEmbeddedTab(options: { tabId: string }): Promise<{ ok: boolean }>;
+  navigateEmbeddedBrowser(options: { url: string; tabId?: string }): Promise<{ ok: boolean }>;
   exitEmbeddedFullscreen(): Promise<{ exited: boolean }>;
-  embeddedBrowserBack(): Promise<{ ok: boolean; wentBack?: boolean }>;
-  embeddedBrowserForward(): Promise<{ ok: boolean }>;
-  embeddedBrowserReload(): Promise<{ ok: boolean }>;
+  embeddedBrowserBack(options?: { tabId?: string }): Promise<{ ok: boolean; wentBack?: boolean }>;
+  embeddedBrowserForward(options?: { tabId?: string }): Promise<{ ok: boolean }>;
+  embeddedBrowserReload(options?: { tabId?: string }): Promise<{ ok: boolean }>;
   setEmbeddedBrowserVisible(options: {
     visible: boolean;
     x?: number;

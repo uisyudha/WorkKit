@@ -63,22 +63,10 @@ const BOOKMARKS = [
     note: 'Mobile · Background & Dynamic Island',
   },
   {
-    label: 'YouTube Lo-fi',
-    url: 'https://www.youtube.com/watch?v=jfKfPfyJRdk',
+    label: 'YouTube Music',
+    url: 'https://music.youtube.com',
     icon: 'music_note',
-    note: 'Stream Langsung',
-  },
-  {
-    label: 'Big Buck Bunny (MP4)',
-    url: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4',
-    icon: 'movie',
-    note: 'Direct MP4 Sniffer Test',
-  },
-  {
-    label: 'HLS Stream (.m3u8)',
-    url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8',
-    icon: 'live_tv',
-    note: 'Adaptive .m3u8 Sniffer',
+    note: 'Musik & Background Audio',
   },
 ];
 
@@ -105,26 +93,100 @@ function extractDomainLabel(rawUrl: string): string {
 function formatVisitedTime(ts: number): string {
   try {
     const date = new Date(ts);
-    const now = new Date();
-    const isSameDay =
-      date.getFullYear() === now.getFullYear() &&
-      date.getMonth() === now.getMonth() &&
-      date.getDate() === now.getDate();
-    const timeStr = date.toLocaleTimeString('id-ID', {
+    return date.toLocaleTimeString('id-ID', {
       hour: '2-digit',
       minute: '2-digit',
       hour12: false,
     });
-    if (isSameDay) return timeStr;
-    const dayStr = date.toLocaleDateString('id-ID', {
-      day: '2-digit',
-      month: 'short',
-    });
-    return `${dayStr} · ${timeStr}`;
   } catch {
     return '';
   }
 }
+
+function getHistoryDateKey(ts: number): string {
+  const d = new Date(ts);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function formatChromeDateHeading(ts: number): string {
+  try {
+    const date = new Date(ts);
+    const now = new Date();
+    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const startOfTarget = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+    const diffDays = Math.round((startOfToday - startOfTarget) / (24 * 60 * 60 * 1000));
+    const formattedDate = date.toLocaleDateString('id-ID', {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+    });
+    if (diffDays === 0) return `Hari ini - ${formattedDate}`;
+    if (diffDays === 1) return `Kemarin - ${formattedDate}`;
+    return date.toLocaleDateString('id-ID', {
+      weekday: 'long',
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+    });
+  } catch {
+    return '';
+  }
+}
+
+const DOMAIN_AVATAR_COLORS = [
+  'bg-blue-600/12 text-blue-700 dark:bg-blue-400/20 dark:text-blue-300',
+  'bg-emerald-600/12 text-emerald-700 dark:bg-emerald-400/20 dark:text-emerald-300',
+  'bg-amber-600/12 text-amber-800 dark:bg-amber-400/20 dark:text-amber-300',
+  'bg-rose-600/12 text-rose-700 dark:bg-rose-400/20 dark:text-rose-300',
+  'bg-indigo-600/12 text-indigo-700 dark:bg-indigo-400/20 dark:text-indigo-300',
+  'bg-teal-600/12 text-teal-700 dark:bg-teal-400/20 dark:text-teal-300',
+];
+
+const DomainAvatar: React.FC<{ domain: string; size?: 'sm' | 'md' }> = ({ domain, size = 'md' }) => {
+  const clean = (domain || 'web').toLowerCase().replace(/^www\./, '');
+  const dim = size === 'sm' ? 'w-7 h-7' : 'w-9 h-9';
+  const letter = (clean[0] || 'W').toUpperCase();
+
+  let hash = 0;
+  for (let i = 0; i < clean.length; i += 1) {
+    hash = (hash * 31 + clean.charCodeAt(i)) >>> 0;
+  }
+  const palette = DOMAIN_AVATAR_COLORS[hash % DOMAIN_AVATAR_COLORS.length];
+
+  if (clean.includes('github.com')) {
+    return (
+      <span className={`${dim} rounded-full bg-light-surface-container dark:bg-dark-surface-container text-light-on-surface dark:text-dark-on-surface inline-flex items-center justify-center shrink-0`}>
+        <svg viewBox="0 0 24 24" className="w-[18px] h-[18px] fill-current" aria-hidden="true">
+          <path d="M12 2C6.48 2 2 6.58 2 12.22c0 4.52 2.87 8.35 6.84 9.7.5.1.68-.22.68-.49 0-.24-.01-.88-.01-1.72-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.49-1.11-1.49-.91-.64.07-.63.07-.63 1 .07 1.53 1.05 1.53 1.05.9 1.57 2.35 1.12 2.92.85.09-.66.35-1.12.63-1.37-2.22-.26-4.56-1.14-4.56-5.06 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.3.1-2.71 0 0 .84-.27 2.75 1.05A9.3 9.3 0 0 1 12 6.84c.85 0 1.71.12 2.51.35 1.91-1.32 2.75-1.05 2.75-1.05.55 1.41.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.93-2.34 4.8-4.57 5.05.36.32.68.94.68 1.9 0 1.37-.01 2.48-.01 2.82 0 .27.18.6.69.49A10.22 10.22 0 0 0 22 12.22C22 6.58 17.52 2 12 2z" />
+        </svg>
+      </span>
+    );
+  }
+
+  if (clean.includes('youtube.com') || clean.includes('youtu.be')) {
+    return (
+      <span className={`${dim} rounded-full bg-rose-600/12 dark:bg-rose-500/20 text-rose-600 dark:text-rose-400 inline-flex items-center justify-center shrink-0`}>
+        <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+          smart_display
+        </span>
+      </span>
+    );
+  }
+
+  if (clean.includes('google.com')) {
+    return (
+      <span className={`${dim} rounded-full bg-blue-600/12 dark:bg-blue-400/20 text-blue-600 dark:text-blue-400 inline-flex items-center justify-center shrink-0 font-headline font-bold text-[15px]`}>
+        G
+      </span>
+    );
+  }
+
+  return (
+    <span className={`${dim} rounded-full ${palette} inline-flex items-center justify-center shrink-0 font-headline font-semibold text-[14px]`}>
+      {letter}
+    </span>
+  );
+};
 
 function loadBrowserHistory(): BrowserHistoryEntry[] {
   if (typeof window === 'undefined') return [];
@@ -211,6 +273,10 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
   const [historySheetOpen, setHistorySheetOpen] = useState(false);
   const [historyTab, setHistoryTab] = useState<'history' | 'cookies'>('history');
   const [historySearch, setHistorySearch] = useState('');
+  const [historySearchOpen, setHistorySearchOpen] = useState(false);
+  const [clearHistoryChecked, setClearHistoryChecked] = useState(true);
+  const [clearCookiesChecked, setClearCookiesChecked] = useState(true);
+  const [clearCacheChecked, setClearCacheChecked] = useState(true);
   const [cookieSummary, setCookieSummary] = useState<{
     hasCookies: boolean;
     domains: BrowserCookieSummaryItem[];
@@ -230,8 +296,10 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
   privacyModeRef.current = privacyMode;
   const activeTabIdRef = useRef<string>(activeTab?.id || '');
   activeTabIdRef.current = activeTab?.id || '';
+  const tabsRef = useRef<BrowserTabItem[]>(tabs);
+  tabsRef.current = tabs;
   const nativeAttachedRef = useRef(false);
-  const openNewTabRef = useRef<(url: string) => void>(() => {});
+  const openNewTabRef = useRef<(url: string, openerTabId?: string) => void>(() => {});
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -545,6 +613,7 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
       if (!nativeAttachedRef.current) {
         nativeAttachedRef.current = true;
         void WorkKitNative.openEmbeddedBrowser({
+          tabId: activeTab.id,
           url: activeTab.url || 'https://www.google.com',
           adShield: adShieldEnabled,
           desktopMode,
@@ -617,66 +686,77 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
 
     void WorkKitNative.addListener('smartBrowserEvent', (ev) => {
       if (!mounted) return;
-      const tabId = activeTabIdRef.current;
-      if (!tabId) return;
+      const targetTabId = ev.tabId || activeTabIdRef.current;
+      if (!targetTabId) return;
+      const isActiveTabEvent = targetTabId === activeTabIdRef.current;
 
       if (ev.type === 'blocked_intent') {
-        updateTab(tabId, (t) => ({
+        updateTab(targetTabId, (t) => ({
           ...t,
           blockedRedirects: t.blockedRedirects + 1,
         }));
         const msg = `1 upaya buka aplikasi eksternal (${ev.detail || 'app'}) diblokir`;
-        showToast(msg);
+        if (isActiveTabEvent) showToast(msg);
         onAddLog('Smart Browser', msg, 'warning');
       } else if (ev.type === 'blocked_ad') {
-        updateTab(tabId, (t) => ({
+        updateTab(targetTabId, (t) => ({
           ...t,
           blockedAds: t.blockedAds + 1,
         }));
       } else if (ev.type === 'blocked_popup') {
-        updateTab(tabId, (t) => ({
+        updateTab(targetTabId, (t) => ({
           ...t,
           blockedPopups: t.blockedPopups + 1,
         }));
-        if (ev.canAllow && ev.url) {
-          showToast('Tab lintas domain diblokir', ev.url);
-        } else {
-          showToast('1 pop-up iklan diblokir oleh AdShield');
+        if (isActiveTabEvent) {
+          if (ev.canAllow && ev.url) {
+            showToast('Tab lintas domain diblokir', ev.url);
+          } else {
+            showToast('1 pop-up iklan diblokir oleh AdShield');
+          }
         }
       } else if (ev.type === 'open_new_tab' && ev.url) {
-        openNewTabRef.current(ev.url);
+        openNewTabRef.current(ev.url, targetTabId);
       } else if (ev.type === 'desktop_mode_changed') {
         setDesktopMode(Boolean(ev.desktopMode));
       } else if (ev.type === 'media_detected' && ev.url) {
-        registerSniffedMedia(tabId, ev.url, ev.mimeType, ev.title);
+        registerSniffedMedia(targetTabId, ev.url, ev.mimeType, ev.title);
       } else if (ev.type === 'page_started') {
-        if (typeof ev.canGoBack === 'boolean') setNativeCanGoBack(ev.canGoBack);
-        if (typeof ev.canGoForward === 'boolean') setNativeCanGoForward(ev.canGoForward);
-        beginProgressBar(false);
-        if (typeof ev.progress === 'number') {
-          updateProgressBar(ev.progress);
+        if (isActiveTabEvent) {
+          if (typeof ev.canGoBack === 'boolean') setNativeCanGoBack(ev.canGoBack);
+          if (typeof ev.canGoForward === 'boolean') setNativeCanGoForward(ev.canGoForward);
+          beginProgressBar(false);
+          if (typeof ev.progress === 'number') {
+            updateProgressBar(ev.progress);
+          }
+          if (ev.url) {
+            setAddressInput(ev.url);
+          }
         }
         if (ev.url) {
-          setAddressInput(ev.url);
-          updateTab(tabId, (t) => ({
+          updateTab(targetTabId, (t) => ({
             ...t,
             url: ev.url || t.url,
             loading: true,
           }));
         }
       } else if (ev.type === 'page_progress') {
-        if (typeof ev.progress === 'number') {
+        if (isActiveTabEvent && typeof ev.progress === 'number') {
           updateProgressBar(ev.progress);
         }
       } else if (ev.type === 'page_loaded') {
-        if (typeof ev.canGoBack === 'boolean') setNativeCanGoBack(ev.canGoBack);
-        if (typeof ev.canGoForward === 'boolean') setNativeCanGoForward(ev.canGoForward);
-        finishProgressBar();
+        if (isActiveTabEvent) {
+          if (typeof ev.canGoBack === 'boolean') setNativeCanGoBack(ev.canGoBack);
+          if (typeof ev.canGoForward === 'boolean') setNativeCanGoForward(ev.canGoForward);
+          finishProgressBar();
+          if (ev.url) {
+            setAddressInput(ev.url);
+          }
+        }
         if (ev.url) {
-          setAddressInput(ev.url);
           const ytId = extractYouTubeVideoId(ev.url);
           const isYt = isYouTubeUrl(ev.url);
-          updateTab(tabId, (t) => ({
+          updateTab(targetTabId, (t) => ({
             ...t,
             url: ev.url || t.url,
             title: ev.title || t.title,
@@ -686,13 +766,15 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
           }));
           recordVisitedHistory(ev.url, ev.title);
           if (isYt && ytId) {
-            registerSniffedMedia(tabId, ev.url, 'video/mp4', ev.title || 'YouTube Video');
+            registerSniffedMedia(targetTabId, ev.url, 'video/mp4', ev.title || 'YouTube Video');
           }
         }
       } else if (ev.type === 'media_state') {
         const playing = Boolean(ev.playing);
-        setNativeMediaPlaying(playing);
-        if (ev.title) setNativeMediaTitle(ev.title);
+        if (isActiveTabEvent || playing) {
+          setNativeMediaPlaying(playing);
+          if (ev.title) setNativeMediaTitle(ev.title);
+        }
       } else if (ev.type === 'fullscreen_changed') {
         setIsNativeFullscreen(Boolean(ev.inFullscreen));
       }
@@ -779,7 +861,7 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
 
       if (nativeAvailable) {
         if (nativeAttachedRef.current) {
-          void WorkKitNative.navigateEmbeddedBrowser({ url: normalized });
+          void WorkKitNative.navigateEmbeddedBrowser({ url: normalized, tabId: activeTab.id });
         } else {
           syncNativeViewport(true);
         }
@@ -883,7 +965,7 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
         }
         case 'WB_OPEN_NEW_TAB': {
           if (payload.url) {
-            openNewTabRef.current(payload.url);
+            openNewTabRef.current(payload.url, activeTab.id);
           }
           break;
         }
@@ -958,7 +1040,7 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
 
   const handleGoBackHistory = useCallback(() => {
     if (nativeAvailable && nativeCanGoBack) {
-      void WorkKitNative.embeddedBrowserBack();
+      void WorkKitNative.embeddedBrowserBack({ tabId: activeTab?.id });
       return;
     }
     if (!activeTab || activeTab.historyIndex <= 0) return;
@@ -1000,7 +1082,14 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
         return true;
       }
       if (historySheetOpen) {
-        setHistorySheetOpen(false);
+        if (historySearchOpen) {
+          setHistorySearchOpen(false);
+          setHistorySearch('');
+        } else if (historyTab === 'cookies') {
+          setHistoryTab('history');
+        } else {
+          setHistorySheetOpen(false);
+        }
         return true;
       }
       if (shieldSheetOpen) {
@@ -1020,20 +1109,56 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
         return true;
       }
 
+      const currentTab =
+        tabsRef.current.find((t) => t.id === activeTabIdRef.current) ?? activeTab;
+
       if (nativeAvailable) {
         try {
-          const res = await WorkKitNative.embeddedBrowserBack();
+          const res = await WorkKitNative.embeddedBrowserBack({ tabId: currentTab?.id });
           if (res.wentBack) {
             return true;
           }
         } catch {
-          // fall through to JS history check
+          // fall through to child-tab / web history check
         }
-      }
-
-      if (activeTab && activeTab.historyIndex > 0) {
+      } else if (currentTab && currentTab.historyIndex > 0) {
         handleGoBackHistory();
         return true;
+      }
+
+      // If this tab was spawned from a link in a parent tab and is at its root page,
+      // close it and return cleanly to the parent tab instead of leaving Smart Browser.
+      if (currentTab?.openerTabId && tabsRef.current.length > 1) {
+        const parentTab = tabsRef.current.find((t) => t.id === currentTab.openerTabId);
+        if (parentTab) {
+          const closingId = currentTab.id;
+          setTabs((prev) => prev.filter((t) => t.id !== closingId));
+          setActiveTabId(parentTab.id);
+          setAddressInput(parentTab.url);
+          clearProgressTimers();
+          setProgressVisible(false);
+          setLoadProgress(0);
+          if (nativeAvailable && nativeAttachedRef.current) {
+            try {
+              const sw = await WorkKitNative.switchEmbeddedTab({
+                tabId: parentTab.id,
+                url: parentTab.url,
+                adShield: adShieldEnabled,
+                desktopMode,
+                privacyMode,
+              });
+              setNativeCanGoBack(Boolean(sw.canGoBack));
+              setNativeCanGoForward(Boolean(sw.canGoForward));
+              if (sw.currentUrl) {
+                setAddressInput(sw.currentUrl);
+              }
+            } catch {
+              // ignore native switch errors
+            }
+            void WorkKitNative.closeEmbeddedTab({ tabId: closingId });
+          }
+          return true;
+        }
       }
 
       return false;
@@ -1044,20 +1169,28 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
     };
   }, [
     activeTab,
+    adShieldEnabled,
+    clearProgressTimers,
+    desktopMode,
     downloadModalOpen,
     handleGoBackHistory,
+    historySearchOpen,
     historySheetOpen,
+    historyTab,
     menuOpen,
     nativeAvailable,
+    privacyMode,
     quickAccessOpen,
     registerBackHandler,
+    setActiveTabId,
+    setTabs,
     shieldSheetOpen,
     tabsOpen,
   ]);
 
   const handleGoForwardHistory = () => {
     if (nativeAvailable && nativeCanGoForward) {
-      void WorkKitNative.embeddedBrowserForward();
+      void WorkKitNative.embeddedBrowserForward({ tabId: activeTab?.id });
       return;
     }
     if (!activeTab || activeTab.historyIndex >= activeTab.history.length - 1) return;
@@ -1073,7 +1206,7 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
   const handleRefresh = () => {
     beginProgressBar(!nativeAvailable);
     if (nativeAvailable && nativeAttachedRef.current) {
-      void WorkKitNative.embeddedBrowserReload();
+      void WorkKitNative.embeddedBrowserReload({ tabId: activeTab?.id });
       return;
     }
     navigateTo(activeTab?.url || addressInput, false);
@@ -1196,9 +1329,32 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
   const handleOpenHistorySheet = (initialTab: 'history' | 'cookies' = 'history') => {
     setMenuOpen(false);
     setQuickAccessOpen(false);
+    setHistorySearchOpen(false);
+    setHistorySearch('');
     setHistoryTab(initialTab);
     setHistorySheetOpen(true);
     void refreshCookieSummary();
+  };
+
+  const handleClearSelectedBrowsingData = async () => {
+    if (!clearHistoryChecked && !clearCookiesChecked && !clearCacheChecked) {
+      showToast('Pilih minimal satu jenis data untuk dihapus');
+      return;
+    }
+    if (clearHistoryChecked) {
+      setHistoryEntries([]);
+      saveBrowserHistory([]);
+    }
+    if (clearCacheChecked) {
+      await handleClearSiteData();
+    } else if (clearCookiesChecked) {
+      await handleClearCookies();
+    }
+    const parts: string[] = [];
+    if (clearHistoryChecked) parts.push('riwayat');
+    if (clearCookiesChecked) parts.push('cookie');
+    if (clearCacheChecked) parts.push('cache');
+    showToast(`Data penjelajahan (${parts.join(', ')}) dihapus`);
   };
 
   const handleTogglePrivacyMode = async () => {
@@ -1236,23 +1392,47 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
 
   const handleSwitchTab = (tab: BrowserTabItem) => {
     setActiveTabId(tab.id);
+    setAddressInput(tab.url);
     setTabsOpen(false);
+    clearProgressTimers();
+    setProgressVisible(false);
+    setLoadProgress(0);
     if (nativeAvailable && nativeAttachedRef.current) {
-      void WorkKitNative.navigateEmbeddedBrowser({ url: tab.url });
+      void WorkKitNative.switchEmbeddedTab({
+        tabId: tab.id,
+        url: tab.url,
+        adShield: adShieldEnabled,
+        desktopMode,
+        privacyMode,
+      })
+        .then((res) => {
+          setNativeCanGoBack(Boolean(res.canGoBack));
+          setNativeCanGoForward(Boolean(res.canGoForward));
+          if (res.currentUrl && res.currentUrl !== tab.url) {
+            setAddressInput(res.currentUrl);
+            updateTab(tab.id, (t) => ({
+              ...t,
+              url: res.currentUrl || t.url,
+              title: res.currentTitle || t.title,
+            }));
+          }
+        })
+        .catch(() => {});
     }
   };
 
   const handleNewTab = useCallback(
-    (initialUrl = 'https://www.google.com') => {
+    (initialUrl = 'https://www.google.com', openerTabId?: string) => {
       const newId = `tab_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
       const ytId = extractYouTubeVideoId(initialUrl);
       const nextTab: BrowserTabItem = {
         id: newId,
+        openerTabId,
         title: ytId ? 'YouTube Ad-Free' : initialUrl.replace(/^https?:\/\//, '').split('/')[0] || 'New Tab',
         url: initialUrl,
         history: [initialUrl],
         historyIndex: 0,
-        loading: false,
+        loading: nativeAvailable,
         isYoutube: Boolean(ytId),
         youtubeVideoId: ytId,
         blockedAds: 0,
@@ -1275,14 +1455,33 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
       };
       setTabs((prev) => [...prev, nextTab]);
       setActiveTabId(newId);
+      setAddressInput(initialUrl);
+      setNativeCanGoBack(false);
+      setNativeCanGoForward(false);
       setTabsOpen(false);
+      beginProgressBar(!nativeAvailable);
       if (nativeAvailable && nativeAttachedRef.current) {
-        void WorkKitNative.navigateEmbeddedBrowser({ url: initialUrl });
+        void WorkKitNative.switchEmbeddedTab({
+          tabId: newId,
+          url: initialUrl,
+          adShield: adShieldEnabled,
+          desktopMode,
+          privacyMode,
+        });
       } else if (ytId) {
         void loadYouTubeContext(newId, initialUrl, ytId);
       }
     },
-    [loadYouTubeContext, nativeAvailable, setActiveTabId, setTabs]
+    [
+      adShieldEnabled,
+      beginProgressBar,
+      desktopMode,
+      loadYouTubeContext,
+      nativeAvailable,
+      privacyMode,
+      setActiveTabId,
+      setTabs,
+    ]
   );
 
   openNewTabRef.current = handleNewTab;
@@ -1299,14 +1498,39 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
   };
 
   const handleCloseTab = (tabId: string) => {
-    if (tabs.length <= 1) return;
-    const remaining = tabs.filter((t) => t.id !== tabId);
+    const currentTabs = tabsRef.current;
+    if (currentTabs.length <= 1) return;
+    const closingTab = currentTabs.find((t) => t.id === tabId);
+    const remaining = currentTabs.filter((t) => t.id !== tabId);
+    const nextActive =
+      (closingTab?.openerTabId &&
+        remaining.find((t) => t.id === closingTab.openerTabId)) ||
+      remaining[0];
+
     setTabs(remaining);
-    if (activeTabId === tabId) {
-      setActiveTabId(remaining[0].id);
+    if (activeTabIdRef.current === tabId && nextActive) {
+      setActiveTabId(nextActive.id);
+      setAddressInput(nextActive.url);
+      clearProgressTimers();
+      setProgressVisible(false);
+      setLoadProgress(0);
       if (nativeAvailable && nativeAttachedRef.current) {
-        void WorkKitNative.navigateEmbeddedBrowser({ url: remaining[0].url });
+        void WorkKitNative.switchEmbeddedTab({
+          tabId: nextActive.id,
+          url: nextActive.url,
+          adShield: adShieldEnabled,
+          desktopMode,
+          privacyMode,
+        })
+          .then((res) => {
+            setNativeCanGoBack(Boolean(res.canGoBack));
+            setNativeCanGoForward(Boolean(res.canGoForward));
+          })
+          .catch(() => {});
       }
+    }
+    if (nativeAvailable && nativeAttachedRef.current) {
+      void WorkKitNative.closeEmbeddedTab({ tabId });
     }
   };
 
@@ -1412,24 +1636,54 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
     );
   }, [historyEntries, historySearch]);
 
+  const groupedHistory = useMemo(() => {
+    const groups: Array<{ dateKey: string; heading: string; items: BrowserHistoryEntry[] }> = [];
+    const map = new Map<string, { dateKey: string; heading: string; items: BrowserHistoryEntry[] }>();
+    for (const entry of filteredHistoryEntries) {
+      const key = getHistoryDateKey(entry.visitedAt);
+      let group = map.get(key);
+      if (!group) {
+        group = {
+          dateKey: key,
+          heading: formatChromeDateHeading(entry.visitedAt),
+          items: [],
+        };
+        map.set(key, group);
+        groups.push(group);
+      }
+      group.items.push(entry);
+    }
+    return groups;
+  }, [filteredHistoryEntries]);
+
   return (
     <div className="min-h-screen max-w-[460px] md:max-w-[920px] xl:max-w-[1160px] mx-auto flex flex-col bg-light-surface dark:bg-dark-surface sm:border-x sm:border-light-outline-variant/60 dark:sm:border-dark-outline-variant/60 transition-colors duration-200 relative">
       {!isInOsPip && (
-        <header className="sticky top-0 z-20 pt-safe bg-light-surface-container-low/95 dark:bg-dark-surface-container-low/95 backdrop-blur-md border-b border-light-outline-variant dark:border-dark-outline-variant shrink-0 relative">
-          <div className="h-12 px-3 sm:px-4 flex items-center gap-1.5">
-            {/* Back Arrow */}
+        <header
+          className={`sticky top-0 z-20 pt-safe backdrop-blur-md border-b shrink-0 relative transition-colors ${
+            privacyMode
+              ? 'bg-zinc-900 text-zinc-100 border-zinc-800'
+              : 'bg-light-surface/95 dark:bg-dark-surface/95 border-light-outline-variant/80 dark:border-dark-outline-variant/80'
+          }`}
+        >
+          <div className="h-[54px] px-2 sm:px-4 flex items-center gap-1">
+            {/* Back to WorkBench */}
             <button
               type="button"
               onClick={onBack}
               aria-label="Kembali ke WorkBench"
-              className="inline-flex items-center justify-center w-9 h-9 rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface hover:border-light-primary dark:hover:border-dark-primary active:scale-95 transition-all duration-150 shrink-0"
+              className={`inline-flex items-center justify-center w-10 h-10 rounded-full active:scale-95 transition-all duration-150 shrink-0 ${
+                privacyMode
+                  ? 'text-zinc-200 hover:bg-zinc-800'
+                  : 'text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container'
+              }`}
             >
-              <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+              <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
                 arrow_back
               </span>
             </button>
 
-            {/* Pill URL Input with SSL/Privacy Indicator & Integrated Reload */}
+            {/* Chrome-Style Pill Omnibox */}
             <form
               onSubmit={(e) => {
                 e.preventDefault();
@@ -1437,72 +1691,104 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
                 navigateTo(addressInput, true);
                 urlInputRef.current?.blur();
               }}
-              className={`flex-1 min-w-0 h-9 pl-2.5 pr-1 rounded-full bg-light-surface-container dark:bg-dark-surface-container border flex items-center gap-1.5 transition-colors ${
+              className={`flex-1 min-w-0 h-10 pl-1.5 pr-1 rounded-full flex items-center gap-1 transition-colors ${
                 privacyMode
-                  ? 'border-violet-500/70 dark:border-violet-400/70 focus-within:border-violet-600 dark:focus-within:border-violet-300'
-                  : 'border-light-outline-variant dark:border-dark-outline-variant focus-within:border-light-primary dark:focus-within:border-dark-primary'
+                  ? 'bg-zinc-800/95 text-zinc-100 focus-within:ring-1 focus-within:ring-violet-400/70'
+                  : 'bg-light-surface-container dark:bg-dark-surface-container text-light-on-surface dark:text-dark-on-surface focus-within:ring-1 focus-within:ring-light-primary/60 dark:focus-within:ring-dark-primary/60'
               }`}
             >
-              <span
-                className={`material-symbols-outlined text-[15px] shrink-0 ${
+              {/* Left Site Info / Shield / Privacy Button */}
+              <button
+                type="button"
+                id="shield-sheet-btn"
+                onClick={() => {
+                  setMenuOpen(false);
+                  setShieldSheetOpen(true);
+                }}
+                aria-haspopup="dialog"
+                aria-expanded={shieldSheetOpen}
+                aria-label="Keamanan situs & perisai iklan"
+                className={`inline-flex items-center justify-center gap-1 h-8 px-2 rounded-full transition-colors shrink-0 ${
                   privacyMode
-                    ? 'text-violet-600 dark:text-violet-400'
-                    : activeTab?.isYoutube
-                      ? 'text-light-primary dark:text-dark-primary'
-                      : 'text-light-success dark:text-dark-success'
+                    ? 'text-violet-300 hover:bg-zinc-700'
+                    : adShieldEnabled
+                      ? 'text-light-success dark:text-dark-success hover:bg-light-surface-container-low dark:hover:bg-dark-surface-container-low'
+                      : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container-low dark:hover:bg-dark-surface-container-low'
                 }`}
-                aria-hidden="true"
               >
-                {privacyMode ? 'visibility_off' : activeTab?.isYoutube ? 'smart_display' : 'lock'}
-              </span>
+                <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+                  {privacyMode
+                    ? 'visibility_off'
+                    : activeTab?.isYoutube
+                      ? 'smart_display'
+                      : adShieldEnabled
+                        ? 'lock'
+                        : 'shield_locked'}
+                </span>
+                {adShieldEnabled && totalBlocked > 0 && (
+                  <span className="font-label text-[11px] font-semibold tabular-nums">
+                    {totalBlocked}
+                  </span>
+                )}
+              </button>
+
               <input
                 ref={urlInputRef}
                 type="text"
-                aria-label="Alamat situs web atau pencarian"
-                placeholder="Ketik URL atau cari di Google..."
+                aria-label="Telusuri atau ketik URL"
+                placeholder="Telusuri atau ketik URL"
                 value={addressInput}
                 onFocus={() => setQuickAccessOpen(true)}
                 onChange={(e) => setAddressInput(e.target.value)}
-                className="w-full min-w-0 bg-transparent border-0 p-0 font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface placeholder:text-light-on-surface-variant/75 dark:placeholder:text-dark-on-surface-variant/75 focus:ring-0 focus:outline-none"
+                className={`w-full min-w-0 bg-transparent border-0 p-0 font-body text-[14px] focus:ring-0 focus:outline-none ${
+                  privacyMode
+                    ? 'text-zinc-100 placeholder:text-zinc-400'
+                    : 'text-light-on-surface dark:text-dark-on-surface placeholder:text-light-on-surface-variant/75 dark:placeholder:text-dark-on-surface-variant/75'
+                }`}
               />
+
               <button
                 type="button"
                 onClick={handleRefresh}
                 aria-label="Muat ulang halaman"
-                className="inline-flex items-center justify-center w-7 h-7 rounded-full text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-primary dark:hover:text-dark-primary hover:bg-light-surface-container-low/70 dark:hover:bg-dark-surface-container-low/70 transition-colors shrink-0"
+                className={`inline-flex items-center justify-center w-8 h-8 rounded-full transition-colors shrink-0 ${
+                  privacyMode
+                    ? 'text-zinc-300 hover:bg-zinc-700'
+                    : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-primary dark:hover:text-dark-primary hover:bg-light-surface-container-low/70 dark:hover:bg-dark-surface-container-low/70'
+                }`}
               >
-                <span className="material-symbols-outlined text-[17px]" aria-hidden="true">
+                <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
                   refresh
                 </span>
               </button>
             </form>
 
-            {/* Compact Shield Adblock Counter Badge */}
+            {/* Chrome Square Tab Counter Button */}
             <button
               type="button"
-              id="shield-sheet-btn"
               onClick={() => {
                 setMenuOpen(false);
-                setShieldSheetOpen(true);
+                setTabsOpen(true);
               }}
-              aria-haspopup="dialog"
-              aria-expanded={shieldSheetOpen}
-              aria-label="Ringkasan perisai privasi"
-              className={`inline-flex items-center gap-1 h-8 px-2.5 rounded-full font-label text-label-sm whitespace-nowrap transition-colors shrink-0 ${
-                adShieldEnabled
-                  ? 'bg-light-success-container dark:bg-dark-success-container text-light-on-success-container dark:text-dark-on-success-container'
-                  : 'bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant'
+              aria-label={`Buka pengelola ${tabs.length} tab`}
+              className={`inline-flex items-center justify-center w-10 h-10 rounded-full active:scale-95 transition-all duration-150 shrink-0 ${
+                privacyMode
+                  ? 'text-zinc-100 hover:bg-zinc-800'
+                  : 'text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container'
               }`}
             >
-              <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
-                {adShieldEnabled ? 'shield' : 'shield_locked'}
-              </span>
-              <span className="tabular-nums">
-                {adShieldEnabled ? totalBlocked : 'Off'}
+              <span
+                className={`inline-flex items-center justify-center min-w-[21px] h-[21px] px-1 rounded-[6px] border-2 font-label text-[11px] font-bold leading-none tabular-nums ${
+                  privacyMode
+                    ? 'border-zinc-200 text-zinc-100'
+                    : 'border-light-on-surface dark:border-dark-on-surface'
+                }`}
+              >
+                {tabs.length}
               </span>
             </button>
 
-            {/* 3-Dot Menu & Dropdown Popover */}
+            {/* Chrome 3-Dot Overflow Menu */}
             <div ref={menuContainerRef} className="relative shrink-0">
               <button
                 type="button"
@@ -1510,10 +1796,14 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
                 onClick={() => setMenuOpen((prev) => !prev)}
                 aria-haspopup="menu"
                 aria-expanded={menuOpen}
-                aria-label="Menu peramban"
-                className="inline-flex items-center justify-center w-9 h-9 rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface hover:border-light-primary dark:hover:border-dark-primary active:scale-95 transition-all duration-150"
+                aria-label="Opsi lainnya"
+                className={`inline-flex items-center justify-center w-10 h-10 rounded-full active:scale-95 transition-all duration-150 ${
+                  privacyMode
+                    ? 'text-zinc-100 hover:bg-zinc-800'
+                    : 'text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container'
+                }`}
               >
-                <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                <span className="material-symbols-outlined text-[21px]" aria-hidden="true">
                   more_vert
                 </span>
               </button>
@@ -1522,186 +1812,238 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
                 <div
                   role="menu"
                   aria-label="Menu peramban"
-                  className="absolute right-0 top-[calc(100%+6px)] z-30 w-56 rounded-xl bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-1.5 flex flex-col gap-0.5 shadow-lg"
+                  className="absolute right-0 top-[calc(100%+4px)] z-30 w-72 rounded-2xl bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant/80 dark:border-dark-outline-variant/80 overflow-hidden shadow-xl flex flex-col"
                 >
-                  {onToggleTheme && (
+                  {/* Chrome Quick-Action Row */}
+                  <div className="grid grid-cols-5 border-b border-light-outline-variant/70 dark:border-dark-outline-variant/70 bg-light-surface-container/60 dark:bg-dark-surface-container/60">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        handleGoForwardHistory();
+                      }}
+                      disabled={!canForward}
+                      aria-label="Maju"
+                      className="h-12 inline-flex items-center justify-center text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container disabled:opacity-35 transition-colors"
+                    >
+                      <span className="material-symbols-outlined text-[20px]">arrow_forward</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        setQuickAccessOpen(true);
+                      }}
+                      aria-label="Pintasan"
+                      className="h-12 inline-flex items-center justify-center text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition-colors"
+                    >
+                      <span className="material-symbols-outlined text-[20px]">star_outline</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        if (activeTab && activeTab.detectedMedia.length > 0) {
+                          handleOpenDownloadModal();
+                        } else {
+                          showToast('Video Sniffer aktif · Belum ada stream terdeteksi');
+                        }
+                      }}
+                      aria-label="Unduh media terdeteksi"
+                      className="h-12 inline-flex items-center justify-center text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition-colors"
+                    >
+                      <span className="material-symbols-outlined text-[20px]">download</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        setShieldSheetOpen(true);
+                      }}
+                      aria-label="Info & Perisai Situs"
+                      className="h-12 inline-flex items-center justify-center text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition-colors"
+                    >
+                      <span className="material-symbols-outlined text-[20px]">info</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        handleRefresh();
+                      }}
+                      aria-label="Muat ulang"
+                      className="h-12 inline-flex items-center justify-center text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition-colors"
+                    >
+                      <span className="material-symbols-outlined text-[20px]">refresh</span>
+                    </button>
+                  </div>
+
+                  {/* Chrome Clean Overflow Items */}
+                  <div className="py-1.5 flex flex-col">
                     <button
                       type="button"
                       role="menuitem"
                       onClick={() => {
-                        onToggleTheme();
                         setMenuOpen(false);
+                        handleNewTab('https://www.google.com', activeTab?.id);
                       }}
-                      className="w-full min-h-[42px] px-2.5 rounded-lg flex items-center gap-2.5 text-left text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition-colors"
+                      className="w-full min-h-[46px] px-4 flex items-center gap-3.5 text-left text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition-colors"
                     >
-                      <span
-                        className="material-symbols-outlined text-[18px] text-light-primary dark:text-dark-primary shrink-0"
-                        aria-hidden="true"
-                      >
-                        {isDark ? 'light_mode' : 'dark_mode'}
+                      <span className="material-symbols-outlined text-[20px] text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0" aria-hidden="true">
+                        add_box
                       </span>
-                      <span className="font-body text-body-md">
-                        {isDark ? 'Mode Terang' : 'Mode Gelap'}
+                      <span className="font-body text-[15px]">Tab baru</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        void handleTogglePrivacyMode();
+                      }}
+                      className="w-full min-h-[46px] px-4 flex items-center justify-between gap-2 text-left text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition-colors"
+                    >
+                      <span className="flex items-center gap-3.5">
+                        <span
+                          className={`material-symbols-outlined text-[20px] shrink-0 ${
+                            privacyMode
+                              ? 'text-violet-600 dark:text-violet-400'
+                              : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
+                          }`}
+                          aria-hidden="true"
+                        >
+                          visibility_off
+                        </span>
+                        <span className="font-body text-[15px]">Mode Privasi</span>
+                      </span>
+                      <span className={`font-label text-[12px] ${privacyMode ? 'text-violet-600 dark:text-violet-400' : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'}`}>
+                        {privacyMode ? 'Aktif' : 'Off'}
                       </span>
                     </button>
-                  )}
 
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      setQuickAccessOpen(true);
-                      window.requestAnimationFrame(() => urlInputRef.current?.focus());
-                    }}
-                    className="w-full min-h-[42px] px-2.5 rounded-lg flex items-center gap-2.5 text-left text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition-colors"
-                  >
-                    <span
-                      className="material-symbols-outlined text-[18px] text-light-primary dark:text-dark-primary shrink-0"
-                      aria-hidden="true"
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => handleOpenHistorySheet('history')}
+                      className="w-full min-h-[46px] px-4 flex items-center justify-between gap-2 text-left text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition-colors"
                     >
-                      add_box
-                    </span>
-                    <span className="font-body text-body-md">Pintasan &amp; URL</span>
-                  </button>
+                      <span className="flex items-center gap-3.5">
+                        <span className="material-symbols-outlined text-[20px] text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0" aria-hidden="true">
+                          history
+                        </span>
+                        <span className="font-body text-[15px]">Riwayat</span>
+                      </span>
+                      <span className="font-label text-[12px] text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">
+                        {historyEntries.length}
+                      </span>
+                    </button>
 
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      handleToggleDesktopMode();
-                    }}
-                    className="w-full min-h-[42px] px-2.5 rounded-lg flex items-center justify-between gap-2 text-left text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition-colors"
-                  >
-                    <span className="flex items-center gap-2.5">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => handleOpenHistorySheet('cookies')}
+                      className="w-full min-h-[46px] px-4 flex items-center gap-3.5 text-left text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition-colors"
+                    >
+                      <span className="material-symbols-outlined text-[20px] text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0" aria-hidden="true">
+                        delete_sweep
+                      </span>
+                      <span className="font-body text-[15px]">Hapus data penjelajahan</span>
+                    </button>
+
+                    <div className="my-1 border-t border-light-outline-variant/60 dark:border-dark-outline-variant/60" />
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        handleToggleDesktopMode();
+                      }}
+                      className="w-full min-h-[46px] px-4 flex items-center justify-between gap-2 text-left text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition-colors"
+                    >
+                      <span className="flex items-center gap-3.5">
+                        <span className="material-symbols-outlined text-[20px] text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0" aria-hidden="true">
+                          {desktopMode ? 'desktop_windows' : 'smartphone'}
+                        </span>
+                        <span className="font-body text-[15px]">Situs desktop</span>
+                      </span>
                       <span
-                        className="material-symbols-outlined text-[18px] text-light-primary dark:text-dark-primary shrink-0"
+                        className={`material-symbols-outlined text-[20px] ${
+                          desktopMode
+                            ? 'text-light-primary dark:text-dark-primary'
+                            : 'text-light-on-surface-variant/60 dark:text-dark-on-surface-variant/60'
+                        }`}
                         aria-hidden="true"
                       >
-                        {desktopMode ? 'desktop_windows' : 'smartphone'}
+                        {desktopMode ? 'check_box' : 'check_box_outline_blank'}
                       </span>
-                      <span className="font-body text-body-md">
-                        {desktopMode ? 'Mode Desktop' : 'Mode Mobile'}
+                    </button>
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        setShieldSheetOpen(true);
+                      }}
+                      className="w-full min-h-[46px] px-4 flex items-center justify-between gap-2 text-left text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition-colors"
+                    >
+                      <span className="flex items-center gap-3.5">
+                        <span
+                          className={`material-symbols-outlined text-[20px] shrink-0 ${
+                            adShieldEnabled
+                              ? 'text-light-success dark:text-dark-success'
+                              : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
+                          }`}
+                          aria-hidden="true"
+                        >
+                          verified_user
+                        </span>
+                        <span className="font-body text-[15px]">Perlindungan Perisai</span>
                       </span>
-                    </span>
-                    {desktopMode && (
-                      <span className="px-1.5 py-0.5 rounded-full bg-light-primary-container dark:bg-dark-primary-container text-light-primary dark:text-dark-primary font-label text-[10px]">
-                        Aktif
+                      <span className="font-label text-[12px] text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">
+                        {adShieldEnabled ? `${totalBlocked} diblokir` : 'Off'}
                       </span>
+                    </button>
+
+                    {((nativeAvailable && (nativeMediaPlaying || activeTab?.isYoutube)) ||
+                      activeTab?.isYoutube) && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setMenuOpen(false);
+                          void handleEnterSystemPip();
+                        }}
+                        className="w-full min-h-[46px] px-4 flex items-center gap-3.5 text-left text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition-colors"
+                      >
+                        <span className="material-symbols-outlined text-[20px] text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0" aria-hidden="true">
+                          picture_in_picture_alt
+                        </span>
+                        <span className="font-body text-[15px]">Picture-in-Picture</span>
+                      </button>
                     )}
-                  </button>
 
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      setTabsOpen(true);
-                    }}
-                    className="w-full min-h-[42px] px-2.5 rounded-lg flex items-center justify-between gap-2 text-left text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition-colors"
-                  >
-                    <span className="flex items-center gap-2.5">
-                      <span
-                        className="material-symbols-outlined text-[18px] text-light-primary dark:text-dark-primary shrink-0"
-                        aria-hidden="true"
+                    {onToggleTheme && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          onToggleTheme();
+                          setMenuOpen(false);
+                        }}
+                        className="w-full min-h-[46px] px-4 flex items-center gap-3.5 text-left text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition-colors"
                       >
-                        tab
-                      </span>
-                      <span className="font-body text-body-md">Kelola Tab</span>
-                    </span>
-                    <span className="px-1.5 py-0.5 rounded-full bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-label text-[11px] tabular-nums">
-                      {tabs.length}
-                    </span>
-                  </button>
-
-                  {((nativeAvailable && (nativeMediaPlaying || activeTab?.isYoutube)) ||
-                    activeTab?.isYoutube) && (
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setMenuOpen(false);
-                        void handleEnterSystemPip();
-                      }}
-                      className="w-full min-h-[42px] px-2.5 rounded-lg flex items-center gap-2.5 text-left text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition-colors"
-                    >
-                      <span
-                        className="material-symbols-outlined text-[18px] text-light-primary dark:text-dark-primary shrink-0"
-                        aria-hidden="true"
-                      >
-                        picture_in_picture_alt
-                      </span>
-                      <span className="font-body text-body-md">Mode Picture-in-Picture</span>
-                    </button>
-                  )}
-
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      void handleTogglePrivacyMode();
-                    }}
-                    className="w-full min-h-[42px] px-2.5 rounded-lg flex items-center justify-between gap-2 text-left text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition-colors"
-                  >
-                    <span className="flex items-center gap-2.5">
-                      <span
-                        className="material-symbols-outlined text-[18px] text-violet-600 dark:text-violet-400 shrink-0"
-                        aria-hidden="true"
-                      >
-                        visibility_off
-                      </span>
-                      <span className="font-body text-body-md">Mode Privasi</span>
-                    </span>
-                    <span
-                      className={`px-1.5 py-0.5 rounded-full font-label text-[10px] ${
-                        privacyMode
-                          ? 'bg-violet-600/15 dark:bg-violet-400/20 text-violet-700 dark:text-violet-300'
-                          : 'bg-light-surface-container dark:bg-dark-surface-container text-light-on-surface-variant dark:text-dark-on-surface-variant'
-                      }`}
-                    >
-                      {privacyMode ? 'Aktif' : 'Off'}
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => handleOpenHistorySheet('history')}
-                    className="w-full min-h-[42px] px-2.5 rounded-lg flex items-center justify-between gap-2 text-left text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition-colors"
-                  >
-                    <span className="flex items-center gap-2.5">
-                      <span
-                        className="material-symbols-outlined text-[18px] text-light-primary dark:text-dark-primary shrink-0"
-                        aria-hidden="true"
-                      >
-                        history
-                      </span>
-                      <span className="font-body text-body-md">Riwayat &amp; Cookie</span>
-                    </span>
-                    <span className="px-1.5 py-0.5 rounded-full bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-label text-[11px] tabular-nums">
-                      {historyEntries.length}
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      setShieldSheetOpen(true);
-                    }}
-                    className="w-full min-h-[42px] px-2.5 rounded-lg flex items-center gap-2.5 text-left text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition-colors"
-                  >
-                    <span
-                      className="material-symbols-outlined text-[18px] text-light-success dark:text-dark-success shrink-0"
-                      aria-hidden="true"
-                    >
-                      verified_user
-                    </span>
-                    <span className="font-body text-body-md">Statistik Perisai</span>
-                  </button>
+                        <span className="material-symbols-outlined text-[20px] text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0" aria-hidden="true">
+                          {isDark ? 'light_mode' : 'dark_mode'}
+                        </span>
+                        <span className="font-body text-[15px]">
+                          {isDark ? 'Tema Terang' : 'Tema Gelap'}
+                        </span>
+                      </button>
+                    )}
+                  </div>
                 </div>
               )}
             </div>
@@ -1720,7 +2062,7 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
               <div
                 className={`h-full transition-[width] duration-200 ease-out relative overflow-hidden ${
                   privacyMode
-                    ? 'bg-violet-600 dark:bg-violet-400'
+                    ? 'bg-violet-500 dark:bg-violet-400'
                     : 'bg-light-primary dark:bg-dark-primary'
                 }`}
                 style={{ width: `${Math.max(8, loadProgress)}%` }}
@@ -1736,42 +2078,42 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
       <main className="flex-1 flex flex-col relative min-h-[380px] bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest">
         {/* Privacy Mode Active Indicator Strip */}
         {!isInOsPip && privacyMode && (
-          <div className="px-3 py-1.5 bg-violet-950/90 dark:bg-violet-950/80 border-b border-violet-500/40 text-violet-100 flex items-center justify-between gap-2 shrink-0">
-            <div className="flex items-center gap-1.5 min-w-0">
+          <div className="px-4 py-1.5 bg-zinc-900 border-b border-zinc-800 text-zinc-200 flex items-center justify-between gap-2 shrink-0">
+            <div className="flex items-center gap-2 min-w-0">
               <span className="material-symbols-outlined text-[15px] text-violet-300 shrink-0" aria-hidden="true">
                 visibility_off
               </span>
-              <span className="font-label text-[11px] truncate">
-                Mode Privasi Aktif · Riwayat &amp; Cookie tidak disimpan
+              <span className="font-body text-[12px] truncate">
+                Mode Privasi aktif · Riwayat &amp; cookie tidak disimpan
               </span>
             </div>
             <button
               type="button"
               onClick={() => void handleTogglePrivacyMode()}
-              className="px-2 py-0.5 rounded bg-violet-500/30 hover:bg-violet-500/50 text-violet-50 font-label text-[10px] whitespace-nowrap shrink-0 transition-colors"
+              className="px-2.5 py-1 rounded-full text-violet-300 hover:bg-zinc-800 font-label text-[11px] whitespace-nowrap shrink-0 transition-colors"
             >
               Matikan
             </button>
           </div>
         )}
 
-        {/* Collapsible Quick-Access Shortcuts (Shown on URL focus or menu action) */}
+        {/* Chrome-Style Quick Access Speed Dial (Shown on Omnibox focus or menu action) */}
         {!isInOsPip && quickAccessOpen && (
-          <div className="px-4 py-3 bg-light-surface-container-low dark:bg-dark-surface-container-low border-b border-light-outline-variant dark:border-dark-outline-variant flex flex-col gap-2.5 shrink-0">
+          <div className="px-4 py-3.5 bg-light-surface-container-low dark:bg-dark-surface-container-low border-b border-light-outline-variant/80 dark:border-dark-outline-variant/80 flex flex-col gap-3 shrink-0">
             <div className="flex items-center justify-between gap-2">
-              <span className="font-label text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                Pintasan Cepat
+              <span className="font-title text-[13px] font-medium text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                Pintasan &amp; Akses Cepat
               </span>
               <button
                 type="button"
                 onClick={() => setQuickAccessOpen(false)}
-                className="font-label text-label-sm text-light-primary dark:text-dark-primary px-2 py-1 rounded-md hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition-colors"
+                className="font-label text-label-sm text-light-primary dark:text-dark-primary px-2.5 py-1 rounded-full hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition-colors"
               >
                 Tutup
               </button>
             </div>
             <div
-              className="flex items-center gap-2 overflow-x-auto no-scrollbar"
+              className="grid grid-cols-3 gap-2"
               role="list"
               aria-label="Pintasan cepat"
             >
@@ -1787,73 +2129,25 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
                       setQuickAccessOpen(false);
                       navigateTo(bm.url, true);
                     }}
-                    className={`inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-full border font-label text-label-sm whitespace-nowrap shrink-0 transition-colors ${
-                      isActiveSite
-                        ? 'bg-light-primary-container dark:bg-dark-secondary-container border-light-primary dark:border-dark-primary text-light-on-primary-container dark:text-dark-on-secondary-container'
-                        : 'bg-light-surface-container dark:bg-dark-surface-container border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface hover:border-light-primary dark:hover:border-dark-primary'
-                    }`}
+                    className="flex flex-col items-center gap-1.5 py-1.5 px-1 rounded-xl hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition-colors"
                   >
                     <span
-                      className={`material-symbols-outlined text-[16px] ${
-                        isActiveSite ? '' : 'text-light-primary dark:text-dark-primary'
+                      className={`w-11 h-11 rounded-full inline-flex items-center justify-center transition-colors ${
+                        isActiveSite
+                          ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary'
+                          : 'bg-light-surface-container dark:bg-dark-surface-container text-light-primary dark:text-dark-primary'
                       }`}
-                      aria-hidden="true"
                     >
-                      {bm.icon}
+                      <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
+                        {bm.icon}
+                      </span>
                     </span>
-                    <span>{bm.label}</span>
+                    <span className="font-body text-[11px] text-light-on-surface dark:text-dark-on-surface text-center leading-tight line-clamp-1 w-full">
+                      {bm.label}
+                    </span>
                   </button>
                 );
               })}
-
-              <button
-                type="button"
-                onClick={() => {
-                  handleToggleDesktopMode();
-                  setQuickAccessOpen(false);
-                }}
-                aria-pressed={desktopMode}
-                className={`inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-full border font-label text-label-sm whitespace-nowrap shrink-0 transition-colors ${
-                  desktopMode
-                    ? 'bg-light-primary-container dark:bg-dark-secondary-container border-light-primary dark:border-dark-primary text-light-on-primary-container dark:text-dark-on-secondary-container'
-                    : 'bg-light-surface-container dark:bg-dark-surface-container border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface hover:border-light-primary dark:hover:border-dark-primary'
-                }`}
-              >
-                <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
-                  {desktopMode ? 'desktop_windows' : 'smartphone'}
-                </span>
-                <span>{desktopMode ? 'Mode Desktop' : 'Mode Mobile'}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  void handleTogglePrivacyMode();
-                  setQuickAccessOpen(false);
-                }}
-                aria-pressed={privacyMode}
-                className={`inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-full border font-label text-label-sm whitespace-nowrap shrink-0 transition-colors ${
-                  privacyMode
-                    ? 'bg-violet-600/15 dark:bg-violet-500/25 border-violet-500 text-violet-700 dark:text-violet-300'
-                    : 'bg-light-surface-container dark:bg-dark-surface-container border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface hover:border-light-primary dark:hover:border-dark-primary'
-                }`}
-              >
-                <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
-                  visibility_off
-                </span>
-                <span>{privacyMode ? 'Privasi Aktif' : 'Mode Privasi'}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => handleOpenHistorySheet('history')}
-                className="inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-full border bg-light-surface-container dark:bg-dark-surface-container border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface hover:border-light-primary dark:hover:border-dark-primary font-label text-label-sm whitespace-nowrap shrink-0 transition-colors"
-              >
-                <span className="material-symbols-outlined text-[16px] text-light-primary dark:text-dark-primary" aria-hidden="true">
-                  history
-                </span>
-                <span>Riwayat &amp; Cookie</span>
-              </button>
             </div>
           </div>
         )}
@@ -2055,11 +2349,15 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
 
       </main>
 
-      {/* Slim Bottom Browser Bar (Back, Forward, Video Sniffer, Tabs, Home) */}
+      {/* Slim Bottom Browser Bar (Back, Forward, Video Sniffer, History, Home) */}
       {!isInOsPip && (
         <nav
           aria-label="Kontrol peramban"
-          className="sticky bottom-0 z-20 pb-safe bg-light-surface-container-low/95 dark:bg-dark-surface-container-low/95 backdrop-blur-md border-t border-light-outline-variant dark:border-dark-outline-variant px-4 py-1"
+          className={`sticky bottom-0 z-20 pb-safe backdrop-blur-md border-t px-3 py-1 transition-colors ${
+            privacyMode
+              ? 'bg-zinc-900/95 border-zinc-800 text-zinc-100'
+              : 'bg-light-surface/95 dark:bg-dark-surface/95 border-light-outline-variant/80 dark:border-dark-outline-variant/80'
+          }`}
         >
           <div className="grid grid-cols-5 gap-1 items-center">
             <button
@@ -2067,7 +2365,7 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
               onClick={handleGoBackHistory}
               disabled={!canBack}
               aria-label="Halaman sebelumnya"
-              className="min-h-[44px] inline-flex items-center justify-center rounded-md text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+              className="min-h-[44px] inline-flex items-center justify-center rounded-full text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container disabled:opacity-35 disabled:cursor-not-allowed transition-colors"
             >
               <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
                 arrow_back
@@ -2079,7 +2377,7 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
               onClick={handleGoForwardHistory}
               disabled={!canForward}
               aria-label="Halaman berikutnya"
-              className="min-h-[44px] inline-flex items-center justify-center rounded-md text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+              className="min-h-[44px] inline-flex items-center justify-center rounded-full text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container disabled:opacity-35 disabled:cursor-not-allowed transition-colors"
             >
               <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
                 arrow_forward
@@ -2100,7 +2398,7 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
                   ? `Video Sniffer (${activeTab.detectedMedia.length} media terdeteksi)`
                   : 'Video Sniffer'
               }
-              className="min-h-[44px] inline-flex items-center justify-center rounded-md text-light-primary dark:text-dark-primary hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition-colors relative"
+              className="min-h-[44px] inline-flex items-center justify-center rounded-full text-light-primary dark:text-dark-primary hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition-colors relative"
             >
               <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
                 video_library
@@ -2114,12 +2412,12 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
 
             <button
               type="button"
-              onClick={() => setTabsOpen(true)}
-              aria-label={`${tabs.length} tab terbuka`}
-              className="min-h-[44px] inline-flex items-center justify-center rounded-md text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition-colors"
+              onClick={() => handleOpenHistorySheet('history')}
+              aria-label="Buka riwayat penjelajahan"
+              className="min-h-[44px] inline-flex items-center justify-center rounded-full text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition-colors"
             >
-              <span className="inline-flex items-center justify-center w-5 h-5 rounded-sm border-2 border-light-on-surface dark:border-dark-on-surface font-label text-[11px] leading-none tabular-nums">
-                {tabs.length}
+              <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
+                history
               </span>
             </button>
 
@@ -2127,7 +2425,7 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
               type="button"
               onClick={onBack}
               aria-label="Beranda WorkBench"
-              className="min-h-[44px] inline-flex items-center justify-center rounded-md text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition-colors"
+              className="min-h-[44px] inline-flex items-center justify-center rounded-full text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition-colors"
             >
               <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
                 home
@@ -2155,7 +2453,7 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
                 const target = toastActionUrl;
                 setToastMsg(null);
                 setToastActionUrl(null);
-                handleNewTab(target);
+                handleNewTab(target, activeTab?.id);
               }}
               className="px-2 py-0.5 rounded-full bg-light-primary text-light-on-primary font-label text-[11px] shrink-0"
             >
@@ -2289,68 +2587,125 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
         </div>
       )}
 
-      {/* Tab Manager Sheet */}
+      {/* Chrome-Style Fullscreen Tab Grid Switcher */}
       {tabsOpen && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 p-0 sm:p-4 backdrop-blur-xs">
-          <div className="w-full max-w-[440px] max-h-[80vh] overflow-y-auto rounded-t-2xl sm:rounded-xl bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-4 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] flex flex-col gap-4">
-            <div className="flex items-center justify-between border-b border-light-outline-variant dark:border-dark-outline-variant pb-3">
-              <h2 className="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface">
-                Tab Manager ({tabs.length})
-              </h2>
-              <div className="flex items-center gap-gutter-xs">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Pengelola Tab"
+          className="fixed inset-0 z-50 bg-light-surface dark:bg-dark-surface flex flex-col pt-safe pb-safe"
+        >
+          <div className="w-full max-w-[820px] mx-auto flex-1 min-h-0 flex flex-col">
+            {/* Chrome Tab Switcher Header */}
+            <div className="h-14 px-3 sm:px-5 flex items-center justify-between gap-2 border-b border-light-outline-variant/70 dark:border-dark-outline-variant/70 shrink-0">
+              <div className="flex items-center gap-2">
                 <button
                   type="button"
                   onClick={() => handleNewTab('https://www.google.com')}
-                  className="inline-flex items-center gap-1 min-h-[44px] px-gutter-md rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-sm"
+                  className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-full bg-light-surface-container dark:bg-dark-surface-container hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high text-light-on-surface dark:text-dark-on-surface font-label text-label-md transition-colors"
                 >
-                  <span className="material-symbols-outlined text-[16px]">add</span>
-                  <span>Tab Baru</span>
+                  <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                    add
+                  </span>
+                  <span>Tab baru</span>
                 </button>
                 <button
                   type="button"
-                  onClick={() => setTabsOpen(false)}
-                  aria-label="Tutup tab manager"
-                  className="w-11 h-11 rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant inline-flex items-center justify-center"
+                  onClick={() => void handleTogglePrivacyMode()}
+                  aria-pressed={privacyMode}
+                  className={`inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-full font-label text-label-sm transition-colors ${
+                    privacyMode
+                      ? 'bg-violet-600/15 dark:bg-violet-400/20 text-violet-700 dark:text-violet-300'
+                      : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container'
+                  }`}
                 >
-                  <span className="material-symbols-outlined text-[20px]">close</span>
+                  <span className="material-symbols-outlined text-[17px]" aria-hidden="true">
+                    visibility_off
+                  </span>
+                  <span>Privasi</span>
+                </button>
+              </div>
+              <div className="flex items-center gap-1">
+                <span className="font-body text-[13px] text-light-on-surface-variant dark:text-dark-on-surface-variant px-2 tabular-nums">
+                  {tabs.length} tab
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setTabsOpen(false)}
+                  aria-label="Tutup pengelola tab"
+                  className="w-11 h-11 rounded-full inline-flex items-center justify-center text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition-colors"
+                >
+                  <span className="material-symbols-outlined text-[22px]" aria-hidden="true">
+                    close
+                  </span>
                 </button>
               </div>
             </div>
 
-            <div className="flex flex-col gap-gutter-sm">
+            {/* Chrome 2-Column Tab Card Grid */}
+            <div className="flex-1 min-h-0 overflow-y-auto p-4 grid grid-cols-2 sm:grid-cols-3 gap-3 content-start">
               {tabs.map((t) => {
                 const isCurrent = t.id === activeTab?.id;
+                const tabDomain = extractDomainLabel(t.url);
                 return (
                   <div
                     key={t.id}
-                    className={`flex items-center justify-between gap-gutter-sm p-gutter-sm rounded-md border ${
+                    className={`rounded-2xl overflow-hidden flex flex-col bg-light-surface-container-low dark:bg-dark-surface-container-low transition-all ${
                       isCurrent
-                        ? 'bg-light-primary-container/40 dark:bg-dark-secondary-container/60 border-light-primary dark:border-dark-primary'
-                        : 'bg-light-surface-container dark:bg-dark-surface-container border-light-outline-variant dark:border-dark-outline-variant'
+                        ? 'ring-2 ring-light-primary dark:ring-dark-primary shadow-md'
+                        : 'border border-light-outline-variant/80 dark:border-dark-outline-variant/80'
                     }`}
                   >
+                    <div className="h-11 pl-3 pr-1 flex items-center justify-between gap-1.5 bg-light-surface-container dark:bg-dark-surface-container">
+                      <button
+                        type="button"
+                        onClick={() => handleSwitchTab(t)}
+                        className="flex-1 min-w-0 flex items-center gap-2 text-left py-1"
+                      >
+                        <DomainAvatar domain={tabDomain} size="sm" />
+                        <span className="font-title text-[13px] font-medium text-light-on-surface dark:text-dark-on-surface truncate">
+                          {t.title || tabDomain}
+                        </span>
+                      </button>
+                      {tabs.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => handleCloseTab(t.id)}
+                          aria-label={`Tutup tab ${t.title || tabDomain}`}
+                          className="w-9 h-9 rounded-full inline-flex items-center justify-center text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-error dark:hover:text-dark-error shrink-0"
+                        >
+                          <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                            close
+                          </span>
+                        </button>
+                      )}
+                    </div>
+
                     <button
                       type="button"
                       onClick={() => handleSwitchTab(t)}
-                      className="flex-1 min-w-0 text-left flex flex-col gap-0.5"
+                      className="flex-1 min-h-[112px] p-3 text-left flex flex-col justify-between gap-2 hover:bg-light-surface-container/40 dark:hover:bg-dark-surface-container/40 transition-colors"
                     >
-                      <span className="font-title text-body-md font-semibold text-light-on-surface dark:text-dark-on-surface truncate">
-                        {t.title || 'New Tab'}
-                      </span>
-                      <span className="font-mono text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">
-                        {t.url}
-                      </span>
+                      <div className="flex flex-col gap-1">
+                        <span className="font-body text-[12px] font-medium text-light-on-surface dark:text-dark-on-surface truncate">
+                          {tabDomain}
+                        </span>
+                        <span className="font-body text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant line-clamp-2 break-all">
+                          {t.url}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5 text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                        {isCurrent && (
+                          <span className="font-medium text-light-primary dark:text-dark-primary">
+                            Aktif
+                          </span>
+                        )}
+                        {isCurrent && t.detectedMedia.length > 0 && <span aria-hidden="true">·</span>}
+                        {t.detectedMedia.length > 0 && (
+                          <span className="tabular-nums">{t.detectedMedia.length} media</span>
+                        )}
+                      </div>
                     </button>
-                    {tabs.length > 1 && (
-                      <button
-                        type="button"
-                        onClick={() => handleCloseTab(t.id)}
-                        aria-label="Tutup tab"
-                        className="w-10 h-10 rounded-md inline-flex items-center justify-center text-light-on-surface-variant hover:text-light-error"
-                      >
-                        <span className="material-symbols-outlined text-[18px]">close</span>
-                      </button>
-                    )}
                   </div>
                 );
               })}
@@ -2359,288 +2714,362 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
         </div>
       )}
 
-      {/* History, Cookie & Privacy Manager Sheet */}
+      {/* Full-Screen Google Chrome–Style History & Browsing Data View */}
       {historySheetOpen && (
         <div
           role="dialog"
           aria-modal="true"
           aria-labelledby="history-sheet-title"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setHistorySheetOpen(false);
-          }}
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 p-0 sm:p-4 backdrop-blur-xs"
+          className="fixed inset-0 z-50 bg-light-surface dark:bg-dark-surface flex flex-col pt-safe pb-safe"
         >
-          <div className="w-full max-w-[460px] max-h-[90dvh] sm:max-h-[82vh] overflow-hidden rounded-t-2xl sm:rounded-xl bg-light-surface-container-low dark:bg-dark-surface-container-low border-t sm:border border-light-outline-variant dark:border-dark-outline-variant p-4 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] flex flex-col gap-3">
-            <div className="w-10 h-1 rounded-full bg-light-outline-variant dark:bg-dark-outline-variant mx-auto sm:hidden shrink-0" aria-hidden="true" />
-
-            {/* Header */}
-            <div className="flex items-center justify-between gap-gutter-sm shrink-0">
-              <div className="flex items-center gap-2 min-w-0">
-                <span className="material-symbols-outlined text-[22px] text-light-primary dark:text-dark-primary shrink-0" aria-hidden="true">
-                  {historyTab === 'history' ? 'history' : 'cookie'}
-                </span>
-                <h2
-                  id="history-sheet-title"
-                  className="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface truncate"
-                >
-                  Riwayat, Cookie &amp; Privasi
-                </h2>
-              </div>
-              <button
-                type="button"
-                onClick={() => setHistorySheetOpen(false)}
-                aria-label="Tutup pengelola riwayat dan cookie"
-                className="inline-flex items-center justify-center w-10 h-10 rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0"
-              >
-                <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
-                  close
-                </span>
-              </button>
-            </div>
-
-            {/* In-Sheet Privacy Mode Toggle Card */}
-            <div className="p-2.5 rounded-lg bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant flex items-center justify-between gap-3 shrink-0">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <span
-                  className={`material-symbols-outlined text-[20px] shrink-0 ${
-                    privacyMode
-                      ? 'text-violet-600 dark:text-violet-400'
-                      : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
-                  }`}
-                  aria-hidden="true"
-                >
-                  visibility_off
-                </span>
-                <div className="min-w-0">
-                  <p className="font-title text-body-md font-semibold text-light-on-surface dark:text-dark-on-surface">
-                    Mode Privasi
-                  </p>
-                  <p className="font-body text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">
-                    {privacyMode
-                      ? 'Aktif · Tidak menyimpan riwayat, cookie & cache'
-                      : 'Nonaktif · Riwayat & cookie disimpan normal'}
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={privacyMode}
-                onClick={() => void handleTogglePrivacyMode()}
-                className={`min-h-[34px] px-3 rounded-full font-label text-label-sm whitespace-nowrap shrink-0 transition-colors ${
-                  privacyMode
-                    ? 'bg-violet-600 dark:bg-violet-500 text-white'
-                    : 'bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface'
-                }`}
-              >
-                {privacyMode ? 'Aktif' : 'Aktifkan'}
-              </button>
-            </div>
-
-            {/* Segmented Tab Switcher */}
-            <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant shrink-0">
-              <button
-                type="button"
-                onClick={() => setHistoryTab('history')}
-                className={`min-h-[36px] rounded-md font-label text-label-sm transition-colors ${
-                  historyTab === 'history'
-                    ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary'
-                    : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface'
-                }`}
-              >
-                Riwayat ({historyEntries.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setHistoryTab('cookies');
-                  void refreshCookieSummary();
-                }}
-                className={`min-h-[36px] rounded-md font-label text-label-sm transition-colors ${
-                  historyTab === 'cookies'
-                    ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary'
-                    : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface'
-                }`}
-              >
-                Cookie &amp; Data ({cookieSummary.domains.length})
-              </button>
-            </div>
-
+          <div className="w-full max-w-[720px] mx-auto flex-1 min-h-0 flex flex-col">
             {historyTab === 'history' ? (
               <>
-                <div className="flex items-center gap-2 shrink-0">
-                  <div className="flex-1 min-w-0 h-10 px-2.5 rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant focus-within:border-light-primary dark:focus-within:border-dark-primary flex items-center gap-2">
-                    <span className="material-symbols-outlined text-[18px] text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0">
-                      search
-                    </span>
-                    <input
-                      type="text"
-                      value={historySearch}
-                      onChange={(e) => setHistorySearch(e.target.value)}
-                      placeholder="Cari judul, URL, atau domain..."
-                      aria-label="Cari riwayat penelusuran"
-                      className="w-full min-w-0 bg-transparent border-0 p-0 font-body text-body-sm text-light-on-surface dark:text-dark-on-surface placeholder:text-light-on-surface-variant/70 dark:placeholder:text-dark-on-surface-variant/70 focus:ring-0 focus:outline-none"
-                    />
-                    {historySearch && (
+                {/* Chrome History Top Bar */}
+                <div className="h-14 px-2 sm:px-4 flex items-center justify-between gap-2 shrink-0">
+                  {historySearchOpen ? (
+                    <div className="flex-1 flex items-center gap-1">
                       <button
                         type="button"
-                        onClick={() => setHistorySearch('')}
-                        aria-label="Bersihkan pencarian riwayat"
-                        className="text-light-on-surface-variant dark:text-dark-on-surface-variant"
+                        onClick={() => {
+                          setHistorySearchOpen(false);
+                          setHistorySearch('');
+                        }}
+                        aria-label="Kembali dari pencarian riwayat"
+                        className="w-11 h-11 rounded-full inline-flex items-center justify-center text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container shrink-0"
                       >
-                        <span className="material-symbols-outlined text-[16px]">close</span>
+                        <span className="material-symbols-outlined text-[22px]" aria-hidden="true">
+                          arrow_back
+                        </span>
                       </button>
-                    )}
-                  </div>
-                  <button
-                    type="button"
-                    disabled={historyEntries.length === 0}
-                    onClick={handleClearAllHistory}
-                    className="h-10 px-3 rounded-md bg-light-error-container/70 dark:bg-dark-error-container/50 text-light-error dark:text-dark-error font-label text-label-sm whitespace-nowrap shrink-0 disabled:opacity-40"
-                  >
-                    Hapus Semua
-                  </button>
-                </div>
-
-                <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain flex flex-col gap-2 pr-0.5">
-                  {filteredHistoryEntries.length === 0 ? (
-                    <div className="py-10 px-4 text-center flex flex-col items-center gap-2 text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                      <span className="material-symbols-outlined text-[30px] opacity-70">
-                        history_toggle_off
-                      </span>
-                      <p className="font-body text-body-sm">
-                        {historyEntries.length === 0
-                          ? 'Belum ada riwayat penelusuran tersimpan.'
-                          : 'Tidak ada riwayat yang cocok dengan pencarian.'}
-                      </p>
-                    </div>
-                  ) : (
-                    filteredHistoryEntries.map((entry) => (
-                      <div
-                        key={entry.id}
-                        className="shrink-0 p-2.5 rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant flex items-center justify-between gap-2"
-                      >
+                      <input
+                        type="text"
+                        autoFocus
+                        value={historySearch}
+                        onChange={(e) => setHistorySearch(e.target.value)}
+                        placeholder="Telusuri riwayat Anda"
+                        aria-label="Cari riwayat penelusuran"
+                        className="flex-1 min-w-0 bg-transparent border-0 p-0 font-body text-[16px] text-light-on-surface dark:text-dark-on-surface placeholder:text-light-on-surface-variant/75 dark:placeholder:text-dark-on-surface-variant/75 focus:ring-0 focus:outline-none"
+                      />
+                      {historySearch && (
                         <button
                           type="button"
-                          onClick={() => {
-                            setHistorySheetOpen(false);
-                            navigateTo(entry.url, true);
-                          }}
-                          className="flex-1 min-w-0 text-left flex flex-col gap-0.5"
+                          onClick={() => setHistorySearch('')}
+                          aria-label="Bersihkan kata kunci"
+                          className="w-11 h-11 rounded-full inline-flex items-center justify-center text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0"
                         >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="font-title text-body-sm font-semibold text-light-on-surface dark:text-dark-on-surface truncate">
-                              {entry.title}
-                            </span>
-                            <span className="font-mono text-[10px] text-light-on-surface-variant dark:text-dark-on-surface-variant whitespace-nowrap shrink-0">
-                              {formatVisitedTime(entry.visitedAt)}
-                            </span>
-                          </div>
-                          <span className="font-mono text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">
-                            {entry.url}
+                          <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
+                            close
+                          </span>
+                        </button>
+                      )}
+                    </div>
+                  ) : (
+                    <>
+                      <h2
+                        id="history-sheet-title"
+                        className="pl-2 font-headline text-[22px] font-normal tracking-tight text-light-on-surface dark:text-dark-on-surface truncate"
+                      >
+                        Riwayat
+                      </h2>
+                      <div className="flex items-center gap-0.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setHistorySearchOpen(true)}
+                          aria-label="Cari riwayat"
+                          className="w-11 h-11 rounded-full inline-flex items-center justify-center text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition-colors"
+                        >
+                          <span className="material-symbols-outlined text-[22px]" aria-hidden="true">
+                            search
                           </span>
                         </button>
                         <button
                           type="button"
-                          onClick={() => handleDeleteHistoryItem(entry.id)}
-                          aria-label={`Hapus riwayat ${entry.title}`}
-                          className="w-9 h-9 rounded-md inline-flex items-center justify-center text-light-on-surface-variant hover:text-light-error dark:hover:text-dark-error shrink-0"
+                          onClick={() => setHistorySheetOpen(false)}
+                          aria-label="Tutup riwayat"
+                          className="w-11 h-11 rounded-full inline-flex items-center justify-center text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition-colors"
                         >
-                          <span className="material-symbols-outlined text-[18px]">delete</span>
+                          <span className="material-symbols-outlined text-[22px]" aria-hidden="true">
+                            close
+                          </span>
                         </button>
                       </div>
+                    </>
+                  )}
+                </div>
+
+                {/* Chrome Info Subtitle + "Delete browsing data..." Link */}
+                <div className="px-4 pb-3 border-b border-light-outline-variant/80 dark:border-dark-outline-variant/80 flex flex-col items-start gap-2.5 shrink-0">
+                  <p className="font-body text-[14px] leading-relaxed text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                    {privacyMode
+                      ? 'Mode Privasi aktif. Situs yang Anda kunjungi saat ini tidak disimpan di riwayat atau cookie.'
+                      : 'Riwayat penelusuran dari tab Smart Browser tersimpan secara lokal di perangkat Anda.'}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setHistoryTab('cookies');
+                      void refreshCookieSummary();
+                    }}
+                    className="py-1 font-title text-[14px] font-medium text-light-primary dark:text-dark-primary hover:underline text-left"
+                  >
+                    Hapus data penjelajahan...
+                  </button>
+                </div>
+
+                {/* Chrome Date-Grouped Unboxed History List */}
+                <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pb-6">
+                  {groupedHistory.length === 0 ? (
+                    <div className="py-16 px-6 text-center flex flex-col items-center gap-3 text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                      <span className="material-symbols-outlined text-[36px] opacity-60" aria-hidden="true">
+                        history_toggle_off
+                      </span>
+                      <p className="font-body text-[14px]">
+                        {historyEntries.length === 0
+                          ? 'Belum ada riwayat penelusuran tersimpan.'
+                          : 'Tidak ada halaman yang cocok dengan pencarian Anda.'}
+                      </p>
+                    </div>
+                  ) : (
+                    groupedHistory.map((group) => (
+                      <section key={group.dateKey} className="pt-4">
+                        <h3 className="px-4 pb-1.5 font-title text-[13px] font-medium text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                          {group.heading}
+                        </h3>
+                        <div className="flex flex-col">
+                          {group.items.map((entry) => (
+                            <div
+                              key={entry.id}
+                              className="min-h-[60px] pl-4 pr-1.5 py-2 flex items-center gap-3.5 hover:bg-light-surface-container/60 dark:hover:bg-dark-surface-container/60 transition-colors"
+                            >
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setHistorySheetOpen(false);
+                                  navigateTo(entry.url, true);
+                                }}
+                                className="flex-1 min-w-0 flex items-center gap-3.5 text-left"
+                              >
+                                <DomainAvatar domain={entry.domain} />
+                                <div className="min-w-0 flex-1 flex flex-col gap-0.5">
+                                  <span className="font-body text-[15px] text-light-on-surface dark:text-dark-on-surface truncate">
+                                    {entry.title}
+                                  </span>
+                                  <span className="font-body text-[13px] text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">
+                                    {entry.domain}
+                                    <span aria-hidden="true"> · </span>
+                                    <span className="tabular-nums">{formatVisitedTime(entry.visitedAt)}</span>
+                                  </span>
+                                </div>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteHistoryItem(entry.id)}
+                                aria-label={`Hapus riwayat ${entry.title}`}
+                                className="w-11 h-11 rounded-full inline-flex items-center justify-center text-light-on-surface-variant/85 dark:text-dark-on-surface-variant/85 hover:text-light-error dark:hover:text-dark-error shrink-0 transition-colors"
+                              >
+                                <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
+                                  cancel
+                                </span>
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      </section>
                     ))
                   )}
                 </div>
               </>
             ) : (
               <>
-                <div className="grid grid-cols-2 gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => void handleClearCookies()}
-                    disabled={!cookieSummary.hasCookies && cookieSummary.domains.length === 0}
-                    className="min-h-[40px] px-3 rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant hover:border-light-error dark:hover:border-dark-error text-light-error dark:text-dark-error font-label text-label-sm inline-flex items-center justify-center gap-1.5 disabled:opacity-40"
-                  >
-                    <span className="material-symbols-outlined text-[16px]">cookie_off</span>
-                    <span>Hapus Semua Cookie</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleClearSiteData()}
-                    className="min-h-[40px] px-3 rounded-md bg-light-error-container/70 dark:bg-dark-error-container/50 text-light-error dark:text-dark-error font-label text-label-sm inline-flex items-center justify-center gap-1.5"
-                  >
-                    <span className="material-symbols-outlined text-[16px]">cleaning_services</span>
-                    <span>Hapus Cache &amp; Data</span>
-                  </button>
-                </div>
-
-                <div className="flex items-center justify-between text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0">
-                  <span className="font-body text-[12px]">
-                    {privacyMode
-                      ? 'Cookie diblokir selama Mode Privasi aktif'
-                      : cookieSummary.hasCookies
-                        ? `${cookieSummary.domains.length} domain menyimpan cookie`
-                        : 'Tidak ada cookie terdeteksi'}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => void refreshCookieSummary()}
-                    className="font-label text-label-sm text-light-primary dark:text-dark-primary inline-flex items-center gap-1"
-                  >
-                    <span className="material-symbols-outlined text-[15px]">refresh</span>
-                    <span>Segarkan</span>
-                  </button>
-                </div>
-
-                <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain flex flex-col gap-2 pr-0.5">
-                  {cookieSummary.loading ? (
-                    <div className="py-10 text-center font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                      Memeriksa cookie tersimpan...
-                    </div>
-                  ) : cookieSummary.domains.length === 0 ? (
-                    <div className="py-10 px-4 text-center flex flex-col items-center gap-2 text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                      <span className="material-symbols-outlined text-[30px] opacity-70">
-                        cookie
+                {/* Chrome "Delete browsing data" & Cookie Management Subview */}
+                <div className="h-14 px-2 sm:px-4 flex items-center justify-between gap-2 border-b border-light-outline-variant/80 dark:border-dark-outline-variant/80 shrink-0">
+                  <div className="flex items-center gap-1 min-w-0">
+                    <button
+                      type="button"
+                      onClick={() => setHistoryTab('history')}
+                      aria-label="Kembali ke riwayat"
+                      className="w-11 h-11 rounded-full inline-flex items-center justify-center text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container shrink-0"
+                    >
+                      <span className="material-symbols-outlined text-[22px]" aria-hidden="true">
+                        arrow_back
                       </span>
-                      <p className="font-body text-body-sm">
-                        {cookieSummary.hasCookies
-                          ? 'Ada cookie aktif di WebView dari domain lain. Gunakan "Hapus Semua Cookie" untuk membersihkannya.'
-                          : 'Belum ada cookie domain yang terdeteksi.'}
-                      </p>
-                    </div>
-                  ) : (
-                    cookieSummary.domains.map((item) => (
-                      <div
-                        key={item.domain}
-                        className="shrink-0 p-2.5 rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant flex items-center justify-between gap-2"
+                    </button>
+                    <h2
+                      id="history-sheet-title"
+                      className="font-headline text-[20px] font-normal tracking-tight text-light-on-surface dark:text-dark-on-surface truncate"
+                    >
+                      Hapus data penjelajahan
+                    </h2>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setHistorySheetOpen(false)}
+                    aria-label="Tutup"
+                    className="w-11 h-11 rounded-full inline-flex items-center justify-center text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container shrink-0"
+                  >
+                    <span className="material-symbols-outlined text-[22px]" aria-hidden="true">
+                      close
+                    </span>
+                  </button>
+                </div>
+
+                <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pb-6">
+                  {/* Chrome Selectable Clear Checkboxes */}
+                  <div className="flex flex-col border-b border-light-outline-variant/80 dark:border-dark-outline-variant/80 py-2">
+                    <button
+                      type="button"
+                      onClick={() => setClearHistoryChecked((v) => !v)}
+                      className="min-h-[60px] px-4 py-2 flex items-center gap-3.5 text-left hover:bg-light-surface-container/60 dark:hover:bg-dark-surface-container/60 transition-colors"
+                    >
+                      <span
+                        className={`material-symbols-outlined text-[22px] shrink-0 ${
+                          clearHistoryChecked
+                            ? 'text-light-primary dark:text-dark-primary'
+                            : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
+                        }`}
+                        aria-hidden="true"
                       >
-                        <div className="min-w-0 flex-1 flex flex-col gap-0.5">
-                          <div className="flex items-center gap-2">
-                            <span className="font-title text-body-sm font-semibold text-light-on-surface dark:text-dark-on-surface truncate">
-                              {item.domain}
-                            </span>
-                            <span className="px-1.5 py-0.5 rounded-full bg-light-primary-container dark:bg-dark-primary-container text-light-primary dark:text-dark-primary font-label text-[10px] tabular-nums shrink-0">
-                              {item.cookieCount} cookie
-                            </span>
-                          </div>
-                          {item.preview && (
-                            <span className="font-mono text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">
-                              {item.preview}
-                            </span>
-                          )}
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => void handleClearCookies(item.domain)}
-                          aria-label={`Hapus cookie untuk ${item.domain}`}
-                          className="w-9 h-9 rounded-md inline-flex items-center justify-center text-light-on-surface-variant hover:text-light-error dark:hover:text-dark-error shrink-0"
-                        >
-                          <span className="material-symbols-outlined text-[18px]">delete</span>
-                        </button>
+                        {clearHistoryChecked ? 'check_box' : 'check_box_outline_blank'}
+                      </span>
+                      <div className="min-w-0 flex-1 flex flex-col">
+                        <span className="font-body text-[15px] text-light-on-surface dark:text-dark-on-surface">
+                          Riwayat penjelajahan
+                        </span>
+                        <span className="font-body text-[13px] text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">
+                          {historyEntries.length} item tersimpan
+                        </span>
                       </div>
-                    ))
-                  )}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setClearCookiesChecked((v) => !v)}
+                      className="min-h-[60px] px-4 py-2 flex items-center gap-3.5 text-left hover:bg-light-surface-container/60 dark:hover:bg-dark-surface-container/60 transition-colors"
+                    >
+                      <span
+                        className={`material-symbols-outlined text-[22px] shrink-0 ${
+                          clearCookiesChecked
+                            ? 'text-light-primary dark:text-dark-primary'
+                            : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
+                        }`}
+                        aria-hidden="true"
+                      >
+                        {clearCookiesChecked ? 'check_box' : 'check_box_outline_blank'}
+                      </span>
+                      <div className="min-w-0 flex-1 flex flex-col">
+                        <span className="font-body text-[15px] text-light-on-surface dark:text-dark-on-surface">
+                          Cookie dan data situs
+                        </span>
+                        <span className="font-body text-[13px] text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">
+                          {cookieSummary.domains.length} domain terdeteksi
+                        </span>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setClearCacheChecked((v) => !v)}
+                      className="min-h-[60px] px-4 py-2 flex items-center gap-3.5 text-left hover:bg-light-surface-container/60 dark:hover:bg-dark-surface-container/60 transition-colors"
+                    >
+                      <span
+                        className={`material-symbols-outlined text-[22px] shrink-0 ${
+                          clearCacheChecked
+                            ? 'text-light-primary dark:text-dark-primary'
+                            : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
+                        }`}
+                        aria-hidden="true"
+                      >
+                        {clearCacheChecked ? 'check_box' : 'check_box_outline_blank'}
+                      </span>
+                      <div className="min-w-0 flex-1 flex flex-col">
+                        <span className="font-body text-[15px] text-light-on-surface dark:text-dark-on-surface">
+                          Cache gambar, file &amp; WebStorage
+                        </span>
+                        <span className="font-body text-[13px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                          Mengosongkan cache memori WebView
+                        </span>
+                      </div>
+                    </button>
+
+                    <div className="px-4 py-3 flex items-center justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void handleClearSelectedBrowsingData()}
+                        className="min-h-[42px] px-5 rounded-full bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-md hover:opacity-95 active:scale-[0.99] transition-all"
+                      >
+                        Hapus data
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Per-Domain Cookie Inspector */}
+                  <section className="pt-4">
+                    <div className="px-4 pb-2 flex items-center justify-between gap-2">
+                      <h3 className="font-title text-[13px] font-medium text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                        Cookie aktif per domain
+                      </h3>
+                      <button
+                        type="button"
+                        onClick={() => void refreshCookieSummary()}
+                        className="font-label text-[13px] text-light-primary dark:text-dark-primary inline-flex items-center gap-1 py-1"
+                      >
+                        <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+                          refresh
+                        </span>
+                        <span>Segarkan</span>
+                      </button>
+                    </div>
+
+                    {cookieSummary.loading ? (
+                      <div className="py-10 px-4 text-center font-body text-[14px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                        Memeriksa cookie tersimpan...
+                      </div>
+                    ) : cookieSummary.domains.length === 0 ? (
+                      <div className="py-10 px-6 text-center flex flex-col items-center gap-2 text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                        <span className="material-symbols-outlined text-[32px] opacity-60" aria-hidden="true">
+                          cookie
+                        </span>
+                        <p className="font-body text-[14px]">
+                          {privacyMode
+                            ? 'Penyimpanan cookie diblokir selama Mode Privasi aktif.'
+                            : cookieSummary.hasCookies
+                              ? 'Ada cookie WebView aktif dari domain lain. Centang "Cookie dan data situs" lalu ketuk "Hapus data".'
+                              : 'Belum ada cookie domain yang terdeteksi.'}
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="flex flex-col">
+                        {cookieSummary.domains.map((item) => (
+                          <div
+                            key={item.domain}
+                            className="min-h-[60px] pl-4 pr-1.5 py-2 flex items-center gap-3.5 hover:bg-light-surface-container/60 dark:hover:bg-dark-surface-container/60 transition-colors"
+                          >
+                            <DomainAvatar domain={item.domain} />
+                            <div className="min-w-0 flex-1 flex flex-col gap-0.5">
+                              <span className="font-body text-[15px] text-light-on-surface dark:text-dark-on-surface truncate">
+                                {item.domain}
+                              </span>
+                              <span className="font-body text-[13px] text-light-on-surface-variant dark:text-dark-on-surface-variant truncate tabular-nums">
+                                {item.cookieCount} cookie
+                                {item.preview ? ` · ${item.preview}` : ''}
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => void handleClearCookies(item.domain)}
+                              aria-label={`Hapus cookie untuk ${item.domain}`}
+                              className="w-11 h-11 rounded-full inline-flex items-center justify-center text-light-on-surface-variant/85 dark:text-dark-on-surface-variant/85 hover:text-light-error dark:hover:text-dark-error shrink-0 transition-colors"
+                            >
+                              <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
+                                cancel
+                              </span>
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </section>
                 </div>
               </>
             )}
@@ -2673,7 +3102,7 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
 
             {activeTab.detectedMedia.length > 1 && (
               <div className="space-y-1.5">
-                <span className="font-label text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                <span className="font-title text-[13px] font-medium text-light-on-surface-variant dark:text-dark-on-surface-variant">
                   Stream Sumber ({activeTab.detectedMedia.length})
                 </span>
                 <div className="flex flex-col gap-1.5 max-h-36 overflow-y-auto">
@@ -2682,7 +3111,7 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
                       key={m.id}
                       type="button"
                       onClick={() => setSelectedMediaId(m.id)}
-                      className={`p-2 rounded border text-left flex items-center justify-between gap-2 ${
+                      className={`p-2.5 rounded-lg border text-left flex items-center justify-between gap-2 ${
                         (selectedMediaId || activeTab.detectedMedia[0].id) === m.id
                           ? 'border-light-primary dark:border-dark-primary bg-light-primary-container/40 dark:bg-dark-secondary-container/60'
                           : 'border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container dark:bg-dark-surface-container'
@@ -2690,12 +3119,12 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
                     >
                       <div className="min-w-0">
                         <p className="font-body text-body-sm font-medium truncate">{m.title}</p>
-                        <p className="font-mono text-[10px] text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">
+                        <p className="font-mono text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">
                           {m.url}
                         </p>
                       </div>
-                      <span className="font-mono text-[10px] uppercase px-1.5 py-0.5 rounded bg-light-surface-container-low dark:bg-dark-surface-container-low shrink-0">
-                        {m.kind}
+                      <span className="font-label text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0">
+                        {m.kind.toUpperCase()}
                       </span>
                     </button>
                   ))}
@@ -2704,7 +3133,7 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
             )}
 
             <div className="space-y-1.5">
-              <span className="font-label text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">
+              <span className="font-title text-[13px] font-medium text-light-on-surface-variant dark:text-dark-on-surface-variant">
                 Format &amp; Resolusi
               </span>
               <div className="grid grid-cols-1 gap-gutter-xs">

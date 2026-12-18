@@ -111,10 +111,31 @@ public final class WorkKitSmartBrowser {
         "co.jp", "ne.jp", "or.jp", "com.sg", "com.my", "com.br", "com.tr"
     ));
 
+    public interface TabSwitchCallback {
+        void onSwitched(boolean canGoBack, boolean canGoForward, String url, String title);
+    }
+
+    private static final class TabSession {
+        final String tabId;
+        BackgroundAudioWebView webView;
+        volatile String lastUrl = "https://www.google.com";
+        volatile String lastTitle = "Google";
+        volatile int lastProgress = 0;
+        volatile boolean hasHadMediaPlay = false;
+        volatile boolean wantedPlaying = false;
+        volatile boolean videoPlaying = false;
+        final Map<String, String> detectedMedia = new LinkedHashMap<>();
+
+        TabSession(String tabId) {
+            this.tabId = tabId;
+        }
+    }
+
     private static final String PREFS_COOKIE_DOMAINS = "wb_browser_cookie_domains";
     private static final String KEY_COOKIE_DOMAINS = "domains_csv";
     private static final Handler mainHandler = new Handler(Looper.getMainLooper());
-    private static BackgroundAudioWebView embeddedWebView = null;
+    private static final Map<String, TabSession> embeddedTabs = new LinkedHashMap<>();
+    private static volatile String embeddedActiveTabId = "tab_home";
     private static WeakReference<Activity> embeddedActivityRef = new WeakReference<>(null);
     private static EventSink embeddedSink = null;
     private static FrameLayout embeddedFullscreenContainer = null;
@@ -128,32 +149,28 @@ public final class WorkKitSmartBrowser {
     private static volatile boolean embeddedDesktopManualOverride = false;
     private static volatile boolean embeddedVisible = false;
     private static volatile boolean embeddedInPip = false;
-    private static volatile boolean embeddedVideoPlaying = false;
-    private static volatile boolean embeddedHasHadMediaPlay = false;
-    private static volatile boolean embeddedWantedPlaying = false;
-    private static volatile int embeddedLastProgress = 0;
-    private static volatile String embeddedLastUrl = "https://www.google.com";
-    private static volatile String embeddedLastTitle = "Google";
     private static volatile String lastTapLegitAnchorUrl = "";
     private static volatile long lastTapLegitAnchorAtMs = 0L;
     private static int savedPhysX = 0;
     private static int savedPhysY = 180;
     private static int savedPhysW = 1000;
     private static int savedPhysH = 1400;
-    private static final Map<String, String> embeddedDetectedMedia = new LinkedHashMap<>();
 
     /**
      * Custom WebView subclass that keeps HTML5 video/audio & Chromium compositor active
      * even when the Android Activity enters background (Home pressed / screen off).
      */
     private static final class BackgroundAudioWebView extends WebView {
-        BackgroundAudioWebView(Context context) {
+        final String ownerTabId;
+
+        BackgroundAudioWebView(Context context, String ownerTabId) {
             super(context);
+            this.ownerTabId = ownerTabId;
         }
 
         @Override
         protected void onWindowVisibilityChanged(int visibility) {
-            if (visibility != View.VISIBLE && shouldKeepBackgroundPlayback()) {
+            if (visibility != View.VISIBLE && shouldKeepBackgroundPlaybackForWebView(this)) {
                 super.onWindowVisibilityChanged(View.VISIBLE);
                 return;
             }
@@ -162,7 +179,7 @@ public final class WorkKitSmartBrowser {
 
         @Override
         public void dispatchWindowVisibilityChanged(int visibility) {
-            if (visibility != View.VISIBLE && shouldKeepBackgroundPlayback()) {
+            if (visibility != View.VISIBLE && shouldKeepBackgroundPlaybackForWebView(this)) {
                 super.dispatchWindowVisibilityChanged(View.VISIBLE);
                 return;
             }
@@ -171,7 +188,7 @@ public final class WorkKitSmartBrowser {
 
         @Override
         protected void onVisibilityChanged(View changedView, int visibility) {
-            if (visibility != View.VISIBLE && shouldKeepBackgroundPlayback()) {
+            if (visibility != View.VISIBLE && shouldKeepBackgroundPlaybackForWebView(this)) {
                 super.onVisibilityChanged(changedView, View.VISIBLE);
                 return;
             }
@@ -182,13 +199,46 @@ public final class WorkKitSmartBrowser {
     private WorkKitSmartBrowser() {
     }
 
-    public static boolean shouldKeepBackgroundPlayback() {
-        return embeddedWebView != null && (
-            embeddedVideoPlaying ||
-            embeddedWantedPlaying ||
-            embeddedHasHadMediaPlay ||
-            isYouTubeHost(embeddedLastUrl)
+    private static TabSession getActiveSession() {
+        TabSession s = embeddedTabs.get(embeddedActiveTabId);
+        if (s != null) return s;
+        for (TabSession any : embeddedTabs.values()) {
+            return any;
+        }
+        return null;
+    }
+
+    private static TabSession getSessionById(String tabId) {
+        if (tabId != null && !tabId.trim().isEmpty()) {
+            TabSession exact = embeddedTabs.get(tabId.trim());
+            if (exact != null) return exact;
+        }
+        return getActiveSession();
+    }
+
+    private static boolean shouldKeepBackgroundPlaybackForSession(TabSession session) {
+        if (session == null || session.webView == null) return false;
+        return (
+            session.videoPlaying ||
+            session.wantedPlaying ||
+            session.hasHadMediaPlay ||
+            isYouTubeHost(session.lastUrl)
         );
+    }
+
+    private static boolean shouldKeepBackgroundPlaybackForWebView(BackgroundAudioWebView wv) {
+        if (wv == null) return false;
+        TabSession session = embeddedTabs.get(wv.ownerTabId);
+        return shouldKeepBackgroundPlaybackForSession(session);
+    }
+
+    public static boolean shouldKeepBackgroundPlayback() {
+        for (TabSession s : embeddedTabs.values()) {
+            if (shouldKeepBackgroundPlaybackForSession(s)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public static boolean isYouTubeHost(String rawUrl) {
@@ -335,11 +385,19 @@ public final class WorkKitSmartBrowser {
         return null;
     }
 
-    private static void emitSinkEvent(String type, JSObject payload) {
+    private static void emitSinkEvent(String type, String tabId, JSObject payload) {
         EventSink sink = embeddedSink;
         if (sink != null) {
-            sink.onEvent(type, payload);
+            JSObject ev = payload != null ? payload : new JSObject();
+            if (tabId != null && !tabId.isEmpty() && !ev.has("tabId")) {
+                ev.put("tabId", tabId);
+            }
+            sink.onEvent(type, ev);
         }
+    }
+
+    private static void emitSinkEvent(String type, JSObject payload) {
+        emitSinkEvent(type, embeddedActiveTabId, payload);
     }
 
     private static void applyUserAgentForMode(WebSettings ws, boolean desktopMode) {
@@ -384,6 +442,7 @@ public final class WorkKitSmartBrowser {
 
     private static void handleNewWindowUrlDecision(
         final Activity activity,
+        final TabSession sourceSession,
         final String targetUrl,
         final boolean isUserGesture
     ) {
@@ -391,6 +450,8 @@ public final class WorkKitSmartBrowser {
             return;
         }
         final String clean = targetUrl.trim();
+        final String sourceTabId = sourceSession != null ? sourceSession.tabId : embeddedActiveTabId;
+        final String sourceBaseUrl = sourceSession != null ? sourceSession.lastUrl : "";
 
         if (embeddedAdShield) {
             String blockedScheme = getBlockedIntentScheme(clean);
@@ -398,7 +459,7 @@ public final class WorkKitSmartBrowser {
                 JSObject ev = new JSObject();
                 ev.put("detail", blockedScheme);
                 ev.put("url", clean);
-                emitSinkEvent("blocked_intent", ev);
+                emitSinkEvent("blocked_intent", sourceTabId, ev);
                 mainHandler.post(() -> Toast.makeText(
                     activity,
                     "1 upaya buka aplikasi eksternal (" + blockedScheme + "://) diblokir",
@@ -411,7 +472,7 @@ public final class WorkKitSmartBrowser {
                 JSObject ev = new JSObject();
                 ev.put("url", clean);
                 ev.put("canAllow", false);
-                emitSinkEvent("blocked_popup", ev);
+                emitSinkEvent("blocked_popup", sourceTabId, ev);
                 return;
             }
 
@@ -419,7 +480,7 @@ public final class WorkKitSmartBrowser {
                 JSObject ev = new JSObject();
                 ev.put("url", clean);
                 ev.put("canAllow", false);
-                emitSinkEvent("blocked_popup", ev);
+                emitSinkEvent("blocked_popup", sourceTabId, ev);
                 return;
             }
 
@@ -428,10 +489,10 @@ public final class WorkKitSmartBrowser {
                 !lastTapLegitAnchorUrl.isEmpty() &&
                 lastTapLegitAnchorUrl.equals(clean);
 
-            if (isSameSiteOrTrusted(embeddedLastUrl, clean) || recentLegitAnchor) {
+            if (isSameSiteOrTrusted(sourceBaseUrl, clean) || recentLegitAnchor) {
                 JSObject ev = new JSObject();
                 ev.put("url", clean);
-                emitSinkEvent("open_new_tab", ev);
+                emitSinkEvent("open_new_tab", sourceTabId, ev);
                 return;
             }
 
@@ -439,18 +500,480 @@ public final class WorkKitSmartBrowser {
             JSObject ev = new JSObject();
             ev.put("url", clean);
             ev.put("canAllow", true);
-            emitSinkEvent("blocked_popup", ev);
+            emitSinkEvent("blocked_popup", sourceTabId, ev);
             return;
         }
 
         JSObject ev = new JSObject();
         ev.put("url", clean);
-        emitSinkEvent("open_new_tab", ev);
+        emitSinkEvent("open_new_tab", sourceTabId, ev);
     }
 
     @SuppressLint({ "SetJavaScriptEnabled" })
+    private static BackgroundAudioWebView createWebViewForSession(
+        final Activity activity,
+        final TabSession session
+    ) {
+        final BackgroundAudioWebView wv = new BackgroundAudioWebView(activity, session.tabId);
+        wv.setBackgroundColor(Color.WHITE);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            wv.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
+        }
+
+        WebSettings ws = wv.getSettings();
+        ws.setJavaScriptEnabled(true);
+        ws.setDomStorageEnabled(true);
+        ws.setDatabaseEnabled(true);
+        ws.setMediaPlaybackRequiresUserGesture(false);
+        ws.setSupportMultipleWindows(true);
+        ws.setJavaScriptCanOpenWindowsAutomatically(false);
+        ws.setBuiltInZoomControls(true);
+        ws.setDisplayZoomControls(false);
+        ws.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
+        applyUserAgentForMode(ws, embeddedDesktopMode);
+        applyPrivacyPolicy(wv, embeddedPrivacyMode);
+
+        Object bridge = new Object() {
+            @JavascriptInterface
+            public void onMediaDetected(String mediaUrl, String mimeHint) {
+                if (mediaUrl == null || mediaUrl.trim().isEmpty()) return;
+                String clean = mediaUrl.trim();
+                if (!clean.startsWith("http://") && !clean.startsWith("https://")) return;
+                String mime = inferMediaMime(clean, mimeHint);
+                if (mime == null) mime = "video/mp4";
+                boolean added;
+                synchronized (session.detectedMedia) {
+                    added = !session.detectedMedia.containsKey(clean);
+                    session.detectedMedia.put(clean, mime);
+                }
+                if (added) {
+                    JSObject ev = new JSObject();
+                    ev.put("url", clean);
+                    ev.put("mimeType", mime);
+                    ev.put("title", session.lastTitle);
+                    emitSinkEvent("media_detected", session.tabId, ev);
+                }
+            }
+
+            @JavascriptInterface
+            public void onBlockedPopup(String popupUrl, boolean canAllow) {
+                JSObject ev = new JSObject();
+                ev.put("url", popupUrl != null ? popupUrl : "");
+                ev.put("canAllow", canAllow);
+                emitSinkEvent("blocked_popup", session.tabId, ev);
+            }
+
+            @JavascriptInterface
+            public void onBlockedIntent(String scheme, String intentUrl) {
+                JSObject ev = new JSObject();
+                ev.put("detail", scheme != null ? scheme : "app");
+                ev.put("url", intentUrl != null ? intentUrl : "");
+                emitSinkEvent("blocked_intent", session.tabId, ev);
+            }
+
+            @JavascriptInterface
+            public void onOpenNewTab(String targetUrl) {
+                if (targetUrl == null || targetUrl.trim().isEmpty()) return;
+                JSObject ev = new JSObject();
+                ev.put("url", targetUrl.trim());
+                emitSinkEvent("open_new_tab", session.tabId, ev);
+            }
+
+            @JavascriptInterface
+            public void onLegitAnchorTap(String href) {
+                lastTapLegitAnchorUrl = href != null ? href.trim() : "";
+                lastTapLegitAnchorAtMs = System.currentTimeMillis();
+            }
+
+            @JavascriptInterface
+            public void onVideoState(
+                boolean playing,
+                String videoTitle,
+                String channel,
+                long positionMs,
+                long durationMs
+            ) {
+                boolean wasPlaying = session.videoPlaying;
+                session.videoPlaying = playing;
+
+                // If Activity is in background and Chromium auto-paused while wantedPlaying is true,
+                // immediately guard & resume instead of shutting down OS Dynamic Island playback!
+                if (
+                    !playing &&
+                    session.wantedPlaying &&
+                    MainActivity.isActivityInBackground
+                ) {
+                    enforceBackgroundPlaybackGuard();
+                    return;
+                }
+
+                if (playing) {
+                    session.hasHadMediaPlay = true;
+                    if (!MainActivity.isActivityInBackground) {
+                        session.wantedPlaying = true;
+                    }
+                } else if (!MainActivity.isActivityInBackground) {
+                    session.wantedPlaying = false;
+                }
+
+                String cleanTitle = (videoTitle != null && !videoTitle.trim().isEmpty())
+                    ? videoTitle.trim()
+                    : session.lastTitle;
+                String cleanArtist = (channel != null && !channel.trim().isEmpty())
+                    ? channel.trim()
+                    : "WorkBench Smart Browser";
+
+                MainActivity.keepWebViewActiveInBackground = shouldKeepBackgroundPlayback();
+
+                if (playing) {
+                    WorkKitForegroundService.startOrUpdateMediaPlayback(
+                        activity.getApplicationContext(),
+                        cleanTitle,
+                        cleanArtist,
+                        true,
+                        positionMs,
+                        durationMs
+                    );
+                } else if (wasPlaying) {
+                    WorkKitForegroundService.startOrUpdateMediaPlayback(
+                        activity.getApplicationContext(),
+                        cleanTitle,
+                        cleanArtist,
+                        false,
+                        positionMs,
+                        durationMs
+                    );
+                }
+
+                JSObject ev = new JSObject();
+                ev.put("playing", playing);
+                ev.put("title", cleanTitle);
+                ev.put("artist", cleanArtist);
+                ev.put("url", session.lastUrl);
+                emitSinkEvent("media_state", session.tabId, ev);
+            }
+        };
+        wv.addJavascriptInterface(bridge, "WBAndroidSniffer");
+
+        wv.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onCreateWindow(
+                WebView view,
+                boolean isDialog,
+                boolean isUserGesture,
+                Message resultMsg
+            ) {
+                if (!isUserGesture && embeddedAdShield) {
+                    JSObject ev = new JSObject();
+                    ev.put("url", view.getUrl() != null ? view.getUrl() : "");
+                    ev.put("canAllow", false);
+                    emitSinkEvent("blocked_popup", session.tabId, ev);
+                    return false;
+                }
+
+                WebView.HitTestResult hit = view.getHitTestResult();
+                if (
+                    hit != null &&
+                    (hit.getType() == WebView.HitTestResult.SRC_ANCHOR_TYPE ||
+                        hit.getType() == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE) &&
+                    hit.getExtra() != null &&
+                    !hit.getExtra().trim().isEmpty()
+                ) {
+                    handleNewWindowUrlDecision(activity, session, hit.getExtra(), isUserGesture);
+                    return false;
+                }
+
+                if (resultMsg != null && resultMsg.obj instanceof WebView.WebViewTransport) {
+                    final WebView probeWv = new WebView(activity);
+                    probeWv.setWebViewClient(new WebViewClient() {
+                        private boolean handled = false;
+
+                        private void inspectAndCleanup(String candidateUrl) {
+                            if (handled) return;
+                            handled = true;
+                            handleNewWindowUrlDecision(activity, session, candidateUrl, isUserGesture);
+                            mainHandler.post(() -> {
+                                try {
+                                    probeWv.stopLoading();
+                                    probeWv.destroy();
+                                } catch (Throwable ignored) {
+                                }
+                            });
+                        }
+
+                        @Override
+                        public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest req) {
+                            String u = req != null && req.getUrl() != null ? req.getUrl().toString() : "";
+                            inspectAndCleanup(u);
+                            return true;
+                        }
+
+                        @Override
+                        public void onPageStarted(WebView v, String u, Bitmap favicon) {
+                            inspectAndCleanup(u);
+                        }
+                    });
+                    WebView.WebViewTransport transport = (WebView.WebViewTransport) resultMsg.obj;
+                    transport.setWebView(probeWv);
+                    resultMsg.sendToTarget();
+                    return true;
+                }
+
+                return false;
+            }
+
+            @Override
+            public void onProgressChanged(WebView view, int newProgress) {
+                int clamped = Math.max(0, Math.min(100, newProgress));
+                if (clamped != session.lastProgress || clamped == 100) {
+                    session.lastProgress = clamped;
+                    JSObject ev = new JSObject();
+                    ev.put("progress", clamped);
+                    ev.put("url", view.getUrl() != null ? view.getUrl() : session.lastUrl);
+                    ev.put("canGoBack", view.canGoBack());
+                    ev.put("canGoForward", view.canGoForward());
+                    emitSinkEvent("page_progress", session.tabId, ev);
+                }
+            }
+
+            @Override
+            public void onReceivedTitle(WebView view, String title) {
+                if (title != null && !title.trim().isEmpty()) {
+                    session.lastTitle = title.trim();
+                    JSObject ev = new JSObject();
+                    ev.put("url", view.getUrl() != null ? view.getUrl() : session.lastUrl);
+                    ev.put("title", session.lastTitle);
+                    ev.put("canGoBack", view.canGoBack());
+                    ev.put("canGoForward", view.canGoForward());
+                    emitSinkEvent("page_loaded", session.tabId, ev);
+                }
+            }
+
+            @Override
+            public void onShowCustomView(View view, CustomViewCallback callback) {
+                if (view == null) {
+                    if (callback != null) {
+                        callback.onCustomViewHidden();
+                    }
+                    return;
+                }
+                enterEmbeddedFullscreen(activity, view, callback);
+            }
+
+            @Override
+            public void onHideCustomView() {
+                exitEmbeddedFullscreenInternal(true);
+            }
+
+            @Override
+            public View getVideoLoadingProgressView() {
+                FrameLayout loadingView = new FrameLayout(activity);
+                loadingView.setBackgroundColor(Color.BLACK);
+                return loadingView;
+            }
+        });
+
+        wv.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                String target = request != null && request.getUrl() != null
+                    ? request.getUrl().toString()
+                    : "";
+                if (embeddedAdShield) {
+                    String blockedScheme = getBlockedIntentScheme(target);
+                    if (blockedScheme != null) {
+                        JSObject ev = new JSObject();
+                        ev.put("detail", blockedScheme);
+                        ev.put("url", target);
+                        emitSinkEvent("blocked_intent", session.tabId, ev);
+                        mainHandler.post(() -> Toast.makeText(
+                            activity,
+                            "1 upaya buka aplikasi eksternal (" + blockedScheme + "://) diblokir",
+                            Toast.LENGTH_SHORT
+                        ).show());
+                        return true;
+                    }
+                    if (isAdUrl(target)) {
+                        JSObject ev = new JSObject();
+                        ev.put("url", target);
+                        emitSinkEvent("blocked_ad", session.tabId, ev);
+                        return true;
+                    }
+                }
+                return false;
+            }
+
+            @Override
+            public WebResourceResponse shouldInterceptRequest(
+                WebView view,
+                WebResourceRequest request
+            ) {
+                String reqUrl = request != null && request.getUrl() != null
+                    ? request.getUrl().toString()
+                    : "";
+                if (embeddedAdShield && isAdUrl(reqUrl)) {
+                    JSObject ev = new JSObject();
+                    ev.put("url", reqUrl);
+                    emitSinkEvent("blocked_ad", session.tabId, ev);
+                    String lowerReq = reqUrl.toLowerCase(Locale.US);
+                    java.util.Map<String, String> corsHeaders = new java.util.HashMap<>();
+                    String reqOrigin = request != null && request.getRequestHeaders() != null
+                        ? request.getRequestHeaders().get("Origin")
+                        : null;
+                    if (reqOrigin != null && !reqOrigin.isEmpty()) {
+                        corsHeaders.put("Access-Control-Allow-Origin", reqOrigin);
+                        corsHeaders.put("Access-Control-Allow-Credentials", "true");
+                    } else {
+                        corsHeaders.put("Access-Control-Allow-Origin", "*");
+                    }
+                    if (
+                        lowerReq.contains("/youtubei/v1/player/ad_break") ||
+                        lowerReq.contains("/get_midroll_info") ||
+                        lowerReq.contains("/api/stats/") ||
+                        lowerReq.contains(".json")
+                    ) {
+                        return new WebResourceResponse(
+                            "application/json",
+                            "utf-8",
+                            200,
+                            "OK",
+                            corsHeaders,
+                            new ByteArrayInputStream("{}".getBytes(java.nio.charset.StandardCharsets.UTF_8))
+                        );
+                    }
+                    if (lowerReq.split("[?#]")[0].endsWith(".js")) {
+                        return new WebResourceResponse(
+                            "application/javascript",
+                            "utf-8",
+                            200,
+                            "OK",
+                            corsHeaders,
+                            new ByteArrayInputStream("/* blocked */".getBytes(java.nio.charset.StandardCharsets.UTF_8))
+                        );
+                    }
+                    return new WebResourceResponse(
+                        "text/plain",
+                        "utf-8",
+                        204,
+                        "No Content",
+                        corsHeaders,
+                        new ByteArrayInputStream(new byte[0])
+                    );
+                }
+                String mime = inferMediaMime(reqUrl, null);
+                if (mime != null && !isAdUrl(reqUrl)) {
+                    boolean added;
+                    synchronized (session.detectedMedia) {
+                        added = !session.detectedMedia.containsKey(reqUrl);
+                        session.detectedMedia.put(reqUrl, mime);
+                    }
+                    if (added) {
+                        JSObject ev = new JSObject();
+                        ev.put("url", reqUrl);
+                        ev.put("mimeType", mime);
+                        ev.put("title", session.lastTitle);
+                        emitSinkEvent("media_detected", session.tabId, ev);
+                    }
+                }
+                return super.shouldInterceptRequest(view, request);
+            }
+
+            @Override
+            public void onPageStarted(WebView view, String startedUrl, Bitmap favicon) {
+                super.onPageStarted(view, startedUrl, favicon);
+                session.lastProgress = 12;
+                if (startedUrl != null && !startedUrl.isEmpty()) {
+                    session.lastUrl = startedUrl;
+                    JSObject ev = new JSObject();
+                    ev.put("url", startedUrl);
+                    ev.put("title", session.lastTitle);
+                    ev.put("progress", 12);
+                    ev.put("canGoBack", view.canGoBack());
+                    ev.put("canGoForward", view.canGoForward());
+                    emitSinkEvent("page_started", session.tabId, ev);
+                }
+                injectAdShieldAndSniffer(view, embeddedAdShield, true);
+            }
+
+            @Override
+            public void doUpdateVisitedHistory(WebView view, String updatedUrl, boolean isReload) {
+                super.doUpdateVisitedHistory(view, updatedUrl, isReload);
+                if (embeddedPrivacyMode) {
+                    try {
+                        view.clearHistory();
+                        view.clearFormData();
+                    } catch (Throwable ignored) {
+                    }
+                }
+                if (updatedUrl != null && !updatedUrl.isEmpty()) {
+                    session.lastUrl = updatedUrl;
+                    boolean isYtWatch = updatedUrl.contains("youtube.com/watch") || updatedUrl.contains("youtu.be/");
+                    if (isYtWatch) {
+                        synchronized (session.detectedMedia) {
+                            session.detectedMedia.put(updatedUrl, "video/mp4");
+                        }
+                        JSObject mEv = new JSObject();
+                        mEv.put("url", updatedUrl);
+                        mEv.put("mimeType", "video/mp4");
+                        mEv.put("title", session.lastTitle);
+                        emitSinkEvent("media_detected", session.tabId, mEv);
+                    }
+                    JSObject ev = new JSObject();
+                    ev.put("url", updatedUrl);
+                    ev.put("title", view.getTitle() != null ? view.getTitle() : session.lastTitle);
+                    ev.put("canGoBack", view.canGoBack());
+                    ev.put("canGoForward", view.canGoForward());
+                    emitSinkEvent("page_loaded", session.tabId, ev);
+                    injectAdShieldAndSniffer(view, embeddedAdShield, false);
+                }
+            }
+
+            @Override
+            public void onPageFinished(WebView view, String finishedUrl) {
+                super.onPageFinished(view, finishedUrl);
+                session.lastProgress = 100;
+                if (embeddedPrivacyMode) {
+                    try {
+                        view.clearHistory();
+                        view.clearFormData();
+                    } catch (Throwable ignored) {
+                    }
+                } else if (finishedUrl != null && !finishedUrl.isEmpty()) {
+                    recordCookieDomainIfPresent(activity.getApplicationContext(), finishedUrl);
+                }
+                if (finishedUrl != null && !finishedUrl.isEmpty()) {
+                    session.lastUrl = finishedUrl;
+                    String pageTitle = view.getTitle() != null ? view.getTitle() : finishedUrl;
+                    session.lastTitle = pageTitle;
+                    JSObject ev = new JSObject();
+                    ev.put("url", finishedUrl);
+                    ev.put("title", pageTitle);
+                    ev.put("progress", 100);
+                    ev.put("canGoBack", view.canGoBack());
+                    ev.put("canGoForward", view.canGoForward());
+                    emitSinkEvent("page_loaded", session.tabId, ev);
+                }
+                injectAdShieldAndSniffer(view, embeddedAdShield, false);
+            }
+        });
+
+        session.webView = wv;
+        return wv;
+    }
+
+    private static void ensureAttachedToContentRoot(ViewGroup contentRoot, BackgroundAudioWebView wv) {
+        if (contentRoot == null || wv == null) return;
+        if (wv.getParent() != contentRoot) {
+            if (wv.getParent() instanceof ViewGroup) {
+                ((ViewGroup) wv.getParent()).removeView(wv);
+            }
+            contentRoot.addView(wv);
+        }
+    }
+
     public static void attachOrUpdateEmbedded(
         final Activity activity,
+        final String tabId,
         final String url,
         final boolean adShieldEnabled,
         final boolean desktopMode,
@@ -466,10 +989,12 @@ public final class WorkKitSmartBrowser {
             if (sink != null) sink.onError("Activity is unavailable");
             return;
         }
+        final String resolvedTabId = (tabId != null && !tabId.trim().isEmpty()) ? tabId.trim() : "tab_home";
         embeddedSink = sink;
         embeddedAdShield = adShieldEnabled;
         embeddedDesktopMode = desktopMode;
         embeddedPrivacyMode = privacyMode;
+        embeddedActiveTabId = resolvedTabId;
         embeddedActivityRef = new WeakReference<>(activity);
 
         mainHandler.post(() -> {
@@ -483,472 +1008,29 @@ public final class WorkKitSmartBrowser {
                 savedPhysW = bounds[2];
                 savedPhysH = bounds[3];
 
+                TabSession session = embeddedTabs.get(resolvedTabId);
                 boolean freshlyCreated = false;
-                if (embeddedWebView == null) {
-                    freshlyCreated = true;
-                    final BackgroundAudioWebView wv = new BackgroundAudioWebView(activity);
-                    embeddedWebView = wv;
-                    wv.setBackgroundColor(Color.WHITE);
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        wv.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
-                    }
-
-                    WebSettings ws = wv.getSettings();
-                    ws.setJavaScriptEnabled(true);
-                    ws.setDomStorageEnabled(true);
-                    ws.setDatabaseEnabled(true);
-                    ws.setMediaPlaybackRequiresUserGesture(false);
-                    ws.setSupportMultipleWindows(true);
-                    ws.setJavaScriptCanOpenWindowsAutomatically(false);
-                    ws.setBuiltInZoomControls(true);
-                    ws.setDisplayZoomControls(false);
-                    ws.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
-                    applyUserAgentForMode(ws, embeddedDesktopMode);
-                    applyPrivacyPolicy(wv, embeddedPrivacyMode);
-
-                    Object bridge = new Object() {
-                        @JavascriptInterface
-                        public void onMediaDetected(String mediaUrl, String mimeHint) {
-                            if (mediaUrl == null || mediaUrl.trim().isEmpty()) return;
-                            String clean = mediaUrl.trim();
-                            if (!clean.startsWith("http://") && !clean.startsWith("https://")) return;
-                            String mime = inferMediaMime(clean, mimeHint);
-                            if (mime == null) mime = "video/mp4";
-                            boolean added;
-                            synchronized (embeddedDetectedMedia) {
-                                added = !embeddedDetectedMedia.containsKey(clean);
-                                embeddedDetectedMedia.put(clean, mime);
-                            }
-                            if (added) {
-                                JSObject ev = new JSObject();
-                                ev.put("url", clean);
-                                ev.put("mimeType", mime);
-                                ev.put("title", embeddedLastTitle);
-                                emitSinkEvent("media_detected", ev);
-                            }
-                        }
-
-                        @JavascriptInterface
-                        public void onBlockedPopup(String popupUrl, boolean canAllow) {
-                            JSObject ev = new JSObject();
-                            ev.put("url", popupUrl != null ? popupUrl : "");
-                            ev.put("canAllow", canAllow);
-                            emitSinkEvent("blocked_popup", ev);
-                        }
-
-                        @JavascriptInterface
-                        public void onBlockedIntent(String scheme, String intentUrl) {
-                            JSObject ev = new JSObject();
-                            ev.put("detail", scheme != null ? scheme : "app");
-                            ev.put("url", intentUrl != null ? intentUrl : "");
-                            emitSinkEvent("blocked_intent", ev);
-                        }
-
-                        @JavascriptInterface
-                        public void onOpenNewTab(String targetUrl) {
-                            if (targetUrl == null || targetUrl.trim().isEmpty()) return;
-                            JSObject ev = new JSObject();
-                            ev.put("url", targetUrl.trim());
-                            emitSinkEvent("open_new_tab", ev);
-                        }
-
-                        @JavascriptInterface
-                        public void onLegitAnchorTap(String href) {
-                            lastTapLegitAnchorUrl = href != null ? href.trim() : "";
-                            lastTapLegitAnchorAtMs = System.currentTimeMillis();
-                        }
-
-                        @JavascriptInterface
-                        public void onVideoState(
-                            boolean playing,
-                            String videoTitle,
-                            String channel,
-                            long positionMs,
-                            long durationMs
-                        ) {
-                            boolean wasPlaying = embeddedVideoPlaying;
-                            embeddedVideoPlaying = playing;
-
-                            // If Activity is in background and Chromium auto-paused while wantedPlaying is true,
-                            // immediately guard & resume instead of shutting down OS Dynamic Island playback!
-                            if (
-                                !playing &&
-                                embeddedWantedPlaying &&
-                                MainActivity.isActivityInBackground
-                            ) {
-                                enforceBackgroundPlaybackGuard();
-                                return;
-                            }
-
-                            if (playing) {
-                                embeddedHasHadMediaPlay = true;
-                                if (!MainActivity.isActivityInBackground) {
-                                    embeddedWantedPlaying = true;
-                                }
-                            } else if (!MainActivity.isActivityInBackground) {
-                                embeddedWantedPlaying = false;
-                            }
-
-                            String cleanTitle = (videoTitle != null && !videoTitle.trim().isEmpty())
-                                ? videoTitle.trim()
-                                : embeddedLastTitle;
-                            String cleanArtist = (channel != null && !channel.trim().isEmpty())
-                                ? channel.trim()
-                                : "WorkBench Smart Browser";
-
-                            MainActivity.keepWebViewActiveInBackground = playing || embeddedWantedPlaying || isYouTubeHost(embeddedLastUrl);
-
-                            if (playing) {
-                                WorkKitForegroundService.startOrUpdateMediaPlayback(
-                                    activity.getApplicationContext(),
-                                    cleanTitle,
-                                    cleanArtist,
-                                    true,
-                                    positionMs,
-                                    durationMs
-                                );
-                            } else if (wasPlaying) {
-                                WorkKitForegroundService.startOrUpdateMediaPlayback(
-                                    activity.getApplicationContext(),
-                                    cleanTitle,
-                                    cleanArtist,
-                                    false,
-                                    positionMs,
-                                    durationMs
-                                );
-                            }
-
-                            JSObject ev = new JSObject();
-                            ev.put("playing", playing);
-                            ev.put("title", cleanTitle);
-                            ev.put("artist", cleanArtist);
-                            ev.put("url", embeddedLastUrl);
-                            emitSinkEvent("media_state", ev);
-                        }
-                    };
-                    wv.addJavascriptInterface(bridge, "WBAndroidSniffer");
-
-                    wv.setWebChromeClient(new WebChromeClient() {
-                        @Override
-                        public boolean onCreateWindow(
-                            WebView view,
-                            boolean isDialog,
-                            boolean isUserGesture,
-                            Message resultMsg
-                        ) {
-                            if (!isUserGesture && embeddedAdShield) {
-                                JSObject ev = new JSObject();
-                                ev.put("url", view.getUrl() != null ? view.getUrl() : "");
-                                ev.put("canAllow", false);
-                                emitSinkEvent("blocked_popup", ev);
-                                return false;
-                            }
-
-                            WebView.HitTestResult hit = view.getHitTestResult();
-                            if (
-                                hit != null &&
-                                (hit.getType() == WebView.HitTestResult.SRC_ANCHOR_TYPE ||
-                                    hit.getType() == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE) &&
-                                hit.getExtra() != null &&
-                                !hit.getExtra().trim().isEmpty()
-                            ) {
-                                handleNewWindowUrlDecision(activity, hit.getExtra(), isUserGesture);
-                                return false;
-                            }
-
-                            if (resultMsg != null && resultMsg.obj instanceof WebView.WebViewTransport) {
-                                final WebView probeWv = new WebView(activity);
-                                probeWv.setWebViewClient(new WebViewClient() {
-                                    private boolean handled = false;
-
-                                    private void inspectAndCleanup(String candidateUrl) {
-                                        if (handled) return;
-                                        handled = true;
-                                        handleNewWindowUrlDecision(activity, candidateUrl, isUserGesture);
-                                        mainHandler.post(() -> {
-                                            try {
-                                                probeWv.stopLoading();
-                                                probeWv.destroy();
-                                            } catch (Throwable ignored) {
-                                            }
-                                        });
-                                    }
-
-                                    @Override
-                                    public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest req) {
-                                        String u = req != null && req.getUrl() != null ? req.getUrl().toString() : "";
-                                        inspectAndCleanup(u);
-                                        return true;
-                                    }
-
-                                    @Override
-                                    public void onPageStarted(WebView v, String u, Bitmap favicon) {
-                                        inspectAndCleanup(u);
-                                    }
-                                });
-                                WebView.WebViewTransport transport = (WebView.WebViewTransport) resultMsg.obj;
-                                transport.setWebView(probeWv);
-                                resultMsg.sendToTarget();
-                                return true;
-                            }
-
-                            return false;
-                        }
-
-                        @Override
-                        public void onProgressChanged(WebView view, int newProgress) {
-                            int clamped = Math.max(0, Math.min(100, newProgress));
-                            if (clamped != embeddedLastProgress || clamped == 100) {
-                                embeddedLastProgress = clamped;
-                                JSObject ev = new JSObject();
-                                ev.put("progress", clamped);
-                                ev.put("url", view.getUrl() != null ? view.getUrl() : embeddedLastUrl);
-                                ev.put("canGoBack", view.canGoBack());
-                                ev.put("canGoForward", view.canGoForward());
-                                emitSinkEvent("page_progress", ev);
-                            }
-                        }
-
-                        @Override
-                        public void onReceivedTitle(WebView view, String title) {
-                            if (title != null && !title.trim().isEmpty()) {
-                                embeddedLastTitle = title.trim();
-                                JSObject ev = new JSObject();
-                                ev.put("url", view.getUrl() != null ? view.getUrl() : embeddedLastUrl);
-                                ev.put("title", embeddedLastTitle);
-                                ev.put("canGoBack", view.canGoBack());
-                                ev.put("canGoForward", view.canGoForward());
-                                emitSinkEvent("page_loaded", ev);
-                            }
-                        }
-
-                        @Override
-                        public void onShowCustomView(View view, CustomViewCallback callback) {
-                            if (view == null) {
-                                if (callback != null) {
-                                    callback.onCustomViewHidden();
-                                }
-                                return;
-                            }
-                            enterEmbeddedFullscreen(activity, view, callback);
-                        }
-
-                        @Override
-                        public void onHideCustomView() {
-                            exitEmbeddedFullscreenInternal(true);
-                        }
-
-                        @Override
-                        public View getVideoLoadingProgressView() {
-                            FrameLayout loadingView = new FrameLayout(activity);
-                            loadingView.setBackgroundColor(Color.BLACK);
-                            return loadingView;
-                        }
-                    });
-
-                    wv.setWebViewClient(new WebViewClient() {
-                        @Override
-                        public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-                            String target = request != null && request.getUrl() != null
-                                ? request.getUrl().toString()
-                                : "";
-                            if (embeddedAdShield) {
-                                String blockedScheme = getBlockedIntentScheme(target);
-                                if (blockedScheme != null) {
-                                    JSObject ev = new JSObject();
-                                    ev.put("detail", blockedScheme);
-                                    ev.put("url", target);
-                                    emitSinkEvent("blocked_intent", ev);
-                                    mainHandler.post(() -> Toast.makeText(
-                                        activity,
-                                        "1 upaya buka aplikasi eksternal (" + blockedScheme + "://) diblokir",
-                                        Toast.LENGTH_SHORT
-                                    ).show());
-                                    return true;
-                                }
-                                if (isAdUrl(target)) {
-                                    JSObject ev = new JSObject();
-                                    ev.put("url", target);
-                                    emitSinkEvent("blocked_ad", ev);
-                                    return true;
-                                }
-                            }
-                            return false;
-                        }
-
-                        @Override
-                        public WebResourceResponse shouldInterceptRequest(
-                            WebView view,
-                            WebResourceRequest request
-                        ) {
-                            String reqUrl = request != null && request.getUrl() != null
-                                ? request.getUrl().toString()
-                                : "";
-                            if (embeddedAdShield && isAdUrl(reqUrl)) {
-                                JSObject ev = new JSObject();
-                                ev.put("url", reqUrl);
-                                emitSinkEvent("blocked_ad", ev);
-                                String lowerReq = reqUrl.toLowerCase(Locale.US);
-                                java.util.Map<String, String> corsHeaders = new java.util.HashMap<>();
-                                String reqOrigin = request != null && request.getRequestHeaders() != null
-                                    ? request.getRequestHeaders().get("Origin")
-                                    : null;
-                                if (reqOrigin != null && !reqOrigin.isEmpty()) {
-                                    corsHeaders.put("Access-Control-Allow-Origin", reqOrigin);
-                                    corsHeaders.put("Access-Control-Allow-Credentials", "true");
-                                } else {
-                                    corsHeaders.put("Access-Control-Allow-Origin", "*");
-                                }
-                                if (
-                                    lowerReq.contains("/youtubei/v1/player/ad_break") ||
-                                    lowerReq.contains("/get_midroll_info") ||
-                                    lowerReq.contains("/api/stats/") ||
-                                    lowerReq.contains(".json")
-                                ) {
-                                    return new WebResourceResponse(
-                                        "application/json",
-                                        "utf-8",
-                                        200,
-                                        "OK",
-                                        corsHeaders,
-                                        new ByteArrayInputStream("{}".getBytes(java.nio.charset.StandardCharsets.UTF_8))
-                                    );
-                                }
-                                if (lowerReq.split("[?#]")[0].endsWith(".js")) {
-                                    return new WebResourceResponse(
-                                        "application/javascript",
-                                        "utf-8",
-                                        200,
-                                        "OK",
-                                        corsHeaders,
-                                        new ByteArrayInputStream("/* blocked */".getBytes(java.nio.charset.StandardCharsets.UTF_8))
-                                    );
-                                }
-                                return new WebResourceResponse(
-                                    "text/plain",
-                                    "utf-8",
-                                    204,
-                                    "No Content",
-                                    corsHeaders,
-                                    new ByteArrayInputStream(new byte[0])
-                                );
-                            }
-                            String mime = inferMediaMime(reqUrl, null);
-                            if (mime != null && !isAdUrl(reqUrl)) {
-                                boolean added;
-                                synchronized (embeddedDetectedMedia) {
-                                    added = !embeddedDetectedMedia.containsKey(reqUrl);
-                                    embeddedDetectedMedia.put(reqUrl, mime);
-                                }
-                                if (added) {
-                                    JSObject ev = new JSObject();
-                                    ev.put("url", reqUrl);
-                                    ev.put("mimeType", mime);
-                                    ev.put("title", embeddedLastTitle);
-                                    emitSinkEvent("media_detected", ev);
-                                }
-                            }
-                            return super.shouldInterceptRequest(view, request);
-                        }
-
-                        @Override
-                        public void onPageStarted(WebView view, String startedUrl, Bitmap favicon) {
-                            super.onPageStarted(view, startedUrl, favicon);
-                            embeddedLastProgress = 12;
-                            if (startedUrl != null && !startedUrl.isEmpty()) {
-                                embeddedLastUrl = startedUrl;
-                                JSObject ev = new JSObject();
-                                ev.put("url", startedUrl);
-                                ev.put("title", embeddedLastTitle);
-                                ev.put("progress", 12);
-                                ev.put("canGoBack", view.canGoBack());
-                                ev.put("canGoForward", view.canGoForward());
-                                emitSinkEvent("page_started", ev);
-                            }
-                            injectAdShieldAndSniffer(view, embeddedAdShield, true);
-                        }
-
-                        @Override
-                        public void doUpdateVisitedHistory(WebView view, String updatedUrl, boolean isReload) {
-                            super.doUpdateVisitedHistory(view, updatedUrl, isReload);
-                            if (embeddedPrivacyMode) {
-                                try {
-                                    view.clearHistory();
-                                    view.clearFormData();
-                                } catch (Throwable ignored) {
-                                }
-                            }
-                            if (updatedUrl != null && !updatedUrl.isEmpty()) {
-                                embeddedLastUrl = updatedUrl;
-                                boolean isYtWatch = updatedUrl.contains("youtube.com/watch") || updatedUrl.contains("youtu.be/");
-                                if (isYtWatch) {
-                                    synchronized (embeddedDetectedMedia) {
-                                        embeddedDetectedMedia.put(updatedUrl, "video/mp4");
-                                    }
-                                    JSObject mEv = new JSObject();
-                                    mEv.put("url", updatedUrl);
-                                    mEv.put("mimeType", "video/mp4");
-                                    mEv.put("title", embeddedLastTitle);
-                                    emitSinkEvent("media_detected", mEv);
-                                }
-                                JSObject ev = new JSObject();
-                                ev.put("url", updatedUrl);
-                                ev.put("title", view.getTitle() != null ? view.getTitle() : embeddedLastTitle);
-                                ev.put("canGoBack", view.canGoBack());
-                                ev.put("canGoForward", view.canGoForward());
-                                emitSinkEvent("page_loaded", ev);
-                                injectAdShieldAndSniffer(view, embeddedAdShield, false);
-                            }
-                        }
-
-                        @Override
-                        public void onPageFinished(WebView view, String finishedUrl) {
-                            super.onPageFinished(view, finishedUrl);
-                            embeddedLastProgress = 100;
-                            if (embeddedPrivacyMode) {
-                                try {
-                                    view.clearHistory();
-                                    view.clearFormData();
-                                } catch (Throwable ignored) {
-                                }
-                            } else if (finishedUrl != null && !finishedUrl.isEmpty()) {
-                                recordCookieDomainIfPresent(activity.getApplicationContext(), finishedUrl);
-                            }
-                            if (finishedUrl != null && !finishedUrl.isEmpty()) {
-                                embeddedLastUrl = finishedUrl;
-                                String pageTitle = view.getTitle() != null ? view.getTitle() : finishedUrl;
-                                embeddedLastTitle = pageTitle;
-                                JSObject ev = new JSObject();
-                                ev.put("url", finishedUrl);
-                                ev.put("title", pageTitle);
-                                ev.put("progress", 100);
-                                ev.put("canGoBack", view.canGoBack());
-                                ev.put("canGoForward", view.canGoForward());
-                                emitSinkEvent("page_loaded", ev);
-                            }
-                            injectAdShieldAndSniffer(view, embeddedAdShield, false);
-                        }
-                    });
-
-                    contentRoot.addView(wv);
-                } else if (embeddedWebView.getParent() != contentRoot) {
-                    if (embeddedWebView.getParent() instanceof ViewGroup) {
-                        ((ViewGroup) embeddedWebView.getParent()).removeView(embeddedWebView);
-                    }
-                    contentRoot.addView(embeddedWebView);
+                if (session == null) {
+                    session = new TabSession(resolvedTabId);
+                    embeddedTabs.put(resolvedTabId, session);
                 }
-
+                if (session.webView == null) {
+                    freshlyCreated = true;
+                    createWebViewForSession(activity, session);
+                }
+                ensureAttachedToContentRoot(contentRoot, session.webView);
+                applyPrivacyPolicy(session.webView, embeddedPrivacyMode);
                 applyEmbeddedLayout(visible);
 
                 String targetUrl = url != null ? url.trim() : "";
                 if (!targetUrl.isEmpty()) {
                     targetUrl = normalizeDesktopYouTubeUrl(targetUrl, embeddedDesktopMode);
-                    if (freshlyCreated || !targetUrl.equals(embeddedLastUrl)) {
-                        synchronized (embeddedDetectedMedia) {
-                            embeddedDetectedMedia.clear();
+                    if (freshlyCreated) {
+                        synchronized (session.detectedMedia) {
+                            session.detectedMedia.clear();
                         }
-                        embeddedLastUrl = targetUrl;
-                        embeddedWebView.loadUrl(targetUrl);
+                        session.lastUrl = targetUrl;
+                        session.webView.loadUrl(targetUrl);
                     }
                 }
             } catch (Throwable err) {
@@ -959,42 +1041,160 @@ public final class WorkKitSmartBrowser {
         });
     }
 
-    private static void applyEmbeddedLayout(boolean visible) {
-        embeddedVisible = visible;
-        WebView wv = embeddedWebView;
-        if (wv == null) return;
-
-        if (embeddedInPip) {
-            FrameLayout.LayoutParams pipLp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            );
-            pipLp.leftMargin = 0;
-            pipLp.topMargin = 0;
-            wv.setLayoutParams(pipLp);
-            wv.setAlpha(1f);
-            wv.setVisibility(View.VISIBLE);
-            wv.bringToFront();
+    public static void switchEmbeddedTab(
+        final Activity activity,
+        final String tabId,
+        final String url,
+        final boolean adShieldEnabled,
+        final boolean desktopMode,
+        final boolean privacyMode,
+        final EventSink sink,
+        final TabSwitchCallback callback
+    ) {
+        if (activity == null || activity.isFinishing()) {
+            if (callback != null) callback.onSwitched(false, false, url != null ? url : "", "");
             return;
         }
+        final String resolvedTabId = (tabId != null && !tabId.trim().isEmpty()) ? tabId.trim() : "tab_home";
+        embeddedSink = sink;
+        embeddedAdShield = adShieldEnabled;
+        embeddedDesktopMode = desktopMode;
+        embeddedPrivacyMode = privacyMode;
+        embeddedActiveTabId = resolvedTabId;
+        embeddedActivityRef = new WeakReference<>(activity);
 
-        if (visible) {
-            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(savedPhysW, savedPhysH);
-            lp.leftMargin = savedPhysX;
-            lp.topMargin = savedPhysY;
-            wv.setLayoutParams(lp);
-            wv.setAlpha(1f);
-            wv.setVisibility(View.VISIBLE);
-            wv.bringToFront();
-        } else if (shouldKeepBackgroundPlayback()) {
-            FrameLayout.LayoutParams tiny = new FrameLayout.LayoutParams(1, 1);
-            tiny.leftMargin = -10;
-            tiny.topMargin = -10;
-            wv.setLayoutParams(tiny);
-            wv.setAlpha(0.01f);
-            wv.setVisibility(View.VISIBLE);
-        } else {
-            wv.setVisibility(View.GONE);
+        mainHandler.post(() -> {
+            try {
+                ViewGroup contentRoot = activity.findViewById(android.R.id.content);
+                if (contentRoot == null) {
+                    if (callback != null) callback.onSwitched(false, false, url != null ? url : "", "");
+                    return;
+                }
+
+                TabSession session = embeddedTabs.get(resolvedTabId);
+                boolean freshlyCreated = false;
+                if (session == null) {
+                    session = new TabSession(resolvedTabId);
+                    embeddedTabs.put(resolvedTabId, session);
+                }
+                if (session.webView == null) {
+                    freshlyCreated = true;
+                    createWebViewForSession(activity, session);
+                }
+                ensureAttachedToContentRoot(contentRoot, session.webView);
+                applyUserAgentForMode(session.webView.getSettings(), embeddedDesktopMode);
+                applyPrivacyPolicy(session.webView, embeddedPrivacyMode);
+                applyEmbeddedLayout(embeddedVisible);
+
+                String targetUrl = url != null ? url.trim() : "";
+                if (freshlyCreated && !targetUrl.isEmpty()) {
+                    targetUrl = normalizeDesktopYouTubeUrl(targetUrl, embeddedDesktopMode);
+                    synchronized (session.detectedMedia) {
+                        session.detectedMedia.clear();
+                    }
+                    session.hasHadMediaPlay = isYouTubeHost(targetUrl);
+                    session.wantedPlaying = false;
+                    session.lastUrl = targetUrl;
+                    session.webView.loadUrl(targetUrl);
+                }
+
+                boolean canBack = session.webView.canGoBack();
+                boolean canForward = session.webView.canGoForward();
+                String currentUrl = session.webView.getUrl() != null ? session.webView.getUrl() : session.lastUrl;
+                String currentTitle = session.webView.getTitle() != null ? session.webView.getTitle() : session.lastTitle;
+                if (callback != null) {
+                    callback.onSwitched(canBack, canForward, currentUrl, currentTitle);
+                }
+            } catch (Throwable err) {
+                if (callback != null) {
+                    callback.onSwitched(false, false, url != null ? url : "", "");
+                }
+            }
+        });
+    }
+
+    public static void closeEmbeddedTab(final String tabId) {
+        if (tabId == null || tabId.trim().isEmpty()) return;
+        final String resolvedId = tabId.trim();
+        mainHandler.post(() -> {
+            TabSession removed = embeddedTabs.remove(resolvedId);
+            if (removed == null) return;
+            removed.videoPlaying = false;
+            removed.wantedPlaying = false;
+            removed.hasHadMediaPlay = false;
+            MainActivity.keepWebViewActiveInBackground = shouldKeepBackgroundPlayback();
+            BackgroundAudioWebView wv = removed.webView;
+            removed.webView = null;
+            if (wv != null) {
+                try {
+                    wv.stopLoading();
+                    if (embeddedPrivacyMode) {
+                        wv.clearHistory();
+                        wv.clearFormData();
+                        wv.clearCache(true);
+                    }
+                    wv.loadUrl("about:blank");
+                    if (wv.getParent() instanceof ViewGroup) {
+                        ((ViewGroup) wv.getParent()).removeView(wv);
+                    }
+                    wv.destroy();
+                } catch (Throwable ignored) {
+                }
+            }
+        });
+    }
+
+    private static void applyEmbeddedLayout(boolean visible) {
+        embeddedVisible = visible;
+        TabSession activeSession = getActiveSession();
+
+        for (TabSession s : embeddedTabs.values()) {
+            BackgroundAudioWebView wv = s.webView;
+            if (wv == null) continue;
+            boolean isActive = (s == activeSession);
+
+            if (isActive) {
+                if (embeddedInPip) {
+                    FrameLayout.LayoutParams pipLp = new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    );
+                    pipLp.leftMargin = 0;
+                    pipLp.topMargin = 0;
+                    wv.setLayoutParams(pipLp);
+                    wv.setAlpha(1f);
+                    wv.setVisibility(View.VISIBLE);
+                    wv.bringToFront();
+                } else if (visible) {
+                    FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(savedPhysW, savedPhysH);
+                    lp.leftMargin = savedPhysX;
+                    lp.topMargin = savedPhysY;
+                    wv.setLayoutParams(lp);
+                    wv.setAlpha(1f);
+                    wv.setVisibility(View.VISIBLE);
+                    wv.bringToFront();
+                } else if (shouldKeepBackgroundPlaybackForSession(s)) {
+                    FrameLayout.LayoutParams tiny = new FrameLayout.LayoutParams(1, 1);
+                    tiny.leftMargin = -10;
+                    tiny.topMargin = -10;
+                    wv.setLayoutParams(tiny);
+                    wv.setAlpha(0.01f);
+                    wv.setVisibility(View.VISIBLE);
+                } else {
+                    wv.setVisibility(View.GONE);
+                }
+            } else {
+                if (MainActivity.isActivityInBackground && shouldKeepBackgroundPlaybackForSession(s)) {
+                    FrameLayout.LayoutParams tiny = new FrameLayout.LayoutParams(1, 1);
+                    tiny.leftMargin = -10;
+                    tiny.topMargin = -10;
+                    wv.setLayoutParams(tiny);
+                    wv.setAlpha(0.01f);
+                    wv.setVisibility(View.VISIBLE);
+                } else {
+                    wv.setVisibility(View.GONE);
+                }
+            }
         }
 
         if (embeddedFullscreenContainer != null && embeddedFullscreenContainer.getParent() != null) {
@@ -1002,10 +1202,27 @@ public final class WorkKitSmartBrowser {
         }
     }
 
-    public static void navigateEmbedded(final String rawUrl) {
+    public static void navigateEmbedded(final String rawUrl, final String tabId) {
         if (rawUrl == null || rawUrl.trim().isEmpty()) return;
         mainHandler.post(() -> {
-            if (embeddedWebView == null) return;
+            String resolvedTabId = (tabId != null && !tabId.trim().isEmpty()) ? tabId.trim() : embeddedActiveTabId;
+            TabSession session = embeddedTabs.get(resolvedTabId);
+            if (session == null) {
+                Activity act = embeddedActivityRef.get();
+                ViewGroup contentRoot = act != null ? act.findViewById(android.R.id.content) : null;
+                if (act != null && contentRoot != null) {
+                    session = new TabSession(resolvedTabId);
+                    embeddedTabs.put(resolvedTabId, session);
+                    createWebViewForSession(act, session);
+                    ensureAttachedToContentRoot(contentRoot, session.webView);
+                    embeddedActiveTabId = resolvedTabId;
+                    applyEmbeddedLayout(embeddedVisible);
+                } else {
+                    session = getActiveSession();
+                }
+            }
+            if (session == null || session.webView == null) return;
+
             String target = rawUrl.trim();
             if (embeddedAdShield) {
                 String blockedScheme = getBlockedIntentScheme(target);
@@ -1013,18 +1230,18 @@ public final class WorkKitSmartBrowser {
                     JSObject ev = new JSObject();
                     ev.put("detail", blockedScheme);
                     ev.put("url", target);
-                    emitSinkEvent("blocked_intent", ev);
+                    emitSinkEvent("blocked_intent", session.tabId, ev);
                     return;
                 }
             }
             target = normalizeDesktopYouTubeUrl(target, embeddedDesktopMode);
-            synchronized (embeddedDetectedMedia) {
-                embeddedDetectedMedia.clear();
+            synchronized (session.detectedMedia) {
+                session.detectedMedia.clear();
             }
-            embeddedHasHadMediaPlay = isYouTubeHost(target);
-            embeddedWantedPlaying = false;
-            embeddedLastUrl = target;
-            embeddedWebView.loadUrl(target);
+            session.hasHadMediaPlay = isYouTubeHost(target);
+            session.wantedPlaying = false;
+            session.lastUrl = target;
+            session.webView.loadUrl(target);
         });
     }
 
@@ -1034,15 +1251,20 @@ public final class WorkKitSmartBrowser {
         }
         embeddedDesktopMode = desktopMode;
         mainHandler.post(() -> {
-            WebView wv = embeddedWebView;
-            if (wv == null) return;
-            applyUserAgentForMode(wv.getSettings(), desktopMode);
-            String current = wv.getUrl() != null ? wv.getUrl() : embeddedLastUrl;
+            for (TabSession s : embeddedTabs.values()) {
+                if (s.webView != null) {
+                    applyUserAgentForMode(s.webView.getSettings(), desktopMode);
+                }
+            }
+            TabSession active = getActiveSession();
+            if (active == null || active.webView == null) return;
+            WebView wv = active.webView;
+            String current = wv.getUrl() != null ? wv.getUrl() : active.lastUrl;
             if (isYouTubeHost(current)) {
                 String nextUrl = desktopMode
                     ? normalizeDesktopYouTubeUrl(current, true)
                     : current.replace("://www.youtube.com", "://m.youtube.com");
-                embeddedLastUrl = nextUrl;
+                active.lastUrl = nextUrl;
                 wv.loadUrl(nextUrl);
             } else {
                 wv.reload();
@@ -1192,30 +1414,33 @@ public final class WorkKitSmartBrowser {
         return true;
     }
 
-    public static boolean goBackEmbeddedNow() {
-        if (embeddedWebView != null && embeddedWebView.canGoBack()) {
-            embeddedWebView.goBack();
+    public static boolean goBackEmbeddedNow(String tabId) {
+        TabSession session = getSessionById(tabId);
+        if (session != null && session.webView != null && session.webView.canGoBack()) {
+            session.webView.goBack();
             return true;
         }
         return false;
     }
 
-    public static void goBackEmbedded() {
-        mainHandler.post(WorkKitSmartBrowser::goBackEmbeddedNow);
+    public static void goBackEmbedded(String tabId) {
+        mainHandler.post(() -> goBackEmbeddedNow(tabId));
     }
 
-    public static void goForwardEmbedded() {
+    public static void goForwardEmbedded(String tabId) {
         mainHandler.post(() -> {
-            if (embeddedWebView != null && embeddedWebView.canGoForward()) {
-                embeddedWebView.goForward();
+            TabSession session = getSessionById(tabId);
+            if (session != null && session.webView != null && session.webView.canGoForward()) {
+                session.webView.goForward();
             }
         });
     }
 
-    public static void reloadEmbedded() {
+    public static void reloadEmbedded(String tabId) {
         mainHandler.post(() -> {
-            if (embeddedWebView != null) {
-                embeddedWebView.reload();
+            TabSession session = getSessionById(tabId);
+            if (session != null && session.webView != null) {
+                session.webView.reload();
             }
         });
     }
@@ -1243,8 +1468,10 @@ public final class WorkKitSmartBrowser {
     public static void setEmbeddedAdShield(final boolean enabled) {
         embeddedAdShield = enabled;
         mainHandler.post(() -> {
-            if (embeddedWebView != null) {
-                injectAdShieldAndSniffer(embeddedWebView, enabled, false);
+            for (TabSession s : embeddedTabs.values()) {
+                if (s.webView != null) {
+                    injectAdShieldAndSniffer(s.webView, enabled, false);
+                }
             }
         });
     }
@@ -1253,76 +1480,88 @@ public final class WorkKitSmartBrowser {
         embeddedInPip = inPip;
         mainHandler.post(() -> {
             applyEmbeddedLayout(embeddedVisible);
-            if (embeddedWebView != null) {
+            TabSession active = getActiveSession();
+            if (active != null && active.webView != null) {
                 String js = inPip
                     ? "(function(){try{var s=document.getElementById('wb-pip-fs-css')||document.createElement('style');s.id='wb-pip-fs-css';s.textContent='html,body{overflow:hidden!important;background:#000!important;}video,.html5-video-player,#movie_player{position:fixed!important;inset:0!important;width:100vw!important;height:100vh!important;z-index:2147483647!important;object-fit:contain!important;}';(document.head||document.documentElement).appendChild(s);}catch(e){}})();"
                     : "(function(){try{var s=document.getElementById('wb-pip-fs-css');if(s)s.remove();}catch(e){}})();";
-                embeddedWebView.evaluateJavascript(js, null);
+                active.webView.evaluateJavascript(js, null);
             }
         });
     }
 
     public static void resumeEmbeddedInBackground() {
         mainHandler.post(() -> {
-            WebView wv = embeddedWebView;
-            if (wv == null) return;
-            try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    wv.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
+            for (TabSession s : embeddedTabs.values()) {
+                BackgroundAudioWebView wv = s.webView;
+                if (wv == null) continue;
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        wv.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
+                    }
+                    wv.onResume();
+                    wv.resumeTimers();
+                } catch (Throwable ignored) {
                 }
-                wv.onResume();
-                wv.resumeTimers();
-            } catch (Throwable ignored) {
             }
         });
     }
 
     public static void enforceBackgroundPlaybackGuard() {
         mainHandler.post(() -> {
-            WebView wv = embeddedWebView;
-            if (wv == null || !embeddedWantedPlaying) return;
-            try {
-                wv.onResume();
-                wv.resumeTimers();
-                wv.evaluateJavascript(
-                    "(function(){try{document.querySelectorAll('video,audio').forEach(function(v){if((v.currentSrc||v.src)&&v.paused&&!v.ended){v.play().catch(function(){});}});}catch(e){}})();",
-                    null
-                );
-            } catch (Throwable ignored) {
+            for (TabSession s : embeddedTabs.values()) {
+                BackgroundAudioWebView wv = s.webView;
+                if (wv == null || !s.wantedPlaying) continue;
+                try {
+                    wv.onResume();
+                    wv.resumeTimers();
+                    wv.evaluateJavascript(
+                        "(function(){try{document.querySelectorAll('video,audio').forEach(function(v){if((v.currentSrc||v.src)&&v.paused&&!v.ended){v.play().catch(function(){});}});}catch(e){}})();",
+                        null
+                    );
+                } catch (Throwable ignored) {
+                }
             }
         });
     }
 
     public static void controlEmbeddedMedia(final String action) {
         mainHandler.post(() -> {
-            WebView wv = embeddedWebView;
-            if (wv == null || action == null) return;
+            TabSession target = null;
+            for (TabSession s : embeddedTabs.values()) {
+                if (s.videoPlaying || s.wantedPlaying) {
+                    target = s;
+                    break;
+                }
+            }
+            if (target == null) {
+                target = getActiveSession();
+            }
+            if (target == null || target.webView == null || action == null) return;
             String js;
             if ("play".equals(action)) {
-                embeddedWantedPlaying = true;
+                target.wantedPlaying = true;
                 js = "(function(){var list=document.querySelectorAll('video,audio');for(var i=0;i<list.length;i++){var v=list[i];if(v.currentSrc||v.src){v.play().catch(function(){});return;}}var f=list[0];if(f)f.play().catch(function(){});})();";
             } else if ("pause".equals(action)) {
-                embeddedWantedPlaying = false;
+                target.wantedPlaying = false;
                 js = "(function(){document.querySelectorAll('video,audio').forEach(function(v){v.pause();});})();";
             } else if ("next".equals(action)) {
                 js = "(function(){var n=document.querySelector('.ytp-next-button,a[aria-label*=\"Next\"],button[aria-label*=\"Next\"]');if(n)n.click();})();";
             } else {
-                embeddedWantedPlaying = false;
+                target.wantedPlaying = false;
                 js = "(function(){document.querySelectorAll('video,audio').forEach(function(v){v.pause();});})();";
             }
-            wv.evaluateJavascript(js, null);
+            target.webView.evaluateJavascript(js, null);
         });
     }
 
     public static void closeEmbedded() {
         mainHandler.post(() -> {
             exitEmbeddedFullscreenInternal(true);
-            embeddedVideoPlaying = false;
-            embeddedHasHadMediaPlay = false;
-            embeddedWantedPlaying = false;
             embeddedInPip = false;
             embeddedVisible = false;
             embeddedDesktopManualOverride = false;
+            MainActivity.keepWebViewActiveInBackground = false;
             Activity act = embeddedActivityRef.get();
             if (act instanceof MainActivity) {
                 ((MainActivity) act).updatePipAutoEnter(false);
@@ -1330,22 +1569,29 @@ public final class WorkKitSmartBrowser {
             if (act != null) {
                 WorkKitForegroundService.stopMediaPlayback(act.getApplicationContext());
             }
-            WebView wv = embeddedWebView;
-            embeddedWebView = null;
-            if (wv != null) {
-                try {
-                    wv.stopLoading();
-                    if (embeddedPrivacyMode) {
-                        wv.clearHistory();
-                        wv.clearFormData();
-                        wv.clearCache(true);
+            List<TabSession> all = new ArrayList<>(embeddedTabs.values());
+            embeddedTabs.clear();
+            for (TabSession s : all) {
+                s.videoPlaying = false;
+                s.hasHadMediaPlay = false;
+                s.wantedPlaying = false;
+                WebView wv = s.webView;
+                s.webView = null;
+                if (wv != null) {
+                    try {
+                        wv.stopLoading();
+                        if (embeddedPrivacyMode) {
+                            wv.clearHistory();
+                            wv.clearFormData();
+                            wv.clearCache(true);
+                        }
+                        wv.loadUrl("about:blank");
+                        if (wv.getParent() instanceof ViewGroup) {
+                            ((ViewGroup) wv.getParent()).removeView(wv);
+                        }
+                        wv.destroy();
+                    } catch (Throwable ignored) {
                     }
-                    wv.loadUrl("about:blank");
-                    if (wv.getParent() instanceof ViewGroup) {
-                        ((ViewGroup) wv.getParent()).removeView(wv);
-                    }
-                    wv.destroy();
-                } catch (Throwable ignored) {
                 }
             }
         });
@@ -1373,21 +1619,25 @@ public final class WorkKitSmartBrowser {
         boolean wasPrivate = embeddedPrivacyMode;
         embeddedPrivacyMode = privacyMode;
         mainHandler.post(() -> {
-            WebView wv = embeddedWebView;
-            if (wv != null) {
-                applyPrivacyPolicy(wv, privacyMode);
-                if (!privacyMode && wasPrivate) {
-                    try {
-                        wv.clearHistory();
-                        wv.clearFormData();
-                        wv.clearCache(true);
-                    } catch (Throwable ignored) {
-                    }
-                }
-            } else {
+            if (embeddedTabs.isEmpty()) {
                 try {
                     CookieManager.getInstance().setAcceptCookie(!privacyMode);
                 } catch (Throwable ignored) {
+                }
+                return;
+            }
+            for (TabSession s : embeddedTabs.values()) {
+                WebView wv = s.webView;
+                if (wv != null) {
+                    applyPrivacyPolicy(wv, privacyMode);
+                    if (!privacyMode && wasPrivate) {
+                        try {
+                            wv.clearHistory();
+                            wv.clearFormData();
+                            wv.clearCache(true);
+                        } catch (Throwable ignored) {
+                        }
+                    }
                 }
             }
         });
@@ -1470,9 +1720,11 @@ public final class WorkKitSmartBrowser {
             hasCookies = cm.hasCookies();
 
             LinkedHashMap<String, Boolean> candidates = new LinkedHashMap<>();
-            if (embeddedLastUrl != null && !embeddedLastUrl.isEmpty()) {
-                String h = extractDomainHost(embeddedLastUrl);
-                if (!h.isEmpty()) candidates.put(h, Boolean.TRUE);
+            for (TabSession s : embeddedTabs.values()) {
+                if (s.lastUrl != null && !s.lastUrl.isEmpty()) {
+                    String h = extractDomainHost(s.lastUrl);
+                    if (!h.isEmpty()) candidates.put(h, Boolean.TRUE);
+                }
             }
             for (String d : loadTrackedCookieDomains(ctx)) {
                 if (!d.isEmpty()) candidates.put(d, Boolean.TRUE);
@@ -1568,12 +1820,14 @@ public final class WorkKitSmartBrowser {
                 WebStorage.getInstance().deleteAllData();
             } catch (Throwable ignored) {
             }
-            if (embeddedWebView != null) {
-                try {
-                    embeddedWebView.clearCache(true);
-                    embeddedWebView.clearFormData();
-                    embeddedWebView.clearHistory();
-                } catch (Throwable ignored) {
+            for (TabSession s : embeddedTabs.values()) {
+                if (s.webView != null) {
+                    try {
+                        s.webView.clearCache(true);
+                        s.webView.clearFormData();
+                        s.webView.clearHistory();
+                    } catch (Throwable ignored) {
+                    }
                 }
             }
         });

@@ -16,8 +16,16 @@ All notable changes to **WorkKit / WorkBench** are documented in this file.
   - Menambahkan **Mode Privasi** yang menonaktifkan pencatatan riwayat kunjungan dan penulisan `CookieManager` (serta `LOAD_NO_CACHE`, penonaktifan autocomplete form, dan pembersihan sesi privat saat dimatikan atau ditutup).
 
 ### Changed
+- **Pembaruan UI Smart Browser Bergaya Google Chrome (`SmartBrowserView`)**:
+  - Merancang ulang bilah atas menjadi Omnibox *pill* ala Google Chrome Android dengan tombol info situs/perisai terintegrasi, ikon penghitung tab kotak `[N]`, dan menu titik tiga (`⋮`) berbaris aksi cepat (*Maju, Pintasan, Unduh, Info, Muat Ulang*).
+  - Mengubah halaman **Riwayat** dan **Hapus data penjelajahan** menjadi tampilan layar penuh bergaya Google Chrome Android dengan pencarian *inline*, tautan `Hapus data penjelajahan...`, daftar tanpa kotak bersekat tanggal (`Hari ini`, `Kemarin`), avatar domain melingkar (`DomainAvatar`), tombol hapus melingkar per entri, serta **Tab Grid Switcher** penuh untuk berpindah tab dan Mode Privasi.
 - **Penyeragaman Slim App Bar 48px di Seluruh Menu (`TopBar`, `SmartBrowserView`, `DownloadManagerView`, `HealthApiView`, `VideoGrabView`, `CompressorView`, `EditorView`, `ImageConverterView`)**:
   - Menyelaraskan tinggi bilah atas (`h-12 px-4 sm:px-5`), ukuran tombol kontrol (`w-9 h-9 rounded-md`, ikon `18px`), tipografi judul (`font-headline text-headline-md`), serta lencana/aksi kanan (`rightSlot`) di seluruh layar alat agar identik dan rapi dengan App Bar beranda WorkBench.
+
+### Fixed
+- **Isolasi Sesi WebView Per Tab & Swipe-Back Tab Anak di Smart Browser (`WorkKitSmartBrowser`, `WorkKitNativePlugin`, `SmartBrowserView`, `nativeBridge`, `types`)**:
+  - Memisahkan setiap tab Smart Browser ke dalam instansi `BackgroundAudioWebView` dan `TabSession` masing-masing di Android (dengan penanda `tabId` pada setiap event serta metode `switchEmbeddedTab` / `closeEmbeddedTab`), sehingga berpindah atau membuka tautan di tab baru tidak menumpuk riwayat tab sebelumnya ke dalam satu `WebView` yang sama.
+  - Menambahkan pelacakan `openerTabId` agar gestur *swipe back* pada tab anak di halaman awalnya otomatis menutup tab tersebut dan kembali ke tab asal tanpa menduplikasi URL tab pertama.
 
 ## [1.2.0] - 2026-12-16
 
