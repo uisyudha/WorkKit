@@ -20,6 +20,7 @@ import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
@@ -154,6 +155,9 @@ public final class WorkKitSmartBrowser {
         volatile int activeRedirectHops = 0;
         volatile String lastRedirectNormalizedUrl = "";
         volatile long lastRedirectAtMs = 0L;
+        volatile long lastUserGestureAtMs = 0L;
+        volatile long lastUserTouchAtMs = 0L;
+        volatile boolean lastNavFromSearchEngine = false;
         volatile boolean cloudflareChallengeActive = false;
         volatile boolean cloudflareLoopDetected = false;
         volatile String cloudflareLastStatus = "Idle";
@@ -606,6 +610,85 @@ public final class WorkKitSmartBrowser {
         } catch (Throwable ignored) {
             return false;
         }
+    }
+
+    private static boolean isSearchEngineUrl(String rawUrl) {
+        if (rawUrl == null || rawUrl.isEmpty()) return false;
+        try {
+            Uri uri = Uri.parse(rawUrl);
+            String host = uri.getHost();
+            if (host == null) return false;
+            String h = host.toLowerCase(Locale.US);
+            if (h.startsWith("www.")) h = h.substring(4);
+            if (h.equals("google.com") || h.startsWith("google.") || h.contains(".google.")) {
+                // Exclude google ad/tracking subdomains
+                return !h.startsWith("adservice.") &&
+                    !h.startsWith("pagead") &&
+                    !h.startsWith("googlesyndication") &&
+                    !h.startsWith("googletagmanager") &&
+                    !h.startsWith("googleadservices");
+            }
+            return h.equals("bing.com") ||
+                h.endsWith(".bing.com") ||
+                h.equals("duckduckgo.com") ||
+                h.endsWith(".duckduckgo.com") ||
+                h.equals("search.yahoo.com") ||
+                h.endsWith(".search.yahoo.com") ||
+                h.equals("yandex.com") ||
+                h.equals("yandex.ru") ||
+                h.equals("ecosia.org") ||
+                h.equals("startpage.com") ||
+                h.equals("search.brave.com");
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static boolean isKnownAdRedirectorUrl(String rawUrl) {
+        if (rawUrl == null || rawUrl.isEmpty()) return false;
+        if (cloudflareChallengeExceptionEnabled && isCloudflareChallengeResource(rawUrl)) {
+            return false;
+        }
+        String lower = rawUrl.toLowerCase(Locale.US);
+        // Never treat a search engine's own redirect URL wrapper as an ad redirector
+        if (isSearchEngineUrl(rawUrl)) {
+            return false;
+        }
+        if (
+            lower.contains("/afu.php") ||
+            lower.contains("/apu.php") ||
+            lower.contains("/popunder") ||
+            (lower.contains("/click.php") && lower.contains("zone"))
+        ) {
+            return true;
+        }
+        try {
+            Uri uri = Uri.parse(lower);
+            String host = uri.getHost();
+            if (host == null || host.isEmpty()) return false;
+            if (matchesHostSet(host, dynamicExceptionDomains)) {
+                return false;
+            }
+            if (adBlockingEnabled && matchesHostSet(host, dynamicBlockedAdDomains)) {
+                return true;
+            }
+            if ((trackerBlockingEnabled || strictTrackingProtection) && matchesHostSet(host, dynamicBlockedTrackerDomains)) {
+                return true;
+            }
+            if (adBlockingEnabled) {
+                for (String adDom : AD_DOMAINS) {
+                    if (adDom.endsWith(".")) {
+                        if (host.startsWith(adDom) || host.contains("." + adDom)) {
+                            return true;
+                        }
+                    } else if (host.equals(adDom) || host.endsWith("." + adDom)) {
+                        return true;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
     }
 
     private static String classifyNetworkRequest(String reqUrl, String pageUrl) {
@@ -1075,8 +1158,15 @@ public final class WorkKitSmartBrowser {
 
             @JavascriptInterface
             public void onLegitAnchorTap(String href) {
+                long now = System.currentTimeMillis();
                 lastTapLegitAnchorUrl = href != null ? href.trim() : "";
-                lastTapLegitAnchorAtMs = System.currentTimeMillis();
+                lastTapLegitAnchorAtMs = now;
+                session.lastUserGestureAtMs = now;
+                session.activeRedirectHops = 0;
+                session.lastRedirectAtMs = 0L;
+                if (isSearchEngineUrl(session.lastUrl)) {
+                    session.lastNavFromSearchEngine = true;
+                }
             }
 
             @JavascriptInterface
@@ -1196,6 +1286,12 @@ public final class WorkKitSmartBrowser {
             }
         };
         wv.addJavascriptInterface(adShieldBridge, "WorkKitBrowserBridge");
+        wv.setOnTouchListener((v, event) -> {
+            if (event != null && event.getActionMasked() == MotionEvent.ACTION_UP) {
+                session.lastUserTouchAtMs = System.currentTimeMillis();
+            }
+            return false;
+        });
         wv.setLongClickable(true);
         wv.setHapticFeedbackEnabled(true);
         wv.setOnLongClickListener(v -> {
@@ -1411,10 +1507,54 @@ public final class WorkKitSmartBrowser {
                 String target = request != null && request.getUrl() != null
                     ? request.getUrl().toString()
                     : "";
+                boolean isMainFrame = request == null || request.isForMainFrame();
                 boolean isRedirect = request != null && request.isRedirect();
                 boolean hasGesture = request != null && request.hasGesture();
-                if (isRedirect) {
+                long nowMs = System.currentTimeMillis();
+
+                // Subframe (iframe) redirects should not mutate the main tab's redirect hop counter
+                if (!isMainFrame) {
+                    if (embeddedAdShield && !isSiteExceptionActive(session.lastUrl)) {
+                        if (getBlockedIntentScheme(target) != null) {
+                            return true;
+                        }
+                        if (!"off".equals(redirectProtectionLevel) && isKnownAdRedirectorUrl(target)) {
+                            redirectBlockedCounter.incrementAndGet();
+                            JSObject ev = new JSObject();
+                            ev.put("url", target);
+                            ev.put("reason", "Redirect iframe ke domain iklan/redirector diblokir");
+                            ev.put("rule", "subframe-redirect-guard");
+                            ev.put("isPrivate", session.isPrivate);
+                            ev.put("suppressToast", true);
+                            emitSinkEvent("blocked_redirect", session.tabId, ev);
+                            return true;
+                        }
+                    }
+                    return false;
+                }
+
+                boolean fromSearchEngine = isSearchEngineUrl(session.lastUrl)
+                    || (session.lastNavFromSearchEngine && (nowMs - session.lastUserGestureAtMs < 8000L || nowMs - session.lastRedirectAtMs < 5000L));
+                boolean hasRecentTapOrGesture = hasGesture
+                    || (nowMs - session.lastUserGestureAtMs < 4000L)
+                    || (nowMs - session.lastUserTouchAtMs < 2500L)
+                    || (nowMs - lastTapLegitAnchorAtMs < 2500L);
+
+                if (hasGesture && !isRedirect) {
+                    // Explicit user tap starts a fresh navigation chain
+                    session.activeRedirectHops = 0;
+                    session.lastRedirectAtMs = 0L;
+                    session.lastUserGestureAtMs = nowMs;
+                    session.lastNavFromSearchEngine = isSearchEngineUrl(session.lastUrl) || isSearchEngineUrl(target);
+                } else if (isRedirect) {
+                    if (session.lastRedirectAtMs == 0L || (nowMs - session.lastRedirectAtMs) >= 4000L) {
+                        session.activeRedirectHops = 0;
+                    }
                     session.activeRedirectHops = Math.min(20, session.activeRedirectHops + 1);
+                    session.lastRedirectAtMs = nowMs;
+                    if (isSearchEngineUrl(session.lastUrl)) {
+                        session.lastNavFromSearchEngine = true;
+                    }
                     emitDiagLog("Cloudflare", "Redirect detected during navigation (hop #" + session.activeRedirectHops + ")", "info", session);
                 }
 
@@ -1444,8 +1584,8 @@ public final class WorkKitSmartBrowser {
                         return false;
                     }
                     if (!"off".equals(redirectProtectionLevel)) {
-                        String netClass = classifyNetworkRequest(target, session.lastUrl);
-                        if (!"ALLOW".equals(netClass) || target.toLowerCase(Locale.US).contains("/afu.php") || target.toLowerCase(Locale.US).contains("/apu.php")) {
+                        // Always block explicit known ad/tracker domains & redirector endpoints on main-frame navigation
+                        if (isKnownAdRedirectorUrl(target)) {
                             redirectBlockedCounter.incrementAndGet();
                             JSObject ev = new JSObject();
                             ev.put("url", target);
@@ -1458,15 +1598,23 @@ public final class WorkKitSmartBrowser {
                         boolean isCrossDomain = !getRegistrableDomain(session.lastUrl).isEmpty()
                             && !getRegistrableDomain(target).isEmpty()
                             && !getRegistrableDomain(session.lastUrl).equals(getRegistrableDomain(target));
-                        if (isRedirect && !hasGesture && isCrossDomain && (session.activeRedirectHops >= 2 || "strict".equals(redirectProtectionLevel))) {
-                            redirectBlockedCounter.incrementAndGet();
-                            JSObject ev = new JSObject();
-                            ev.put("url", target);
-                            ev.put("reason", "Auto-redirect lintas domain beruntun diblokir");
-                            ev.put("rule", "auto-redirect-chain");
-                            ev.put("isPrivate", session.isPrivate);
-                            emitSinkEvent("blocked_redirect", session.tabId, ev);
-                            return true;
+
+                        // Allow legitimate outbound redirects from search engines (e.g. google.com/url -> destination)
+                        // and user-initiated navigation chains (http->https, www->root, domain mirrors).
+                        if (isRedirect && !hasGesture && isCrossDomain) {
+                            int maxAllowedHops = fromSearchEngine
+                                ? 5
+                                : (hasRecentTapOrGesture ? 4 : ("strict".equals(redirectProtectionLevel) ? 1 : 2));
+                            if (session.activeRedirectHops > maxAllowedHops) {
+                                redirectBlockedCounter.incrementAndGet();
+                                JSObject ev = new JSObject();
+                                ev.put("url", target);
+                                ev.put("reason", "Auto-redirect lintas domain beruntun diblokir");
+                                ev.put("rule", "auto-redirect-chain");
+                                ev.put("isPrivate", session.isPrivate);
+                                emitSinkEvent("blocked_redirect", session.tabId, ev);
+                                return true;
+                            }
                         }
                     }
                 }
@@ -1488,6 +1636,7 @@ public final class WorkKitSmartBrowser {
                 String reqUrl = request != null && request.getUrl() != null
                     ? request.getUrl().toString()
                     : "";
+                boolean isMainFrame = request != null && request.isForMainFrame();
 
                 if (isCloudflareChallengeResource(reqUrl)) {
                     emitDiagLog("Cloudflare", "Challenge resource requested", "info", session);
@@ -1501,7 +1650,11 @@ public final class WorkKitSmartBrowser {
                     }
                 }
 
-                String decision = embeddedAdShield ? classifyNetworkRequest(reqUrl, session.lastUrl) : "ALLOW";
+                // Never replace main-frame HTML documents with 204 No Content in shouldInterceptRequest;
+                // main-frame ad/redirector blocking is handled cleanly in shouldOverrideUrlLoading.
+                String decision = (embeddedAdShield && !isMainFrame)
+                    ? classifyNetworkRequest(reqUrl, session.lastUrl)
+                    : "ALLOW";
                 if (!"ALLOW".equals(decision)) {
                     if ("BLOCK_TRACKER".equals(decision)) {
                         trackerBlockedCounter.incrementAndGet();
@@ -1594,13 +1747,14 @@ public final class WorkKitSmartBrowser {
                 if (startedUrl != null && !startedUrl.isEmpty()) {
                     long nowMs = System.currentTimeMillis();
                     String normStarted = normalizeUrlForComparison(startedUrl);
-                    if (nowMs - session.lastRedirectAtMs < 4000L && !normStarted.equals(session.lastRedirectNormalizedUrl)) {
-                        session.activeRedirectHops = Math.min(20, session.activeRedirectHops + 1);
-                    } else if (nowMs - session.lastRedirectAtMs >= 8000L) {
+                    // Only reset stale redirect hop counts here; real HTTP redirects are counted in shouldOverrideUrlLoading.
+                    if (isSearchEngineUrl(startedUrl)) {
+                        session.activeRedirectHops = 0;
+                        session.lastRedirectAtMs = 0L;
+                    } else if (session.lastRedirectAtMs > 0L && (nowMs - session.lastRedirectAtMs) >= 4000L) {
                         session.activeRedirectHops = 0;
                     }
                     session.lastRedirectNormalizedUrl = normStarted;
-                    session.lastRedirectAtMs = nowMs;
 
                     if (isCloudflareChallengePage(startedUrl)) {
                         session.cloudflareChallengeActive = true;
@@ -1680,6 +1834,7 @@ public final class WorkKitSmartBrowser {
 
                 // BUG 1 & BUG 3 FIX: Keep navigation history intact and flush session cookies cleanly.
                 if (finishedUrl != null && !finishedUrl.isEmpty()) {
+                    session.lastNavFromSearchEngine = isSearchEngineUrl(finishedUrl);
                     if (session.isPrivate || embeddedPrivacyMode) {
                         recordPrivateCookieDomainIfPresent(activity.getApplicationContext(), finishedUrl);
                     } else {
@@ -2122,6 +2277,10 @@ public final class WorkKitSmartBrowser {
             }
             session.hasHadMediaPlay = isYouTubeHost(target);
             session.wantedPlaying = false;
+            session.activeRedirectHops = 0;
+            session.lastRedirectAtMs = 0L;
+            session.lastUserGestureAtMs = System.currentTimeMillis();
+            session.lastNavFromSearchEngine = isSearchEngineUrl(target);
             session.lastUrl = target;
             session.webView.loadUrl(target);
         });

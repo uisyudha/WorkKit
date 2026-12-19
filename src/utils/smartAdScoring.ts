@@ -292,6 +292,38 @@ export function isProtectedAuthOrPaymentFlow(rawUrl: string): boolean {
   }
 }
 
+function isSearchEngineUrl(rawUrl: string): boolean {
+  if (!rawUrl) return false;
+  try {
+    const u = new URL(rawUrl);
+    const h = u.hostname.toLowerCase().replace(/^www\./, '');
+    if (h === 'google.com' || h.startsWith('google.') || h.includes('.google.')) {
+      return (
+        !h.startsWith('adservice.') &&
+        !h.startsWith('pagead') &&
+        !h.startsWith('googlesyndication') &&
+        !h.startsWith('googletagmanager') &&
+        !h.startsWith('googleadservices')
+      );
+    }
+    return (
+      h === 'bing.com' ||
+      h.endsWith('.bing.com') ||
+      h === 'duckduckgo.com' ||
+      h.endsWith('.duckduckgo.com') ||
+      h === 'search.yahoo.com' ||
+      h.endsWith('.search.yahoo.com') ||
+      h === 'yandex.com' ||
+      h === 'yandex.ru' ||
+      h === 'ecosia.org' ||
+      h === 'startpage.com' ||
+      h === 'search.brave.com'
+    );
+  } catch {
+    return false;
+  }
+}
+
 export class RedirectGuard {
   private readonly contextByTab = new Map<string, RedirectContextRecord>();
 
@@ -310,7 +342,7 @@ export class RedirectGuard {
   evaluateRedirect(input: RedirectEvaluationInput): RedirectEvaluationResult {
     const now = input.nowMs ?? Date.now();
     const prev = this.contextByTab.get(input.tabId);
-    const sameBurstWindow = prev && now - prev.timestamp <= 5000;
+    const sameBurstWindow = prev && now - prev.timestamp <= 4000;
     const redirectCount = sameBurstWindow ? prev.redirectCount + 1 : 1;
 
     const context: RedirectContextRecord = {
@@ -358,13 +390,24 @@ export class RedirectGuard {
 
     // Always block redirects directly into known ad/tracker networks or AdSpyglass redirector endpoints
     if (
-      isAdOrTrackerUrl(input.destinationUrl, true) ||
-      AD_REDIRECTOR_PATH_PATTERNS.some((re) => re.test(input.destinationUrl))
+      !isSearchEngineUrl(input.destinationUrl) &&
+      (isAdOrTrackerUrl(input.destinationUrl, true) ||
+        AD_REDIRECTOR_PATH_PATTERNS.some((re) => re.test(input.destinationUrl)))
     ) {
       return {
         blocked: true,
         reason: 'Redirect targets a known advertising or redirector endpoint.',
         rule: 'ad-redirector-blocked',
+        context,
+      };
+    }
+
+    // Allow legitimate non-ad outbound redirects originating from search engines (e.g. google.com/url)
+    if (isSearchEngineUrl(input.previousUrl) && redirectCount <= 5) {
+      return {
+        blocked: false,
+        reason: 'Search engine outbound redirect preserved.',
+        rule: 'search-engine-outbound-allowed',
         context,
       };
     }
@@ -382,7 +425,7 @@ export class RedirectGuard {
       };
     }
 
-    if (isCrossDomain && !input.userGesture && redirectCount >= 2) {
+    if (isCrossDomain && !input.userGesture && redirectCount >= 3) {
       return {
         blocked: true,
         reason: 'Rapid automatic cross-domain redirect chain blocked.',

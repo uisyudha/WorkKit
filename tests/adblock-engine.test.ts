@@ -396,6 +396,48 @@ test('Scenario 15: Private Mode keeps AdBlock active & masks private URLs and to
   assert.ok(!normalEntry.redactedUrl.includes('supersecret999'));
 });
 
+// 16. Search engine outbound redirects (e.g. Google Search -> destination) preserved; ad targets still blocked
+test('Scenario 16: Search engine outbound redirect to normal site allowed while ad redirector blocked', () => {
+  const guard = new RedirectGuard();
+  const googleHop1 = guard.evaluateRedirect({
+    tabId: 'tab_search',
+    previousUrl: 'https://www.google.com/search?q=otakudesu',
+    destinationUrl: 'https://www.google.com/url?sa=t&source=web&url=https://otakudesu.blog/',
+    initiator: 'http-auto',
+    userGesture: false,
+    level: 'balanced',
+    perSiteExceptions: [],
+    nowMs: 1000,
+  });
+  assert.equal(googleHop1.blocked, false);
+
+  const googleHop2 = guard.evaluateRedirect({
+    tabId: 'tab_search',
+    previousUrl: 'https://www.google.com/url?sa=t&source=web&url=https://otakudesu.blog/',
+    destinationUrl: 'https://otakudesu.blog/',
+    initiator: 'http-auto',
+    userGesture: false,
+    level: 'balanced',
+    perSiteExceptions: [],
+    nowMs: 1300,
+  });
+  assert.equal(googleHop2.blocked, false);
+  assert.equal(googleHop2.rule, 'search-engine-outbound-allowed');
+
+  const googleToAd = guard.evaluateRedirect({
+    tabId: 'tab_search',
+    previousUrl: 'https://www.google.com/url?sa=t&source=web',
+    destinationUrl: 'https://popads.net/afu.php?zoneid=42',
+    initiator: 'http-auto',
+    userGesture: false,
+    level: 'balanced',
+    perSiteExceptions: [],
+    nowMs: 1600,
+  });
+  assert.equal(googleToAd.blocked, true);
+  assert.equal(googleToAd.rule, 'ad-redirector-blocked');
+});
+
 async function run() {
   let passed = 0;
   for (const t of tests) {

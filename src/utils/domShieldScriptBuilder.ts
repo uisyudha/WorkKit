@@ -431,7 +431,8 @@ export function buildUnifiedDomShieldScript(config: Partial<DomShieldScriptConfi
           var abs = new URL(target, location.href).toString();
           var targetHost = new URL(abs).hostname.toLowerCase();
           var curHost = getPageHost();
-          if (isAdSignatureUrl(abs) || (curHost && targetHost !== curHost && !targetHost.endsWith('.' + curHost))) {
+          var isSearchHost = /(^|\.)(google\.[a-z.]+|bing\.com|duckduckgo\.com|search\.yahoo\.com|yandex\.(com|ru)|startpage\.com|search\.brave\.com)$/i.test(curHost);
+          if (isAdSignatureUrl(abs) || (!isSearchHost && curHost && targetHost !== curHost && !targetHost.endsWith('.' + curHost))) {
             m.remove();
             emitEvent('WB_BLOCKED_REDIRECT', { url: abs, reason: 'Blocked deceptive meta-refresh redirect' });
           }
