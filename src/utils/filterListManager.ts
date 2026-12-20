@@ -15,7 +15,7 @@ import { isCloudflareChallengeResource } from './adShield';
 const FILTER_META_STORAGE_KEY = 'workkit_adblock_filter_meta_v1';
 const FILTER_IDB_NAME = 'workkit_adblock_db_v1';
 const FILTER_IDB_STORE = 'filter_lists';
-const MAX_FILTER_LIST_BYTES = 10 * 1024 * 1024; // 10 MB safety ceiling
+const MAX_FILTER_LIST_BYTES = 32 * 1024 * 1024; // 32 MB safety ceiling (AdGuard Tracking Protection is ~18-20 MB)
 const AUTO_UPDATE_COOLDOWN_MS = 12 * 60 * 60 * 1000; // 12h cooldown
 
 export interface ExtractedNativeRulePack {
@@ -169,9 +169,13 @@ export function validateDownloadedFilterText(rawText: string): {
   if (!rawText || typeof rawText !== 'string') {
     return { valid: false, reason: 'Filter response is empty', ruleCount: 0, version: '' };
   }
-  const byteLength = new TextEncoder().encode(rawText).byteLength;
+  const byteLength =
+    rawText.length > MAX_FILTER_LIST_BYTES
+      ? rawText.length
+      : new TextEncoder().encode(rawText).byteLength;
   if (byteLength > MAX_FILTER_LIST_BYTES) {
-    return { valid: false, reason: 'Filter payload exceeds 10 MB limit', ruleCount: 0, version: '' };
+    const limitMb = Math.round(MAX_FILTER_LIST_BYTES / (1024 * 1024));
+    return { valid: false, reason: `Filter payload exceeds ${limitMb} MB limit`, ruleCount: 0, version: '' };
   }
 
   const head = rawText.slice(0, 600).trim().toLowerCase();
