@@ -2,6 +2,17 @@
 
 All notable changes to **WorkKit / WorkBench** are documented in this file.
 
+## [1.2.3] - 2026-12-21
+
+### Changed
+- **Eliminasi Navigasi Bawah Ganda pada Smart Browser (`SmartBrowserView`, `WorkKitSmartBrowser`, `WorkKitNativePlugin`, `nativeBridge`, `DESIGN.md`, `PRD.md`)**:
+  - Menghapus bilah navigasi bawah permanen browser (`Back, Forward, Video Sniffer, History, Home`) sehingga situs dengan navigasi bawah sendiri (seperti **YouTube Mobile**: *Home, Shorts, Subscriptions, You*) tampil penuh hingga tepi bawah tanpa bertumpuk, tanpa injeksi CSS/JS ke situs, dan tetap menghormati *safe-area* navigasi sistem Android (`h-dvh` + `pb-safe`).
+  - Memindahkan seluruh kontrol utama ke **Top Browser Toolbar (`[Back] [Address Bar] [Tabs] [Menu]`)**: tombol Back browser (kembali ke WorkBench bila riwayat kosong), indikator keamanan HTTPS/HTTP/Privasi, tombol **Stop/Refresh** terhubung ke `WorkKitNativePlugin.embeddedBrowserStop` (`WebView.stopLoading()`), titik indikator media terdeteksi pada menu `⋮`, badge jumlah media pada aksi cepat **Video Sniffer/Unduh**, serta pintasan **Beranda WorkBench** di menu overflow.
+
+### Fixed
+- **Perbaikan Redirect Mesin Pencari (`WorkKitSmartBrowser`, `smartAdScoring`, `domShieldScriptBuilder`, `tests/adblock-engine.test.ts`)**: Mencegah `RedirectGuard` memblokir klik hasil pencarian Google (misalnya `google.com/url` -> `otakudesu.blog`) sebagai *auto-redirect* lintas domain beruntun, memisahkan hitungan redirect dari `onPageStarted`/subframe, dan mencegah `shouldInterceptRequest` mengembalikan respons `204` pada dokumen *main frame*.
+- **Batas Ukuran Daftar Filter (`filterListManager`)**: Menaikkan batas validasi payload filter dari **10 MB** menjadi **32 MB** agar pembaruan **AdGuard Tracking Protection** (~18,2 MB / ~547 ribu aturan) berjalan tanpa gagal.
+
 ## [1.2.2] - 2026-12-18
 
 ### Added

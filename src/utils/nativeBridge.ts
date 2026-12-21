@@ -257,6 +257,7 @@ export interface WorkKitNativePlugin {
     canGoForward?: boolean;
   }>;
   embeddedBrowserReload(options?: { tabId?: string }): Promise<{ ok: boolean }>;
+  embeddedBrowserStop?(options?: { tabId?: string }): Promise<{ ok: boolean }>;
   setEmbeddedBrowserVisible(options: {
     visible: boolean;
     x?: number;

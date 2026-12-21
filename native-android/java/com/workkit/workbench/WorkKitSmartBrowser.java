@@ -2506,6 +2506,24 @@ public final class WorkKitSmartBrowser {
         });
     }
 
+    public static void stopEmbedded(String tabId) {
+        mainHandler.post(() -> {
+            TabSession session = getSessionById(tabId);
+            if (session != null && session.webView != null) {
+                session.webView.stopLoading();
+                session.isLoading = false;
+                session.lastProgress = 100;
+                JSObject ev = new JSObject();
+                ev.put("progress", 100);
+                ev.put("url", session.webView.getUrl() != null ? session.webView.getUrl() : session.lastUrl);
+                ev.put("canGoBack", session.webView.canGoBack());
+                ev.put("canGoForward", session.webView.canGoForward());
+                ev.put("isPrivate", session.isPrivate);
+                emitSinkEvent("page_progress", session.tabId, ev);
+            }
+        });
+    }
+
     public static void setEmbeddedVisible(
         final boolean visible,
         final float cssX,

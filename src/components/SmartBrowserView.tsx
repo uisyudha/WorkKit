@@ -2258,6 +2258,13 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
     navigateTo(activeTab?.url || addressInput, false);
   };
 
+  const handleStopLoading = () => {
+    if (nativeAvailable && nativeAttachedRef.current) {
+      void WorkKitNative.embeddedBrowserStop?.({ tabId: activeTab?.id });
+    }
+    finishProgressBar();
+  };
+
   const refreshCookieSummary = useCallback(async () => {
     setCookieSummary((prev) => ({ ...prev, loading: true }));
     if (nativeAvailable) {
@@ -2967,8 +2974,14 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
     return groups;
   }, [filteredHistoryEntries]);
 
+  const isPageLoading = progressVisible && loadProgress < 100;
+  const activeUrlLower = (activeTab?.url || '').toLowerCase();
+  const isCurrentHttps = activeUrlLower.startsWith('https://');
+  const isCurrentInsecureHttp = activeUrlLower.startsWith('http://');
+  const detectedMediaCount = activeTab?.detectedMedia.length ?? 0;
+
   return (
-    <div className="min-h-screen max-w-[460px] md:max-w-[920px] xl:max-w-[1160px] mx-auto flex flex-col bg-light-surface dark:bg-dark-surface sm:border-x sm:border-light-outline-variant/60 dark:sm:border-dark-outline-variant/60 transition-colors duration-200 relative">
+    <div className="h-dvh overflow-hidden max-w-[460px] md:max-w-[920px] xl:max-w-[1160px] mx-auto flex flex-col bg-light-surface dark:bg-dark-surface sm:border-x sm:border-light-outline-variant/60 dark:sm:border-dark-outline-variant/60 transition-colors duration-200 relative">
       {!isInOsPip && (
         <header
           className={`sticky top-0 z-20 pt-safe backdrop-blur-md border-b shrink-0 relative transition-colors ${
@@ -2978,11 +2991,17 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
           }`}
         >
           <div className="h-[54px] px-2 sm:px-4 flex items-center gap-1">
-            {/* Back to WorkBench */}
+            {/* Browser Back (falls back to WorkBench Home when tab history is empty) */}
             <button
               type="button"
-              onClick={onBack}
-              aria-label="Kembali ke WorkBench"
+              onClick={() => {
+                if (canBack) {
+                  handleGoBackHistory();
+                } else {
+                  onBack();
+                }
+              }}
+              aria-label={canBack ? 'Halaman sebelumnya' : 'Kembali ke WorkBench'}
               className={`inline-flex items-center justify-center w-10 h-10 rounded-full active:scale-95 transition-all duration-150 shrink-0 ${
                 privacyMode
                   ? 'text-zinc-200 hover:bg-zinc-800'
@@ -3008,7 +3027,7 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
                   : 'bg-light-surface-container dark:bg-dark-surface-container text-light-on-surface dark:text-dark-on-surface focus-within:ring-1 focus-within:ring-light-primary/60 dark:focus-within:ring-dark-primary/60'
               }`}
             >
-              {/* Left Site Info / Shield / Privacy Button */}
+              {/* Left Site Security / Shield / Privacy Button */}
               <button
                 type="button"
                 id="shield-sheet-btn"
@@ -3018,13 +3037,23 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
                 }}
                 aria-haspopup="dialog"
                 aria-expanded={shieldSheetOpen}
-                aria-label="Keamanan situs & perisai iklan"
+                aria-label={
+                  privacyMode
+                    ? 'Mode Privasi & perisai iklan'
+                    : isCurrentInsecureHttp
+                      ? 'Koneksi HTTP tidak terenkripsi · Info situs'
+                      : isCurrentHttps
+                        ? 'Koneksi HTTPS aman · Info situs & perisai'
+                        : 'Keamanan situs & perisai iklan'
+                }
                 className={`inline-flex items-center justify-center gap-1 h-8 px-2 rounded-full transition-colors shrink-0 ${
                   privacyMode
                     ? 'text-violet-300 hover:bg-zinc-700'
-                    : adShieldEnabled
-                      ? 'text-light-success dark:text-dark-success hover:bg-light-surface-container-low dark:hover:bg-dark-surface-container-low'
-                      : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container-low dark:hover:bg-dark-surface-container-low'
+                    : isCurrentInsecureHttp
+                      ? 'text-amber-600 dark:text-amber-400 hover:bg-light-surface-container-low dark:hover:bg-dark-surface-container-low'
+                      : adShieldEnabled
+                        ? 'text-light-success dark:text-dark-success hover:bg-light-surface-container-low dark:hover:bg-dark-surface-container-low'
+                        : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container-low dark:hover:bg-dark-surface-container-low'
                 }`}
               >
                 <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
@@ -3032,9 +3061,11 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
                     ? 'visibility_off'
                     : activeTab?.isYoutube
                       ? 'smart_display'
-                      : adShieldEnabled
-                        ? 'lock'
-                        : 'shield_locked'}
+                      : isCurrentInsecureHttp
+                        ? 'lock_open'
+                        : isCurrentHttps
+                          ? 'lock'
+                          : 'shield_locked'}
                 </span>
                 {adShieldEnabled && totalBlocked > 0 && (
                   <span className="font-label text-[11px] font-semibold tabular-nums">
@@ -3046,6 +3077,8 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
               <input
                 ref={urlInputRef}
                 type="text"
+                inputMode="url"
+                enterKeyHint="go"
                 aria-label="Telusuri atau ketik URL"
                 placeholder="Telusuri atau ketik URL"
                 value={addressInput}
@@ -3060,8 +3093,8 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
 
               <button
                 type="button"
-                onClick={handleRefresh}
-                aria-label="Muat ulang halaman"
+                onClick={isPageLoading ? handleStopLoading : handleRefresh}
+                aria-label={isPageLoading ? 'Hentikan pemuatan halaman' : 'Muat ulang halaman'}
                 className={`inline-flex items-center justify-center w-8 h-8 rounded-full transition-colors shrink-0 ${
                   privacyMode
                     ? 'text-zinc-300 hover:bg-zinc-700'
@@ -3069,7 +3102,7 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
                 }`}
               >
                 <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-                  refresh
+                  {isPageLoading ? 'close' : 'refresh'}
                 </span>
               </button>
             </form>
@@ -3107,8 +3140,12 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
                 onClick={() => setMenuOpen((prev) => !prev)}
                 aria-haspopup="menu"
                 aria-expanded={menuOpen}
-                aria-label="Opsi lainnya"
-                className={`inline-flex items-center justify-center w-10 h-10 rounded-full active:scale-95 transition-all duration-150 ${
+                aria-label={
+                  detectedMediaCount > 0
+                    ? `Opsi lainnya (${detectedMediaCount} media terdeteksi)`
+                    : 'Opsi lainnya'
+                }
+                className={`relative inline-flex items-center justify-center w-10 h-10 rounded-full active:scale-95 transition-all duration-150 ${
                   privacyMode
                     ? 'text-zinc-100 hover:bg-zinc-800'
                     : 'text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container'
@@ -3117,6 +3154,12 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
                 <span className="material-symbols-outlined text-[21px]" aria-hidden="true">
                   more_vert
                 </span>
+                {detectedMediaCount > 0 && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute top-2 right-2 w-2 h-2 rounded-full bg-light-primary dark:bg-dark-primary ring-2 ring-light-surface dark:ring-dark-surface"
+                  />
+                )}
               </button>
 
               {menuOpen && (
@@ -3154,16 +3197,33 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
                       type="button"
                       onClick={() => {
                         setMenuOpen(false);
-                        if (activeTab && activeTab.detectedMedia.length > 0) {
+                        if (detectedMediaCount > 0) {
                           handleOpenDownloadModal();
                         } else {
                           showToast('Video Sniffer aktif · Belum ada stream terdeteksi');
                         }
                       }}
-                      aria-label="Unduh media terdeteksi"
-                      className="h-12 inline-flex items-center justify-center text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition-colors"
+                      aria-label={
+                        detectedMediaCount > 0
+                          ? `Unduh media terdeteksi (${detectedMediaCount})`
+                          : 'Video Sniffer'
+                      }
+                      className="relative h-12 inline-flex items-center justify-center text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition-colors"
                     >
-                      <span className="material-symbols-outlined text-[20px]">download</span>
+                      <span
+                        className={`material-symbols-outlined text-[20px] ${
+                          detectedMediaCount > 0
+                            ? 'text-light-primary dark:text-dark-primary'
+                            : ''
+                        }`}
+                      >
+                        download
+                      </span>
+                      {detectedMediaCount > 0 && (
+                        <span className="absolute top-2 right-2 min-w-[15px] h-[15px] px-1 rounded-full bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-[9px] leading-[15px] tabular-nums">
+                          {detectedMediaCount}
+                        </span>
+                      )}
                     </button>
                     <button
                       type="button"
@@ -3180,12 +3240,18 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
                       type="button"
                       onClick={() => {
                         setMenuOpen(false);
-                        handleRefresh();
+                        if (isPageLoading) {
+                          handleStopLoading();
+                        } else {
+                          handleRefresh();
+                        }
                       }}
-                      aria-label="Muat ulang"
+                      aria-label={isPageLoading ? 'Hentikan pemuatan' : 'Muat ulang'}
                       className="h-12 inline-flex items-center justify-center text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition-colors"
                     >
-                      <span className="material-symbols-outlined text-[20px]">refresh</span>
+                      <span className="material-symbols-outlined text-[20px]">
+                        {isPageLoading ? 'close' : 'refresh'}
+                      </span>
                     </button>
                   </div>
 
@@ -3376,6 +3442,23 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
                         </span>
                       </button>
                     )}
+
+                    <div className="my-1 border-t border-light-outline-variant/60 dark:border-dark-outline-variant/60" />
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        onBack();
+                      }}
+                      className="w-full min-h-[46px] px-4 flex items-center gap-3.5 text-left text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition-colors"
+                    >
+                      <span className="material-symbols-outlined text-[20px] text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0" aria-hidden="true">
+                        home
+                      </span>
+                      <span className="font-body text-[15px]">Beranda WorkBench</span>
+                    </button>
                   </div>
                 </div>
               )}
@@ -3407,8 +3490,12 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
         </header>
       )}
 
-      {/* Maximized Browser Viewport */}
-      <main className="flex-1 flex flex-col relative min-h-[380px] bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest">
+      {/* Full-Screen Browser Viewport (respects bottom system navigation / gesture insets) */}
+      <main
+        className={`flex-1 min-h-0 flex flex-col relative pb-safe bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest ${
+          nativeAvailable ? 'overflow-hidden' : 'overflow-y-auto'
+        }`}
+      >
         {/* Privacy Mode Active Indicator Strip */}
         {!isInOsPip && privacyMode && (
           <div className="px-4 py-1.5 bg-zinc-900 border-b border-zinc-800 text-zinc-200 flex items-center justify-between gap-2 shrink-0">
@@ -3488,7 +3575,7 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
         {nativeAvailable ? (
           <div
             ref={viewportRef}
-            className="flex-1 w-full min-h-[380px] bg-white dark:bg-dark-surface-container-lowest flex items-center justify-center relative"
+            className="flex-1 w-full min-h-0 bg-white dark:bg-dark-surface-container-lowest flex items-center justify-center relative"
           >
             {!tabsOpen &&
               !downloadModalOpen &&
@@ -3685,98 +3772,12 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
 
       </main>
 
-      {/* Slim Bottom Browser Bar (Back, Forward, Video Sniffer, History, Home) */}
-      {!isInOsPip && (
-        <nav
-          aria-label="Kontrol peramban"
-          className={`sticky bottom-0 z-20 pb-safe backdrop-blur-md border-t px-3 py-1 transition-colors ${
-            privacyMode
-              ? 'bg-zinc-900/95 border-zinc-800 text-zinc-100'
-              : 'bg-light-surface/95 dark:bg-dark-surface/95 border-light-outline-variant/80 dark:border-dark-outline-variant/80'
-          }`}
-        >
-          <div className="grid grid-cols-5 gap-1 items-center">
-            <button
-              type="button"
-              onClick={handleGoBackHistory}
-              disabled={!canBack}
-              aria-label="Halaman sebelumnya"
-              className="min-h-[44px] inline-flex items-center justify-center rounded-full text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container disabled:opacity-35 disabled:cursor-not-allowed transition-colors"
-            >
-              <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
-                arrow_back
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={handleGoForwardHistory}
-              disabled={!canForward}
-              aria-label="Halaman berikutnya"
-              className="min-h-[44px] inline-flex items-center justify-center rounded-full text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container disabled:opacity-35 disabled:cursor-not-allowed transition-colors"
-            >
-              <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
-                arrow_forward
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                if (activeTab && activeTab.detectedMedia.length > 0) {
-                  handleOpenDownloadModal();
-                } else {
-                  showToast('Video Sniffer aktif · Belum ada stream terdeteksi di halaman ini');
-                }
-              }}
-              aria-label={
-                activeTab && activeTab.detectedMedia.length > 0
-                  ? `Video Sniffer (${activeTab.detectedMedia.length} media terdeteksi)`
-                  : 'Video Sniffer'
-              }
-              className="min-h-[44px] inline-flex items-center justify-center rounded-full text-light-primary dark:text-dark-primary hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition-colors relative"
-            >
-              <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
-                video_library
-              </span>
-              {activeTab && activeTab.detectedMedia.length > 0 && (
-                <span className="absolute top-1.5 right-3 min-w-[16px] h-4 px-1 rounded-full bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-[10px] leading-4 tabular-nums">
-                  {activeTab.detectedMedia.length}
-                </span>
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => handleOpenHistorySheet('history')}
-              aria-label="Buka riwayat penjelajahan"
-              className="min-h-[44px] inline-flex items-center justify-center rounded-full text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition-colors"
-            >
-              <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
-                history
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={onBack}
-              aria-label="Beranda WorkBench"
-              className="min-h-[44px] inline-flex items-center justify-center rounded-full text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition-colors"
-            >
-              <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
-                home
-              </span>
-            </button>
-          </div>
-        </nav>
-      )}
-
       {/* Lightweight Blocked Intent / Action Toast */}
       {toastMsg && !isInOsPip && (
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-[calc(4.25rem+env(safe-area-inset-bottom,0px))] left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 font-body text-body-sm shadow-xl flex items-center gap-2 whitespace-nowrap max-w-[92vw]"
+          className="fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom,0px))] left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 font-body text-body-sm shadow-xl flex items-center gap-2 whitespace-nowrap max-w-[92vw]"
         >
           <span className="material-symbols-outlined text-[16px] text-amber-400 dark:text-amber-600 shrink-0">
             shield

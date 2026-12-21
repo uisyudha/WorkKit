@@ -1430,6 +1430,15 @@ public class WorkKitNativePlugin extends Plugin {
     }
 
     @PluginMethod
+    public void embeddedBrowserStop(PluginCall call) {
+        String tabId = call.getString("tabId", "");
+        WorkKitSmartBrowser.stopEmbedded(tabId);
+        JSObject ret = new JSObject();
+        ret.put("ok", true);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
     public void setEmbeddedBrowserVisible(PluginCall call) {
         boolean visible = !Boolean.FALSE.equals(call.getBoolean("visible", true));
         float x = call.getFloat("x", 0f);
