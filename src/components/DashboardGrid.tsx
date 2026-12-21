@@ -11,6 +11,7 @@ import {
 } from '../types';
 import { formatBytes } from '../utils/media';
 import { formatEta } from '../utils/downloadEngine';
+import { BrowserHomeView } from './BrowserHomeView';
 
 interface DashboardGridProps {
   activeTab: HomeTab;
@@ -39,6 +40,14 @@ interface DashboardGridProps {
   onClearQueue: () => void;
   logs: AppLogEntry[];
   onClearLogs: () => void;
+  adShieldEnabled?: boolean;
+  onToggleAdShield?: () => void;
+  hasBrowserSession?: boolean;
+  lastBrowserTitle?: string;
+  lastBrowserUrl?: string;
+  onSubmitBrowserUrl?: (rawInput: string) => void;
+  onRefreshBrowser?: () => void;
+  onOpenActiveBrowser?: () => void;
 }
 
 interface ToolCardDef {
@@ -53,7 +62,7 @@ interface ToolCardDef {
   iconTinted?: boolean;
 }
 
-const TOOLS: ToolCardDef[] = [
+export const WORKBENCH_MODULES: ToolCardDef[] = [
   {
     id: 'smart-browser',
     category: 'media',
@@ -131,6 +140,8 @@ const TOOLS: ToolCardDef[] = [
   },
 ];
 
+const TOOLS = WORKBENCH_MODULES;
+
 type CategoryFilter = 'all' | 'media' | 'api';
 type LogLevelFilter = 'all' | AppLogEntry['level'];
 
@@ -161,6 +172,14 @@ export const DashboardGrid: React.FC<DashboardGridProps> = ({
   onClearQueue,
   logs,
   onClearLogs,
+  adShieldEnabled = true,
+  onToggleAdShield,
+  hasBrowserSession = false,
+  lastBrowserTitle,
+  lastBrowserUrl,
+  onSubmitBrowserUrl,
+  onRefreshBrowser,
+  onOpenActiveBrowser,
 }) => {
   const [moduleSearch, setModuleSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>('all');
@@ -231,6 +250,15 @@ export const DashboardGrid: React.FC<DashboardGridProps> = ({
       return haystack.includes(normalizedQuery);
     });
   }, [categoryFilter, normalizedQuery]);
+
+  const mediaModuleCount = useMemo(
+    () => TOOLS.filter((t) => t.category === 'media').length,
+    []
+  );
+  const apiModuleCount = useMemo(
+    () => TOOLS.filter((t) => t.category === 'api').length,
+    []
+  );
 
   const mediaTools = useMemo(
     () => filteredTools.filter((t) => t.category === 'media'),
@@ -379,16 +407,16 @@ export const DashboardGrid: React.FC<DashboardGridProps> = ({
 
   return (
     <div className="min-h-screen w-full max-w-[480px] sm:max-w-2xl lg:max-w-5xl mx-auto flex flex-col bg-light-surface dark:bg-dark-surface sm:border-x sm:border-light-outline-variant/70 dark:sm:border-dark-outline-variant/70 transition-colors duration-200">
-      {/* Top App Bar — Slim 48px dengan safe-area top */}
-      <header className="sticky top-0 z-20 pt-safe bg-light-surface-container-low/95 dark:bg-dark-surface-container-low/95 backdrop-blur-md border-b border-light-outline-variant dark:border-dark-outline-variant shrink-0">
-        <div className="h-12 px-4 sm:px-5 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
-            <div className="w-8 h-8 rounded-md bg-light-primary-container dark:bg-dark-primary-container border border-light-outline-variant dark:border-dark-outline-variant flex items-center justify-center text-light-primary dark:text-dark-primary shrink-0">
-              <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+      {/* Top App Bar — Material 3 compact header dengan status readiness & safe-area top */}
+      <header className="sticky top-0 z-20 pt-safe bg-light-surface/95 dark:bg-dark-surface/95 backdrop-blur-md border-b border-light-outline-variant/60 dark:border-dark-outline-variant/60 shrink-0">
+        <div className="h-[58px] px-4 sm:px-5 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-9 h-9 rounded-[11px] bg-light-primary-container dark:bg-dark-primary-container border border-light-primary/15 dark:border-dark-primary/20 flex items-center justify-center text-light-primary dark:text-dark-primary shrink-0">
+              <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
                 terminal
               </span>
             </div>
-            <h1 className="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface whitespace-nowrap shrink-0">
+            <h1 className="font-headline text-[20px] leading-tight font-bold tracking-tight text-light-on-surface dark:text-dark-on-surface whitespace-nowrap shrink-0">
               WorkBench
             </h1>
           </div>
@@ -396,11 +424,34 @@ export const DashboardGrid: React.FC<DashboardGridProps> = ({
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
+              onClick={() => onChangeTab(workspaceHasIssue ? 'logs' : workspaceRunning ? 'queue' : 'tools')}
+              role="status"
+              aria-label={`Status WorkBench: ${workspaceHasIssue ? 'Periksa' : workspaceRunning ? 'Aktif' : 'Siap'}`}
+              className={`min-h-[32px] px-2.5 rounded-full inline-flex items-center gap-1.5 font-label text-[12px] font-semibold border transition-colors whitespace-nowrap shrink-0 ${
+                workspaceHasIssue
+                  ? 'bg-light-error-container dark:bg-dark-error-container border-light-error/30 text-light-on-error-container dark:text-dark-on-error-container'
+                  : workspaceRunning
+                    ? 'bg-light-warning-container dark:bg-dark-warning-container border-light-warning/30 text-light-on-warning-container dark:text-dark-on-warning-container'
+                    : 'bg-light-success-container dark:bg-dark-success-container border-light-success/30 text-light-on-success-container dark:text-dark-on-success-container'
+              }`}
+            >
+              <span
+                className="material-symbols-outlined text-[15px]"
+                style={{ fontVariationSettings: "'FILL' 1" }}
+                aria-hidden="true"
+              >
+                {workspaceHasIssue ? 'warning' : workspaceRunning ? 'sync' : 'verified_user'}
+              </span>
+              <span>{workspaceHasIssue ? 'Periksa' : workspaceRunning ? 'Aktif' : 'Siap'}</span>
+            </button>
+
+            <button
+              type="button"
               onClick={onToggleTheme}
               aria-label={isDark ? 'Aktifkan mode terang' : 'Aktifkan mode gelap'}
-              className="inline-flex items-center justify-center w-9 h-9 rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface hover:border-light-primary dark:hover:border-dark-primary active:scale-95 transition-all duration-150 shrink-0"
+              className="inline-flex items-center justify-center w-10 h-10 rounded-full text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container active:scale-95 transition-all duration-150 shrink-0"
             >
-              <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+              <span className="material-symbols-outlined text-[21px]" aria-hidden="true">
                 {isDark ? 'light_mode' : 'dark_mode'}
               </span>
             </button>
@@ -408,9 +459,9 @@ export const DashboardGrid: React.FC<DashboardGridProps> = ({
               type="button"
               onClick={onOpenSettings}
               aria-label="Pengaturan WorkBench"
-              className="inline-flex items-center justify-center w-9 h-9 rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface hover:border-light-primary dark:hover:border-dark-primary active:scale-95 transition-all duration-150 shrink-0"
+              className="inline-flex items-center justify-center w-10 h-10 rounded-full text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container active:scale-95 transition-all duration-150 shrink-0"
             >
-              <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+              <span className="material-symbols-outlined text-[21px]" aria-hidden="true">
                 settings
               </span>
             </button>
@@ -419,7 +470,36 @@ export const DashboardGrid: React.FC<DashboardGridProps> = ({
       </header>
 
       {/* Main Content */}
-      <main className="flex-1 px-4 sm:px-5 pt-4 pb-8 flex flex-col gap-5">
+      <main className="flex-1 px-4 sm:px-5 pt-4 pb-6 flex flex-col gap-5">
+        {activeTab === 'browser' && (
+          <BrowserHomeView
+            adShieldEnabled={adShieldEnabled}
+            onToggleAdShield={() => onToggleAdShield?.()}
+            hasBrowserSession={hasBrowserSession}
+            lastBrowserTitle={lastBrowserTitle}
+            lastBrowserUrl={lastBrowserUrl}
+            runningQueueCount={runningQueueCount}
+            logsCount={logs.length}
+            errorLogCount={errorLogCount}
+            totalModulesCount={TOOLS.length}
+            workspaceHasIssue={workspaceHasIssue}
+            workspaceRunning={workspaceRunning}
+            onSubmitBrowserUrl={(raw) =>
+              onSubmitBrowserUrl ? onSubmitBrowserUrl(raw) : onSelectTool('smart-browser')
+            }
+            onRefreshBrowser={() => {
+              if (onRefreshBrowser) onRefreshBrowser();
+            }}
+            onOpenActiveBrowser={() =>
+              onOpenActiveBrowser ? onOpenActiveBrowser() : onSelectTool('smart-browser')
+            }
+            onOpenTools={() => onChangeTab('tools')}
+            onOpenQueue={() => onChangeTab('queue')}
+            onOpenLogs={() => onChangeTab('logs')}
+            onSelectTool={onSelectTool}
+          />
+        )}
+
         {activeTab === 'tools' && (
           <>
             {/* Panel Ringkasan Workspace (Berbasis data aktual aplikasi) */}
@@ -548,8 +628,8 @@ export const DashboardGrid: React.FC<DashboardGridProps> = ({
                 {(
                   [
                     { id: 'all', label: `Semua (${TOOLS.length})` },
-                    { id: 'media', label: 'Media & Utilitas (4)' },
-                    { id: 'api', label: 'API & Transfer (2)' },
+                    { id: 'media', label: `Media & Utilitas (${mediaModuleCount})` },
+                    { id: 'api', label: `API & Transfer (${apiModuleCount})` },
                   ] as const
                 ).map((cat) => {
                   const selected = categoryFilter === cat.id;
@@ -1365,14 +1445,15 @@ export const DashboardGrid: React.FC<DashboardGridProps> = ({
         )}
       </main>
 
-      {/* Navigasi Bawah 3 Tab (Tools, Queue, Logs) dengan safe-area inset */}
+      {/* Navigasi Bawah 4 Tab (Browser, Tools, Queue, Logs) dengan safe-area inset */}
       <nav
         aria-label="Navigasi utama"
-        className="sticky bottom-0 z-20 pb-safe bg-light-surface-container-low/95 dark:bg-dark-surface-container-low/95 backdrop-blur-md border-t border-light-outline-variant dark:border-dark-outline-variant px-4 sm:px-5 pt-1.5 pb-1.5 shrink-0"
+        className="sticky bottom-0 z-20 pb-safe bg-light-surface-container-low/95 dark:bg-dark-surface-container-low/95 backdrop-blur-md border-t border-light-outline-variant/80 dark:border-dark-outline-variant/80 px-2 sm:px-4 pt-1.5 pb-1.5 shrink-0"
       >
-        <div className="grid grid-cols-3 gap-2">
+        <div className="grid grid-cols-4 gap-1">
           {(
             [
+              { id: 'browser', label: 'Browser', icon: 'public' },
               { id: 'tools', label: 'Tools', icon: 'grid_view' },
               { id: 'queue', label: 'Queue', icon: 'playlist_play' },
               { id: 'logs', label: 'Logs', icon: 'receipt_long' },
@@ -1385,13 +1466,15 @@ export const DashboardGrid: React.FC<DashboardGridProps> = ({
                 type="button"
                 onClick={() => onChangeTab(nav.id)}
                 aria-current={active ? 'page' : undefined}
-                className={`min-h-[52px] flex flex-col items-center justify-center gap-0.5 px-2 py-1.5 rounded-xl transition-colors duration-150 ${
-                  active
-                    ? 'text-light-primary dark:text-dark-primary bg-light-primary-container dark:bg-dark-primary-container'
-                    : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface'
-                }`}
+                className="min-h-[54px] flex flex-col items-center justify-center gap-0.5 px-1 py-1 rounded-xl transition-colors duration-150 focus-visible:outline focus-visible:outline-2 focus-visible:outline-light-primary dark:focus-visible:outline-dark-primary"
               >
-                <span className="relative inline-flex">
+                <span
+                  className={`relative inline-flex items-center justify-center w-14 h-8 rounded-full transition-colors duration-150 ${
+                    active
+                      ? 'bg-light-primary-container dark:bg-dark-primary-container text-light-primary dark:text-dark-primary'
+                      : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
+                  }`}
+                >
                   <span
                     className="material-symbols-outlined text-[22px]"
                     style={active ? { fontVariationSettings: "'FILL' 1" } : undefined}
@@ -1400,13 +1483,19 @@ export const DashboardGrid: React.FC<DashboardGridProps> = ({
                     {nav.icon}
                   </span>
                   {nav.id === 'queue' && runningQueueCount > 0 && (
-                    <span className="absolute -top-0.5 -right-1.5 w-2 h-2 rounded-full bg-light-warning dark:bg-dark-warning" />
+                    <span className="absolute top-1 right-2.5 w-2 h-2 rounded-full bg-light-warning dark:bg-dark-warning" />
                   )}
                   {nav.id === 'logs' && errorLogCount > 0 && !active && (
-                    <span className="absolute -top-0.5 -right-1.5 w-2 h-2 rounded-full bg-light-error dark:bg-dark-error" />
+                    <span className="absolute top-1 right-2.5 w-2 h-2 rounded-full bg-light-error dark:bg-dark-error" />
                   )}
                 </span>
-                <span className="font-label text-[12px] leading-4 tabular-nums whitespace-nowrap">
+                <span
+                  className={`font-label text-[11.5px] leading-4 tabular-nums whitespace-nowrap ${
+                    active
+                      ? 'font-semibold text-light-primary dark:text-dark-primary'
+                      : 'font-medium text-light-on-surface-variant dark:text-dark-on-surface-variant'
+                  }`}
+                >
                   {nav.id === 'queue' && totalQueueCount > 0
                     ? `${nav.label} (${totalQueueCount})`
                     : nav.label}

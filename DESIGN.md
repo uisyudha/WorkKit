@@ -1,7 +1,7 @@
 # Design System & UI/UX Specification
 **Proyek:** WorkKit / WorkBench
 **Filosofi Desain:** WorkKit Tactical Utility (Clean, High-Contrast, Mobile-First Precision)
-**Terakhir Diperbarui:** 2026-12-18
+**Terakhir Diperbarui:** 2026-12-21
 
 ---
 
@@ -16,11 +16,11 @@ Aplikasi ini menggunakan sistem desain **WorkBench** berbasis referensi Google S
 ## 2. Sistem Warna (Design Tokens di `src/index.css`)
 
 ### Light Mode (Default)
-* **Surface Canvas:** `#F8FAFC` (`light-surface`)
-* **Card / Elevated Container:** `#FFFFFF` (`light-surface-container-low`), `#F1F5F9` (`light-surface-container`)
-* **Border:** `#E2E8F0` (`light-outline-variant`), `#CBD5E1` (`light-surface-container-highest`)
-* **Primary Text / Secondary Text:** `#0F172A` (`light-on-surface`) / `#475569` (`light-on-surface-variant`)
-* **Primary Accent:** `#0369A1` (`light-primary`) & `#E0F2FE` (`light-primary-container`)
+* **Surface Canvas:** `#F6F8FC` (`light-surface`)
+* **Card / Elevated Container:** `#FFFFFF` (`light-surface-container-low`), `#EEF2F7` (`light-surface-container`)
+* **Border:** `#DFE5EC` (`light-outline-variant`), `#D5DDE7` (`light-surface-container-highest`)
+* **Primary Text / Secondary Text:** `#172033` (`light-on-surface`) / `#657184` (`light-on-surface-variant`)
+* **Primary Accent:** `#1976B9` (`light-primary`) & `#E3F2FD` (`light-primary-container`)
 
 ### Dark Mode (`.dark`)
 * **Surface Canvas:** `#0B0F17` (`dark-surface`)
@@ -46,9 +46,10 @@ Aplikasi ini menggunakan sistem desain **WorkBench** berbasis referensi Google S
 
 ## 4. Tata Letak & Pola Layar
 
-### A. WorkBench Home (`DashboardGrid`)
-* Header sticky `56px` (`WorkBench`, status `Local Ready`, toggle tema terang/gelap, tombol Settings).
-* Grid alat terkelompok dalam dua bagian: **Media & Utilitas** (`VideoGrab`, `Compressor`, `Editor`, `Smart Browser`) dan **API & Transfer** (`SATUSEHAT & BPJS`, `Downloads`), dilengkapi lencana progres langsung, kartu `Recent Task`, panel `Queue` & `Logs`, serta navigasi bawah sticky 3 tab (`Tools`, `Queue`, `Logs`).
+### A. Hybrid Browser Home & Tools Hub (`BrowserHomeView`, `DashboardGrid`)
+* **Top App Bar (`h-[58px]` + `pt-safe`):** Logo terminal + `WorkBench` di kiri; badge status sistem hidup (`Siap` / `Aktif` / `Periksa`), toggle tema Terang/Gelap (*Light Mode default*), dan tombol Settings di kanan.
+* **Tab `Browser` (`BrowserHomeView`):** Omnibox *pill* (`Cari atau ketik URL...`, toggle indikator **AdBlock**, tombol **Refresh** aktif hanya saat sesi browser ada), **Akses Cepat** (4 pintasan lingkaran + `Tambah (+)` + modal `Kelola Akses Cepat`), **Alat Cepat** (4 kolom kartu `rounded-[18px]`: `VideoGrab`, `Compressor`, `SATUSEHAT`, `Download`), **Ringkasan Workspace** (counter aktual `Antrean Aktif` & `Log Terbaru` + `Lihat Semua Modul →`), dan **Terakhir Dikunjungi** (`Smart Browser · Aktif/Siap` + `Buka Peramban`).
+* **Tab `Tools`, `Queue`, `Logs`:** `Tools` menampilkan **7 modul** dengan hitungan kategori dinamis dari `WORKBENCH_MODULES` (**Media & Utilitas (5)** & **API & Transfer (2)**), pencarian, dan filter. Navigasi bawah sticky **4 tab (`Browser | Tools | Queue | Logs`)** dengan kapsul ikon aktif `primary-container` bergaya Material 3.
 
 ### B. Modul Media & Transfer (`VideoGrabView`, `CompressorView`, `EditorView`, `DownloadManagerView`)
 * Kartu input dan opsi `rounded-md` dengan kontrol satu baris (`MP4`/`Audio`, `H.265`/`H.264`, filter `Download Manager`) dan target sentuh `≥ 44px`.

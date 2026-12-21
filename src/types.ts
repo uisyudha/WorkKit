@@ -7,7 +7,15 @@ export type ToolId =
   | 'smart-browser'
   | 'download-manager';
 
-export type HomeTab = 'tools' | 'queue' | 'logs';
+export type HomeTab = 'browser' | 'tools' | 'queue' | 'logs';
+
+export interface QuickAccessShortcut {
+  id: string;
+  label: string;
+  url: string;
+  icon: string;
+  brandKey?: 'google' | 'youtube' | 'wikipedia' | 'jkn' | 'custom';
+}
 
 export interface ActiveTaskMap {
   videograb: boolean;

@@ -60,6 +60,12 @@ export interface SmartBrowserDownloadPayload {
   mimeType: string;
 }
 
+export interface PendingBrowserCommand {
+  action: 'navigate' | 'refresh';
+  url?: string;
+  nonce: number;
+}
+
 interface SmartBrowserViewProps {
   onBack: () => void;
   settings: WorkKitSettings;
@@ -71,7 +77,10 @@ interface SmartBrowserViewProps {
   setAdShieldEnabled: React.Dispatch<React.SetStateAction<boolean>>;
   youtubeSession: YouTubePlayerSession;
   setYoutubeSession: React.Dispatch<React.SetStateAction<YouTubePlayerSession>>;
+  isActive?: boolean;
   externalModalOpen?: boolean;
+  pendingBrowserCommand?: PendingBrowserCommand | null;
+  onPendingBrowserCommandConsumed?: () => void;
   onSendToDownloadManager: (payload: SmartBrowserDownloadPayload) => void;
   onAddLog: (module: AppLogEntry['module'], message: string, level?: AppLogEntry['level']) => void;
   isDark?: boolean;
@@ -397,13 +406,17 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
   setAdShieldEnabled,
   youtubeSession,
   setYoutubeSession,
+  isActive = true,
   externalModalOpen = false,
+  pendingBrowserCommand = null,
+  onPendingBrowserCommandConsumed,
   onSendToDownloadManager,
   onAddLog,
   isDark,
   onToggleTheme,
   registerBackHandler,
 }) => {
+  const lastCommandNonceRef = useRef<number | null>(null);
   const activeTab = useMemo(
     () => tabs.find((t) => t.id === activeTabId) ?? tabs[0],
     [tabs, activeTabId]
@@ -1130,7 +1143,23 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
   // Measure viewport & attach/update real native Android WebView when running on APK
   const syncNativeViewport = useCallback(
     (visibleOverride?: boolean) => {
-      if (!nativeAvailable || !viewportRef.current || !activeTab) return;
+      if (!nativeAvailable || !activeTab) return;
+
+      // Preserve the native WebView session when user switches to BrowserHome/Tools/Queue/Logs
+      if (!isActive) {
+        if (nativeAttachedRef.current) {
+          void WorkKitNative.setEmbeddedBrowserVisible({
+            visible: false,
+            x: 0,
+            y: 0,
+            width: 0,
+            height: 0,
+          });
+        }
+        return;
+      }
+
+      if (!viewportRef.current) return;
       const rect = viewportRef.current.getBoundingClientRect();
       if (rect.width < 40 || rect.height < 40) return;
 
@@ -1181,6 +1210,7 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
       downloadModalOpen,
       externalModalOpen,
       historySheetOpen,
+      isActive,
       isNativeFullscreen,
       linkContextMenu,
       menuOpen,
@@ -2249,14 +2279,27 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
     navigateTo(targetUrl, false);
   };
 
-  const handleRefresh = () => {
+  const handleRefresh = useCallback(() => {
     beginProgressBar(!nativeAvailable);
     if (nativeAvailable && nativeAttachedRef.current) {
       void WorkKitNative.embeddedBrowserReload({ tabId: activeTab?.id });
       return;
     }
     navigateTo(activeTab?.url || addressInput, false);
-  };
+  }, [activeTab?.id, activeTab?.url, addressInput, beginProgressBar, nativeAvailable, navigateTo]);
+
+  useEffect(() => {
+    if (!pendingBrowserCommand) return;
+    if (lastCommandNonceRef.current === pendingBrowserCommand.nonce) return;
+    lastCommandNonceRef.current = pendingBrowserCommand.nonce;
+
+    if (pendingBrowserCommand.action === 'navigate' && pendingBrowserCommand.url) {
+      navigateTo(pendingBrowserCommand.url, true);
+    } else if (pendingBrowserCommand.action === 'refresh') {
+      handleRefresh();
+    }
+    onPendingBrowserCommandConsumed?.();
+  }, [handleRefresh, navigateTo, onPendingBrowserCommandConsumed, pendingBrowserCommand]);
 
   const handleStopLoading = () => {
     if (nativeAvailable && nativeAttachedRef.current) {
@@ -2981,7 +3024,10 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
   const detectedMediaCount = activeTab?.detectedMedia.length ?? 0;
 
   return (
-    <div className="h-dvh overflow-hidden max-w-[460px] md:max-w-[920px] xl:max-w-[1160px] mx-auto flex flex-col bg-light-surface dark:bg-dark-surface sm:border-x sm:border-light-outline-variant/60 dark:sm:border-dark-outline-variant/60 transition-colors duration-200 relative">
+    <div
+      aria-hidden={!isActive}
+      className={`${isActive ? 'flex' : 'hidden'} h-dvh overflow-hidden max-w-[460px] md:max-w-[920px] xl:max-w-[1160px] mx-auto flex-col bg-light-surface dark:bg-dark-surface sm:border-x sm:border-light-outline-variant/60 dark:sm:border-dark-outline-variant/60 transition-colors duration-200 relative`}
+    >
       {!isInOsPip && (
         <header
           className={`sticky top-0 z-20 pt-safe backdrop-blur-md border-b shrink-0 relative transition-colors ${

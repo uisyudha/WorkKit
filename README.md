@@ -14,7 +14,7 @@ WorkKit (ditampilkan sebagai **WorkBench** di antarmuka aplikasi) adalah aplikas
 
 ## Antarmuka & Fitur Unggulan
 
-- **Sistem Desain Google Stitch (*WorkKit Tactical Utility*)**: Mode Terang (*default*) dengan toggle Mode Gelap konsisten di seluruh `TopBar`, navigasi responsif ponsel (`360px–430px`) dengan target sentuh minimal `44×44px` & bilah aksi lengket, serta perluasan layout 2 kolom di desktop untuk API Explorer & Video Editor.
+- **Hybrid Browser-Centric + Tools Hub Workspace (v1.3.0)**: Mode Terang (*default*) dengan toggle Mode Gelap konsisten, **4 tab navigasi bawah (`Browser | Tools | Queue | Logs`)**, beranda **Smart Browser (`BrowserHomeView`)** lengkap dengan omnibox AdBlock, pengelola pintasan `Akses Cepat`, grid `Alat Cepat`, `Ringkasan Workspace`, serta preservasi sesi `SmartBrowserView` / WebView saat berpindah tab.
 - **Katalog Postman SATUSEHAT & VClaim Lengkap**: Data diekstrak ke `src/data/satusehatCatalog.json` (~306 KB), `src/data/bpjsVclaimCatalog.ts` (8 modul / 87 endpoint), dan contoh respon resmi ke `public/data/satusehatExamples.json` (dimuat secara *lazy*).
 - **Input Parameter & Workspace 4 Tab Mobile**: Pemisahan otomatis prefix sistem `identifier` (`NIK`, `NIK Ibu`, `Passport`, `IHS`), toggle `Female | Male` untuk `gender`, date picker untuk tanggal, variabel sesi persisten (`{{Org_id}}`, `{{Patient_id}}`, `{{Encounter_uuid}}`, dll.), **Form Cepat** untuk payload `POST`/`PUT`/`PATCH`, serta workspace 4 tab ponsel (`Params | Headers | Body | Response`).
 - **Dual/Tri-Mode Response Viewer**:
@@ -35,17 +35,18 @@ Workflow `.github/workflows/build-apk.yml` membangun APK secara otomatis dengan:
 ├── server.ts                          # Express server + Vite middleware + /api/videograb/*, /api/downloads/*, /api/browser/* & /api/health/* proxy
 ├── PRD.md / DESIGN.md / CHANGELOG.md  # Dokumentasi produk, sistem desain Stitch, dan riwayat perubahan
 ├── tests/
-│   └── adblock-engine.test.ts         # 15 skenario uji otomatis Multi-Layer Smart Ad Filtering Engine
+│   └── adblock-engine.test.ts         # 16 skenario uji otomatis Multi-Layer Smart Ad Filtering Engine
 ├── native-android/java/com/workkit/   # Native Android plugin, Chromium WebView AdShield & ForegroundService
 ├── src/
-│   ├── App.tsx                        # Root state, navigasi history/back/swipe, manajemen tema & log
-│   ├── index.css                      # Token warna Light/Dark Stitch, tipografi, & utilitas no-scrollbar
-│   ├── types.ts & src/types/          # Definisi tipe WorkKit, AdBlock, katalog SATUSEHAT, & BPJS VClaim
+│   ├── App.tsx                        # Root state, navigasi history/back/swipe, preservasi sesi Smart Browser, tema & log
+│   ├── index.css                      # Token warna Light/Dark Material 3, tipografi, & utilitas no-scrollbar
+│   ├── types.ts & src/types/          # Definisi tipe WorkKit, AdBlock, QuickAccess, katalog SATUSEHAT, & BPJS VClaim
 │   ├── data/                          # Katalog Postman SATUSEHAT (193) & BPJS VClaim (87)
-│   ├── utils/                         # FilterListManager, smartAdScoring, domShieldScriptBuilder, builtinFilterRules, adShield, popupClassifier, media, downloadEngine, torrentParser, imageConverter, nativeBridge, & storage
+│   ├── utils/                         # quickAccess, FilterListManager, smartAdScoring, domShieldScriptBuilder, builtinFilterRules, adShield, popupClassifier, media, downloadEngine, torrentParser, imageConverter, nativeBridge, & storage
 │   └── components/
 │       ├── TopBar.tsx                 # Header sticky seragam dengan navigasi kembali & toggle tema Terang/Gelap
-│       ├── DashboardGrid.tsx          # Home WorkBench terkelompok (Tools, Queue, Logs)
+│       ├── BrowserHomeView.tsx        # Beranda Browser-Centric (omnibox, Akses Cepat + manager, Alat Cepat, Ringkasan Workspace, Terakhir Dikunjungi)
+│       ├── DashboardGrid.tsx          # Shell 4-tab (Browser, Tools, Queue, Logs) & daftar modul dinamis WORKBENCH_MODULES
 │       ├── HealthApiView.tsx          # Shell API Explorer (SATUSEHAT, BPJS, Custom) & eksekusi OAuth2/Proxy
 │       ├── SatuSehatExplorer.tsx      # Explorer Postman SATUSEHAT + 4-tab mobile workspace + quick form
 │       ├── FhirResourceSheet.tsx      # Bottom sheet pencari 35 resource FHIR R4
@@ -54,7 +55,7 @@ Workflow `.github/workflows/build-apk.yml` membangun APK secara otomatis dengan:
 │       ├── BpjsVclaimSheet.tsx        # Bottom sheet pencari modul & endpoint BPJS VClaim
 │       ├── BpjsFriendlyViewer.tsx     # Parser ringkasan user-friendly response BPJS VClaim
 │       ├── JsonPrettyViewer.tsx       # Syntax-highlighted Pretty JSON viewer
-│       ├── SmartBrowserView.tsx       # Smart Browser bergaya Chrome, Multi-Layer AdShield, Filter Manager & Video Sniffer
+│       ├── SmartBrowserView.tsx       # Smart Browser bergaya Chrome, Top Toolbar full-screen, Multi-Layer AdShield & Video Sniffer
 │       ├── YouTubeMiniPlayer.tsx      # Mini player PiP pemutar latar belakang
 │       ├── DownloadManagerView.tsx    # Manajer unduhan HTTP multi-thread & Torrent
 │       ├── ImageConverterView.tsx     # Modul konversi & kompresi gambar batch (+ HEIC/HEIFZ & PDF)

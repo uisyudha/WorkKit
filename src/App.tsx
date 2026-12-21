@@ -38,13 +38,18 @@ import {
   isWifiConnectionAvailable,
   runResumableRangeDownload,
 } from './utils/downloadEngine';
-import { detectMediaKind, isYouTubeUrl } from './utils/adShield';
+import { detectMediaKind, isYouTubeUrl, normalizeBrowserInput } from './utils/adShield';
+import { extractDomainDisplay } from './utils/quickAccess';
 import { DashboardGrid } from './components/DashboardGrid';
 import { VideoGrabView } from './components/VideoGrabView';
 import { CompressorView } from './components/CompressorView';
 import { EditorExportParams, EditorView } from './components/EditorView';
 import { HealthApiView } from './components/HealthApiView';
-import { SmartBrowserDownloadPayload, SmartBrowserView } from './components/SmartBrowserView';
+import {
+  PendingBrowserCommand,
+  SmartBrowserDownloadPayload,
+  SmartBrowserView,
+} from './components/SmartBrowserView';
 import { DownloadManagerView } from './components/DownloadManagerView';
 import { ImageConverterView } from './components/ImageConverterView';
 import { YouTubeMiniPlayer } from './components/YouTubeMiniPlayer';
@@ -59,7 +64,9 @@ interface NavHistoryState {
 
 export function App() {
   const [activeTool, setActiveTool] = useState<ToolId | null>(null);
-  const [homeTab, setHomeTab] = useState<HomeTab>('tools');
+  const [homeTab, setHomeTab] = useState<HomeTab>('browser');
+  const [hasBrowserSessionStarted, setHasBrowserSessionStarted] = useState(false);
+  const [pendingBrowserCommand, setPendingBrowserCommand] = useState<PendingBrowserCommand | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsSatuSehatEnv, setSettingsSatuSehatEnv] = useState<'staging' | 'production'>('production');
   const [settingsBpjsEnv, setSettingsBpjsEnv] = useState<'dev' | 'production'>('production');
@@ -240,8 +247,8 @@ export function App() {
         setActiveTool(null);
         return true;
       }
-      if (current.homeTab !== 'tools') {
-        setHomeTab('tools');
+      if (current.homeTab !== 'browser') {
+        setHomeTab('browser');
         return true;
       }
 
@@ -293,7 +300,7 @@ export function App() {
     const initial: NavHistoryState = {
       __workbenchNav: true,
       activeTool: null,
-      homeTab: 'tools',
+      homeTab: 'browser',
       settingsOpen: false,
     };
     window.history.replaceState(initial, '');
@@ -303,11 +310,11 @@ export function App() {
       if (state && state.__workbenchNav) {
         setSettingsOpen(Boolean(state.settingsOpen));
         setActiveTool(state.activeTool ?? null);
-        setHomeTab(state.homeTab ?? 'tools');
+        setHomeTab(state.homeTab ?? 'browser');
       } else {
         setSettingsOpen(false);
         setActiveTool(null);
-        setHomeTab('tools');
+        setHomeTab('browser');
       }
     };
 
@@ -354,14 +361,66 @@ export function App() {
   };
 
   const handleSelectTool = (tool: ToolId) => {
+    if (tool === 'smart-browser') {
+      setHasBrowserSessionStarted(true);
+    }
     pushWebHistory({ activeTool: tool, homeTab, settingsOpen: false });
     setActiveTool(tool);
   };
 
+  const handleOpenActiveBrowser = () => {
+    setHasBrowserSessionStarted(true);
+    pushWebHistory({ activeTool: 'smart-browser', homeTab, settingsOpen: false });
+    setActiveTool('smart-browser');
+  };
+
+  const handleSubmitBrowserUrl = (rawInput: string) => {
+    const trimmed = rawInput.trim();
+    if (!trimmed) return;
+    if (!hasBrowserSessionStarted) {
+      const normalized = normalizeBrowserInput(trimmed);
+      const targetTabId = activeBrowserTabId || browserTabs[0]?.id || 'tab_home';
+      const domainLabel = extractDomainDisplay(normalized);
+      setBrowserTabs((prev) =>
+        prev.map((tab) =>
+          tab.id === targetTabId
+            ? {
+                ...tab,
+                title: domainLabel || tab.title,
+                url: normalized,
+                history: [normalized],
+                historyIndex: 0,
+                canGoBack: false,
+                canGoForward: false,
+                isYoutube: isYouTubeUrl(normalized),
+                youtubeVideoId: null,
+              }
+            : tab
+        )
+      );
+      setHasBrowserSessionStarted(true);
+    } else {
+      setPendingBrowserCommand({ action: 'navigate', url: trimmed, nonce: Date.now() });
+    }
+    pushWebHistory({ activeTool: 'smart-browser', homeTab, settingsOpen: false });
+    setActiveTool('smart-browser');
+  };
+
+  const handleRefreshBrowserFromHome = () => {
+    if (!hasBrowserSessionStarted) return;
+    setPendingBrowserCommand({ action: 'refresh', nonce: Date.now() });
+    pushWebHistory({ activeTool: 'smart-browser', homeTab, settingsOpen: false });
+    setActiveTool('smart-browser');
+  };
+
+  const handlePendingBrowserCommandConsumed = useCallback(() => {
+    setPendingBrowserCommand(null);
+  }, []);
+
   const handleChangeTab = (tab: HomeTab) => {
     const prevTab = navRef.current.homeTab;
     if (tab === prevTab) return;
-    if (tab !== 'tools' && prevTab === 'tools') {
+    if (tab !== 'browser' && prevTab === 'browser') {
       pushWebHistory({ activeTool: null, homeTab: tab, settingsOpen: false });
     } else {
       pushWebHistory({ activeTool: null, homeTab: tab, settingsOpen: false }, true);
@@ -388,7 +447,7 @@ export function App() {
       const state = window.history.state as Partial<NavHistoryState> | null;
       if (
         state?.__workbenchNav &&
-        (state.settingsOpen || state.activeTool !== null || state.homeTab !== 'tools')
+        (state.settingsOpen || state.activeTool !== null || state.homeTab !== 'browser')
       ) {
         window.history.back();
         return;
@@ -398,7 +457,7 @@ export function App() {
   }, [isNative, stepBackState]);
 
   // In-app left-to-right edge swipe-back gesture (for browser & inner-edge swipes)
-  const canNavigateBack = settingsOpen || activeTool !== null || homeTab !== 'tools';
+  const canNavigateBack = settingsOpen || activeTool !== null || homeTab !== 'browser';
 
   const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
     if (!canNavigateBack || e.touches.length !== 1) return;
@@ -2194,6 +2253,14 @@ export function App() {
           }}
           logs={logs}
           onClearLogs={() => setLogs([])}
+          adShieldEnabled={adShieldEnabled}
+          onToggleAdShield={() => setAdShieldEnabled((prev) => !prev)}
+          hasBrowserSession={hasBrowserSessionStarted}
+          lastBrowserTitle={activeBrowserTab?.title}
+          lastBrowserUrl={activeBrowserTab?.url}
+          onSubmitBrowserUrl={handleSubmitBrowserUrl}
+          onRefreshBrowser={handleRefreshBrowserFromHome}
+          onOpenActiveBrowser={handleOpenActiveBrowser}
         />
       )}
 
@@ -2259,8 +2326,9 @@ export function App() {
         />
       )}
 
-      {activeTool === 'smart-browser' && (
+      {hasBrowserSessionStarted && (
         <SmartBrowserView
+          isActive={activeTool === 'smart-browser'}
           onBack={handleBackFromUI}
           isDark={isDark}
           onToggleTheme={() => setIsDark((d) => !d)}
@@ -2273,7 +2341,9 @@ export function App() {
           setAdShieldEnabled={setAdShieldEnabled}
           youtubeSession={youtubeSession}
           setYoutubeSession={setYoutubeSession}
-          externalModalOpen={settingsOpen || exitToastVisible}
+          externalModalOpen={settingsOpen || exitToastVisible || activeTool !== 'smart-browser'}
+          pendingBrowserCommand={pendingBrowserCommand}
+          onPendingBrowserCommandConsumed={handlePendingBrowserCommandConsumed}
           registerBackHandler={registerSmartBrowserBackHandler}
           onSendToDownloadManager={handleEnqueueBrowserDownload}
           onAddLog={addLog}

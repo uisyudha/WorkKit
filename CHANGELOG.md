@@ -2,6 +2,26 @@
 
 All notable changes to **WorkKit / WorkBench** are documented in this file.
 
+## [1.3.0] - 2026-12-21
+
+### Changed
+- **Redesign Hybrid Browser-Centric + Tools Hub Workspace (`BrowserHomeView`, `DashboardGrid`, `SmartBrowserView`, `App`, `types`, `quickAccess`, `index.css`)**:
+  - Menjadikan **`Browser`** (`BrowserHomeView`) sebagai layar utama (*landing screen*) baru dengan navigasi bawah Material 3 **4 tab**: **`Browser` | `Tools` | `Queue` | `Logs`** (ikon aktif berkapsul *primary-container*, badge tugas aktif pada `Queue`, dan indikator error pada `Logs`).
+  - Memisahkan status **`Browser`** menjadi dua mode UI: **`BrowserHomeView`** (beranda peramban cepat bergaya Material 3) dan **`ActiveBrowser`** (`SmartBrowserView` layar penuh bertop-toolbar `[Back] [Address Bar] [Tabs] [Menu]`).
+  - **Preservasi Sesi Smart Browser Lintas Tab**: `SmartBrowserView` tetap terpasang (*mounted*) setelah sesi dimulai (`hasBrowserSessionStarted`), dengan visibilitas dikendalikan melalui prop `isActive` dan `setEmbeddedBrowserVisible({ visible: false })` tanpa memanggil `closeEmbeddedBrowser()`. Tab, DOM, posisi gulir, cookie, riwayat tab, dan pemutaran media tetap aktif saat pengguna berpindah antara `BrowserHome`, `ActiveBrowser`, `Tools`, `Queue`, dan `Logs`, serta mendukung perintah jarak jauh (`pendingBrowserCommand`: `navigate` / `refresh`).
+  - **Top App Bar dengan Status Live**: Menambahkan badge status hijau berbasis kesiapan aktual (`Siap` / `Aktif` / `Periksa` dari `workspaceHasIssue` & `workspaceRunning`), toggle mode Terang/Gelap (*Light Mode default*), dan tombol Settings.
+  - **Pembersihan Token Desain**: Menyelaraskan `--color-light-outline-variant` ke `#DFE5EC` dan menggunakan *shadow* & border halus Material 3 tanpa mengubah fungsi backend/native atau 7 modul utama.
+
+### Added
+- **Komponen `BrowserHomeView` & Pengelola Pintasan `quickAccess.ts`**:
+  - **Search / Address Bar**: Kolom omnibox berbentuk *pill* dengan ikon bola dunia, input `"Cari atau ketik URL..."`, toggle indikator **AdBlock** hidup yang terhubung langsung ke `adShieldEnabled`, serta tombol **Refresh** (aktif hanya bila sesi browser sudah berjalan). Tombol mikrofon sengaja ditiadakan karena tidak ada *handler* voice search.
+  - **Akses Cepat + Modal `Kelola Akses Cepat`**: Baris horizontal berisi 4 pintasan lingkaran (`Google`, `YouTube`, `Wikipedia`, `Portal JKN` dengan SVG ikon tajam) plus tombol `Tambah (+)`, didukung CRUD penuh (**Tambah, Edit, Hapus, Urutkan Naik/Turun, Reset Default**) yang disimpan di `localStorage` (`workkit_quick_access_shortcuts_v1`).
+  - **Alat Cepat**: Grid 4 kolom (`VideoGrab`, `Compressor`, `SATUSEHAT`, `Download`) dengan tautan `Lihat Semua (7)` menuju tab `Tools`.
+  - **Ringkasan Workspace & Terakhir Dikunjungi**: Menampilkan data aktual `Antrean Aktif`, `Log Terbaru`, tautan `Lihat Semua Modul →`, status `Smart Browser · Aktif/Siap` lengkap dengan judul & domain tab terakhir, serta tombol `Buka Peramban`.
+
+### Fixed
+- **Hitungan Kategori Modul Dinamis (`DashboardGrid`)**: Memperbaiki label filter yang sebelumnya tertulis statis `'Media & Utilitas (4)'` menjadi perhitungan dinamis dari sumber tunggal `WORKBENCH_MODULES` (**Media & Utilitas: 5**, **API & Transfer: 2**, **Total: 7**).
+
 ## [1.2.3] - 2026-12-21
 
 ### Changed
