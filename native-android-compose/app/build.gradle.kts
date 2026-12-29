@@ -11,12 +11,18 @@ android {
     namespace = "com.workkit.workbench"
     compileSdk = 35
 
+    val ciVersionCode = System.getenv("APP_VERSION_CODE")?.toIntOrNull() ?: 20000001
+    val ciVersionName = System.getenv("APP_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "2.0.0-native-alpha1"
+    val useCustomKeystore = System.getenv("USE_CUSTOM_KEYSTORE") == "true"
+    val customKeystoreFile = rootProject.file("../android_ci_release.keystore")
+    val repoDebugKeystoreFile = rootProject.file("../.github/signing/debug.keystore")
+
     defaultConfig {
         applicationId = "com.workkit.workbench"
         minSdk = 24
         targetSdk = 35
-        versionCode = 200
-        versionName = "2.0.0-native-alpha1"
+        versionCode = ciVersionCode
+        versionName = ciVersionName
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -24,6 +30,24 @@ android {
         }
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
+    }
+
+    signingConfigs {
+        if (useCustomKeystore && customKeystoreFile.exists()) {
+            create("ciSigning") {
+                storeFile = customKeystoreFile
+                storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("ANDROID_KEY_ALIAS")
+                keyPassword = System.getenv("ANDROID_KEY_PASSWORD")
+            }
+        } else if (repoDebugKeystoreFile.exists()) {
+            getByName("debug") {
+                storeFile = repoDebugKeystoreFile
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+            }
         }
     }
 
@@ -38,6 +62,11 @@ android {
         }
         debug {
             isMinifyEnabled = false
+            if (useCustomKeystore && customKeystoreFile.exists()) {
+                signingConfig = signingConfigs.getByName("ciSigning")
+            } else if (repoDebugKeystoreFile.exists()) {
+                signingConfig = signingConfigs.getByName("debug")
+            }
         }
     }
 

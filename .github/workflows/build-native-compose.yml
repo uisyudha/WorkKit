@@ -1,19 +1,35 @@
-name: Build Native Compose APK (Alpha)
+name: Build Native Compose APK
 
 on:
+  push:
+    branches:
+      - main
+      - master
+    tags:
+      - 'v*'
+  pull_request:
+    branches:
+      - main
+      - master
   workflow_dispatch:
 
 permissions:
   contents: write
 
+concurrency:
+  group: build-native-compose-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   build-native-compose:
-    name: Compile WorkBench Native Compose (GeckoView)
+    name: Build WorkBench Native Compose APK (GeckoView)
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
 
       - name: Setup Java 17 (Temurin)
         uses: actions/setup-java@v5
@@ -29,15 +45,155 @@ jobs:
         with:
           gradle-version: '8.10.2'
 
+      - name: Compute native app version & build number
+        run: |
+          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            BASE_VERSION="${GITHUB_REF_NAME#v}"
+          else
+            BASE_VERSION="2.0.0-native"
+          fi
+          CLEAN_VER="${BASE_VERSION%%-*}"
+          IFS='.' read -r MAJ MIN PAT <<< "$CLEAN_VER"
+          MAJ=${MAJ:-2}
+          MIN=${MIN:-0}
+          PAT=${PAT:-0}
+          RUN_NUM=${GITHUB_RUN_NUMBER:-1}
+          VERSION_CODE=$(( MAJ * 10000000 + MIN * 100000 + PAT * 1000 + RUN_NUM ))
+          VERSION_NAME="${BASE_VERSION}+${RUN_NUM}"
+          echo "APP_VERSION_CODE=$VERSION_CODE" >> "$GITHUB_ENV"
+          echo "APP_VERSION_NAME=$VERSION_NAME" >> "$GITHUB_ENV"
+          echo "Computed Native Compose version: versionName=$VERSION_NAME, versionCode=$VERSION_CODE"
+
+      - name: Restore cached debug keystore backup (if not yet committed)
+        uses: actions/cache@v4
+        with:
+          path: .github/signing/debug.keystore
+          key: workbench-debug-keystore-v1
+
+      - name: Setup consistent Android signing keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          mkdir -p ~/.android .github/signing
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > android_ci_release.keystore
+            echo "USE_CUSTOM_KEYSTORE=true" >> "$GITHUB_ENV"
+            echo "Using custom keystore from ANDROID_KEYSTORE_BASE64 secret."
+          elif [ -f ".github/signing/debug.keystore" ]; then
+            cp .github/signing/debug.keystore ~/.android/debug.keystore
+            echo "USE_CUSTOM_KEYSTORE=false" >> "$GITHUB_ENV"
+            echo "Restored persistent debug keystore from .github/signing/debug.keystore."
+          else
+            keytool -genkeypair -v \
+              -keystore ~/.android/debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=WorkBench Debug,OU=Mobile,O=WorkKit,C=ID"
+            cp ~/.android/debug.keystore .github/signing/debug.keystore
+            echo "USE_CUSTOM_KEYSTORE=false" >> "$GITHUB_ENV"
+            echo "Generated new persistent debug keystore at .github/signing/debug.keystore."
+          fi
+
       - name: Build Debug APK
         working-directory: native-android-compose
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: gradle assembleDebug --no-daemon
 
-      - name: Write build summary (no Actions artifact uploaded)
+      - name: Prepare APK output & verify signature
+        run: |
+          mkdir -p releases
+          cp native-android-compose/app/build/outputs/apk/debug/app-debug.apk releases/WorkBench-debug.apk
+          rm -f android_ci_release.keystore
+          APK_BYTES=$(wc -c < releases/WorkBench-debug.apk | tr -d ' ')
+          APK_MB=$(( APK_BYTES / 1024 / 1024 ))
+          echo "APK_SIZE_MB=$APK_MB" >> "$GITHUB_ENV"
+          echo "APK Size: ${APK_MB} MB (${APK_BYTES} bytes)"
+          CERT_SHA256=$(keytool -printcert -jarfile releases/WorkBench-debug.apk | grep -m1 "SHA256:" | xargs || true)
+          echo "APK_CERT_SHA256=$CERT_SHA256" >> "$GITHUB_ENV"
+          echo "APK Signature: $CERT_SHA256"
+          keytool -printcert -jarfile releases/WorkBench-debug.apk | head -n 15 || true
+
+      - name: Write APK build summary
         run: |
           {
-            echo "### WorkBench Native Compose Alpha Build"
-            echo "- Project: \`native-android-compose/\`"
-            echo "- Stack: Kotlin, Jetpack Compose, Material 3, Hilt, Room, DataStore, GeckoView"
-            echo "- Note: No GitHub Actions artifact uploaded to preserve free-tier storage."
+            echo "### WorkBench Native Compose APK (GeckoView)"
+            echo "- **Version Name**: \`${{ env.APP_VERSION_NAME }}\`"
+            echo "- **Version Code**: \`${{ env.APP_VERSION_CODE }}\`"
+            echo "- **APK Size**: \`${{ env.APK_SIZE_MB }} MB\`"
+            echo "- **Signing SHA-256**: \`${{ env.APK_CERT_SHA256 }}\`"
+            echo "- **Download**: Available under **GitHub Releases** (\`latest\` / version tag) — no GitHub Actions artifact uploaded to preserve free-tier storage."
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Commit persistent keystore (and APK if under 95 MB) into repo
+        if: github.event_name != 'pull_request' && !startsWith(github.ref, 'refs/tags/')
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if [ "${APK_SIZE_MB:-0}" -lt 95 ]; then
+            git add -f releases/WorkBench-debug.apk
+          else
+            echo "::notice::WorkBench-debug.apk is ${APK_SIZE_MB} MB (>= 95 MB git limit); skipping git commit. Download it from GitHub Releases ('latest')."
+          fi
+          if [ -f ".github/signing/debug.keystore" ]; then
+            git add -f .github/signing/debug.keystore
+          fi
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(release): update WorkBench native signing/APK v${{ env.APP_VERSION_NAME }} [skip ci]"
+            PUSHED=false
+            for attempt in 1 2 3; do
+              if git push origin HEAD:"${{ github.ref_name }}"; then
+                PUSHED=true
+                break
+              fi
+              echo "Push attempt $attempt failed; rebasing onto latest ${{ github.ref_name }}..."
+              git fetch origin "${{ github.ref_name }}"
+              git rebase -X theirs "origin/${{ github.ref_name }}" || {
+                git rebase --abort || true
+                break
+              }
+            done
+            if [ "$PUSHED" != "true" ]; then
+              echo "::warning::Could not push APK/keystore commit back to ${{ github.ref_name }} (branch protection or conflict). Signing keystore remains cached via actions/cache."
+            fi
+          fi
+
+      - name: Move 'latest' tag & Publish Latest GitHub Release (on branch push or manual run)
+        if: github.event_name != 'pull_request' && !startsWith(github.ref, 'refs/tags/')
+        run: |
+          git tag -f latest HEAD
+          git push -f origin latest
+        continue-on-error: true
+
+      - name: Upload Latest Release APK
+        if: github.event_name != 'pull_request' && !startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: latest
+          name: WorkBench v${{ env.APP_VERSION_NAME }} (Native Compose)
+          files: releases/WorkBench-debug.apk
+          make_latest: true
+          overwrite_files: true
+          body: |
+            Automated WorkBench Native Compose (Kotlin + Jetpack Compose + GeckoView) APK build from `${{ github.ref_name }}` (commit `${{ github.sha }}`).
+            - **Version Name**: `${{ env.APP_VERSION_NAME }}`
+            - **Version Code**: `${{ env.APP_VERSION_CODE }}`
+            - **Signing SHA-256**: `${{ env.APK_CERT_SHA256 }}`
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish Tagged GitHub Release (on tag push)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v3
+        with:
+          files: releases/WorkBench-debug.apk
+          overwrite_files: true
+          generate_release_notes: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
