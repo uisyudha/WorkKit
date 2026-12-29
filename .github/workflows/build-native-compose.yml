@@ -1,0 +1,43 @@
+name: Build Native Compose APK (Alpha)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-native-compose:
+    name: Compile WorkBench Native Compose (GeckoView)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Java 17 (Temurin)
+        uses: actions/setup-java@v5
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Setup Gradle 8.10.2
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+
+      - name: Build Debug APK
+        working-directory: native-android-compose
+        run: gradle assembleDebug --no-daemon
+
+      - name: Write build summary (no Actions artifact uploaded)
+        run: |
+          {
+            echo "### WorkBench Native Compose Alpha Build"
+            echo "- Project: \`native-android-compose/\`"
+            echo "- Stack: Kotlin, Jetpack Compose, Material 3, Hilt, Room, DataStore, GeckoView"
+            echo "- Note: No GitHub Actions artifact uploaded to preserve free-tier storage."
+          } >> "$GITHUB_STEP_SUMMARY"
