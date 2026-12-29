@@ -3,14 +3,17 @@ package com.workkit.workbench.feature.main
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.workkit.workbench.core.common.AppLogger
+import com.workkit.workbench.core.database.BookmarkDao
+import com.workkit.workbench.core.database.BookmarkEntity
 import com.workkit.workbench.core.database.BrowserHistoryDao
 import com.workkit.workbench.core.database.DownloadDao
-import com.workkit.workbench.core.database.MediaTaskDao
 import com.workkit.workbench.core.database.LogEntryDao
+import com.workkit.workbench.core.database.MediaTaskDao
 import com.workkit.workbench.core.database.QuickAccessDao
 import com.workkit.workbench.core.datastore.LegacyStorageMigrator
 import com.workkit.workbench.core.datastore.UserPreferencesDataStore
 import com.workkit.workbench.domain.model.AppLogEntry
+import com.workkit.workbench.domain.model.BookmarkItem
 import com.workkit.workbench.domain.model.BrowserHistoryItem
 import com.workkit.workbench.domain.model.DohConfig
 import com.workkit.workbench.domain.model.DownloadItem
@@ -21,6 +24,9 @@ import com.workkit.workbench.domain.model.QuickAccessShortcut
 import com.workkit.workbench.domain.model.SearchEngineId
 import com.workkit.workbench.domain.model.TaskStatus
 import com.workkit.workbench.domain.model.UserPreferences
+import com.workkit.workbench.feature.browser.DohDiagnosticClient
+import com.workkit.workbench.feature.browser.DohTestOutcome
+import com.workkit.workbench.feature.browser.GeckoRuntimeHolder
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -29,6 +35,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.net.URI
+import java.net.URLEncoder
 import java.util.UUID
 import javax.inject.Inject
 
@@ -36,11 +43,15 @@ data class WorkBenchUiState(
     val preferences: UserPreferences = UserPreferences(),
     val shortcuts: List<QuickAccessShortcut> = emptyList(),
     val history: List<BrowserHistoryItem> = emptyList(),
+    val bookmarks: List<BookmarkItem> = emptyList(),
     val downloads: List<DownloadItem> = emptyList(),
     val mediaTasks: List<MediaTaskItem> = emptyList(),
     val logs: List<AppLogEntry> = emptyList(),
     val settingsOpen: Boolean = false,
     val logModuleFilter: String = "ALL",
+    val dohTesting: Boolean = false,
+    val dohTestOutcome: DohTestOutcome? = null,
+    val dohRestartRequired: Boolean = false,
 ) {
     val activeDownloadCount: Int
         get() = downloads.count {
@@ -61,15 +72,20 @@ class MainViewModel @Inject constructor(
     private val preferencesDataStore: UserPreferencesDataStore,
     private val quickAccessDao: QuickAccessDao,
     private val browserHistoryDao: BrowserHistoryDao,
+    private val bookmarkDao: BookmarkDao,
     private val downloadDao: DownloadDao,
     private val mediaTaskDao: MediaTaskDao,
     private val logEntryDao: LogEntryDao,
     private val appLogger: AppLogger,
     private val legacyStorageMigrator: LegacyStorageMigrator,
+    private val dohDiagnosticClient: DohDiagnosticClient,
+    private val geckoRuntimeHolder: GeckoRuntimeHolder,
 ) : ViewModel() {
 
     private val settingsOpen = MutableStateFlow(false)
     private val logModuleFilter = MutableStateFlow("ALL")
+    private val dohTesting = MutableStateFlow(false)
+    private val dohTestOutcome = MutableStateFlow<DohTestOutcome?>(null)
 
     init {
         viewModelScope.launch {
@@ -81,11 +97,14 @@ class MainViewModel @Inject constructor(
         preferencesDataStore.preferences,
         quickAccessDao.observeAll(),
         browserHistoryDao.observeRecent(100),
+        bookmarkDao.observeAll(),
         downloadDao.observeAll(),
         mediaTaskDao.observeAll(),
         logEntryDao.observeRecent(250),
         settingsOpen,
         logModuleFilter,
+        dohTesting,
+        dohTestOutcome,
     ) { values ->
         @Suppress("UNCHECKED_CAST")
         val prefs = values[0] as UserPreferences
@@ -98,7 +117,11 @@ class MainViewModel @Inject constructor(
             BrowserHistoryItem(it.id, it.url, it.title, it.domain, it.visitedAt)
         }
         @Suppress("UNCHECKED_CAST")
-        val downloads = (values[3] as List<com.workkit.workbench.core.database.DownloadEntity>).map {
+        val bookmarks = (values[3] as List<BookmarkEntity>).map {
+            BookmarkItem(it.id, it.url, it.title, it.createdAt)
+        }
+        @Suppress("UNCHECKED_CAST")
+        val downloads = (values[4] as List<com.workkit.workbench.core.database.DownloadEntity>).map {
             val st = DownloadStatus.entries.firstOrNull { s -> s.name == it.status } ?: DownloadStatus.QUEUED
             DownloadItem(
                 it.id, it.title, it.filename, it.url, it.source, st,
@@ -107,12 +130,12 @@ class MainViewModel @Inject constructor(
             )
         }
         @Suppress("UNCHECKED_CAST")
-        val tasks = (values[4] as List<com.workkit.workbench.core.database.MediaTaskEntity>).map {
+        val tasks = (values[5] as List<com.workkit.workbench.core.database.MediaTaskEntity>).map {
             val st = TaskStatus.entries.firstOrNull { s -> s.name == it.status } ?: TaskStatus.RUNNING
             MediaTaskItem(it.id, it.tool, it.filename, it.detailLabel, it.progress, st, it.errorMessage, it.createdAt)
         }
         @Suppress("UNCHECKED_CAST")
-        val logs = (values[5] as List<com.workkit.workbench.core.database.LogEntryEntity>).map {
+        val logs = (values[6] as List<com.workkit.workbench.core.database.LogEntryEntity>).map {
             val lv = LogLevel.entries.firstOrNull { l -> l.name == it.level } ?: LogLevel.INFO
             AppLogEntry(it.id, it.module, it.eventType, it.message, lv, it.errorDetail, it.timestamp)
         }
@@ -120,11 +143,15 @@ class MainViewModel @Inject constructor(
             preferences = prefs,
             shortcuts = shortcuts,
             history = history,
+            bookmarks = bookmarks,
             downloads = downloads,
             mediaTasks = tasks,
             logs = logs,
-            settingsOpen = values[6] as Boolean,
-            logModuleFilter = values[7] as String,
+            settingsOpen = values[7] as Boolean,
+            logModuleFilter = values[8] as String,
+            dohTesting = values[9] as Boolean,
+            dohTestOutcome = values[10] as DohTestOutcome?,
+            dohRestartRequired = geckoRuntimeHolder.isDohRestartRequired(prefs.dohConfig),
         )
     }.stateIn(
         scope = viewModelScope,
@@ -173,10 +200,29 @@ class MainViewModel @Inject constructor(
     fun updateDohConfig(config: DohConfig) {
         viewModelScope.launch {
             preferencesDataStore.setDohConfig(config)
+            geckoRuntimeHolder.persistDohConfigForNextRuntime(config)
             appLogger.log(
                 "Smart Browser",
                 "DOH_CONFIG",
-                if (config.enabled) "DoH aktif (${config.provider.label})" else "DoH nonaktif"
+                if (config.enabled) "DoH ${config.provider.label} (strict=${config.strictMode})" else "DoH nonaktif"
+            )
+        }
+    }
+
+    fun runDohTest() {
+        if (dohTesting.value) return
+        val cfg = uiState.value.preferences.dohConfig
+        viewModelScope.launch {
+            dohTesting.value = true
+            val outcome = dohDiagnosticClient.testConnection(cfg, "example.com")
+            dohTestOutcome.value = outcome
+            dohTesting.value = false
+            appLogger.log(
+                "Smart Browser",
+                "DOH_TEST",
+                if (outcome.ok) "DoH OK: ${outcome.resolvedIps.joinToString()} (${outcome.latencyMs} ms)"
+                else "DoH gagal: ${outcome.error}",
+                level = if (outcome.ok) LogLevel.SUCCESS else LogLevel.WARNING,
             )
         }
     }
@@ -185,13 +231,17 @@ class MainViewModel @Inject constructor(
         viewModelScope.launch { preferencesDataStore.setWifiOnlyDownloads(wifiOnly) }
     }
 
-    fun recordBrowserNavigation(rawInput: String): String {
+    fun resolveBrowserInput(rawInput: String): String {
         val trimmed = rawInput.trim()
-        val resolvedUrl = when {
+        return when {
             trimmed.startsWith("http://") || trimmed.startsWith("https://") -> trimmed
             trimmed.contains('.') && !trimmed.contains(' ') -> "https://$trimmed"
-            else -> "${uiState.value.effectiveSearchEngine.queryUrlPrefix}${java.net.URLEncoder.encode(trimmed, "UTF-8")}"
+            else -> "${uiState.value.effectiveSearchEngine.queryUrlPrefix}${URLEncoder.encode(trimmed, "UTF-8")}"
         }
+    }
+
+    fun recordBrowserNavigation(rawInput: String): String {
+        val resolvedUrl = resolveBrowserInput(rawInput)
         val host = runCatching { URI(resolvedUrl).host ?: resolvedUrl }.getOrDefault(resolvedUrl)
         viewModelScope.launch {
             if (!uiState.value.preferences.privacyMode) {
@@ -208,6 +258,26 @@ class MainViewModel @Inject constructor(
             appLogger.log("Smart Browser", "NAVIGATE", "Membuka $host")
         }
         return resolvedUrl
+    }
+
+    fun toggleBookmark(url: String, title: String) {
+        viewModelScope.launch {
+            val existing = uiState.value.bookmarks.firstOrNull { it.url == url }
+            if (existing != null) {
+                bookmarkDao.deleteById(existing.id)
+                appLogger.log("Smart Browser", "BOOKMARK_REMOVE", "Bookmark dihapus: $title")
+            } else {
+                bookmarkDao.upsert(
+                    BookmarkEntity(
+                        id = "bm_${UUID.randomUUID().toString().take(8)}",
+                        url = url,
+                        title = title.ifBlank { url },
+                        createdAt = System.currentTimeMillis(),
+                    )
+                )
+                appLogger.log("Smart Browser", "BOOKMARK_ADD", "Bookmark disimpan: $title")
+            }
+        }
     }
 
     fun clearLogs() {

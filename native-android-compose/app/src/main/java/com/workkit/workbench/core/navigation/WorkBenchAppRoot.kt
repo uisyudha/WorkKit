@@ -22,7 +22,6 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -36,7 +35,7 @@ import androidx.navigation.compose.rememberNavController
 import com.workkit.workbench.core.designsystem.theme.WorkBenchTheme
 import com.workkit.workbench.domain.model.HomeTab
 import com.workkit.workbench.domain.model.ToolId
-import com.workkit.workbench.feature.browser.GeckoRuntimeHolder
+import com.workkit.workbench.feature.browser.BrowserTabManager
 import com.workkit.workbench.feature.browser.SmartBrowserScreen
 import com.workkit.workbench.feature.browserhome.BrowserHomeScreen
 import com.workkit.workbench.feature.logs.LogsScreen
@@ -49,17 +48,17 @@ import com.workkit.workbench.feature.tools.ToolsHubScreen
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun WorkBenchAppRoot(
-    geckoRuntimeHolder: GeckoRuntimeHolder,
+    browserTabManager: BrowserTabManager,
     onExitApp: () -> Unit,
     viewModel: MainViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val tabsSnapshot by browserTabManager.state.collectAsStateWithLifecycle()
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route ?: WorkBenchDestination.BrowserHome.route
     val context = LocalContext.current
 
-    var activeBrowserUrl by remember { mutableStateOf("https://www.google.com") }
     var lastBackPressMs by remember { mutableLongStateOf(0L) }
 
     val isFullScreenBrowser = currentRoute == WorkBenchDestination.SmartBrowser.route
@@ -81,17 +80,26 @@ fun WorkBenchAppRoot(
     }
 
     val openTool: (ToolId) -> Unit = { toolId ->
-        val target = when (toolId) {
-            ToolId.SMART_BROWSER -> WorkBenchDestination.SmartBrowser.route
-            ToolId.VIDEO_GRAB -> WorkBenchDestination.VideoGrab.route
-            ToolId.COMPRESSOR -> WorkBenchDestination.Compressor.route
-            ToolId.EDITOR -> WorkBenchDestination.Editor.route
-            ToolId.IMAGE_CONVERTER -> WorkBenchDestination.ImageConverter.route
-            ToolId.HEALTH_API -> WorkBenchDestination.HealthApi.route
-            ToolId.DOWNLOAD_MANAGER -> WorkBenchDestination.Downloads.route
-        }
-        navController.navigate(target) {
-            launchSingleTop = true
+        if (toolId == ToolId.SMART_BROWSER) {
+            val defaultUrl = if (uiState.preferences.privacyMode) "https://duckduckgo.com" else "https://www.google.com"
+            browserTabManager.ensureTabForUrl(
+                url = tabsSnapshot.activeTab?.url ?: defaultUrl,
+                isPrivate = uiState.preferences.privacyMode,
+            )
+            navController.navigate(WorkBenchDestination.SmartBrowser.route) {
+                launchSingleTop = true
+            }
+        } else {
+            val target = when (toolId) {
+                ToolId.VIDEO_GRAB -> WorkBenchDestination.VideoGrab.route
+                ToolId.COMPRESSOR -> WorkBenchDestination.Compressor.route
+                ToolId.EDITOR -> WorkBenchDestination.Editor.route
+                ToolId.IMAGE_CONVERTER -> WorkBenchDestination.ImageConverter.route
+                ToolId.HEALTH_API -> WorkBenchDestination.HealthApi.route
+                ToolId.DOWNLOAD_MANAGER -> WorkBenchDestination.Downloads.route
+                ToolId.SMART_BROWSER -> WorkBenchDestination.SmartBrowser.route
+            }
+            navController.navigate(target) { launchSingleTop = true }
         }
     }
 
@@ -186,26 +194,21 @@ fun WorkBenchAppRoot(
                     BrowserHomeScreen(
                         uiState = uiState,
                         onSubmitUrl = { input ->
-                            activeBrowserUrl = viewModel.recordBrowserNavigation(input)
+                            val url = viewModel.resolveBrowserInput(input)
+                            browserTabManager.ensureTabForUrl(url, uiState.preferences.privacyMode)
                             navController.navigate(WorkBenchDestination.SmartBrowser.route) {
                                 launchSingleTop = true
                             }
                         },
                         onOpenTool = openTool,
                         onSeeAllTools = {
-                            navController.navigate(WorkBenchDestination.Tools.route) {
-                                launchSingleTop = true
-                            }
+                            navController.navigate(WorkBenchDestination.Tools.route) { launchSingleTop = true }
                         },
                         onOpenQueue = {
-                            navController.navigate(WorkBenchDestination.Queue.route) {
-                                launchSingleTop = true
-                            }
+                            navController.navigate(WorkBenchDestination.Queue.route) { launchSingleTop = true }
                         },
                         onOpenLogs = {
-                            navController.navigate(WorkBenchDestination.Logs.route) {
-                                launchSingleTop = true
-                            }
+                            navController.navigate(WorkBenchDestination.Logs.route) { launchSingleTop = true }
                         },
                     )
                 }
@@ -226,12 +229,49 @@ fun WorkBenchAppRoot(
                     )
                 }
                 composable(WorkBenchDestination.SmartBrowser.route) {
+                    val activeTab = tabsSnapshot.activeTab
+                    val activeSession = browserTabManager.getSession(activeTab?.id)
                     SmartBrowserScreen(
-                        runtime = geckoRuntimeHolder.getOrCreateRuntime(),
-                        initialUrl = activeBrowserUrl,
-                        isPrivate = uiState.preferences.privacyMode,
-                        onNavigateSubmit = { raw -> viewModel.recordBrowserNavigation(raw) },
+                        tabsSnapshot = tabsSnapshot,
+                        activeSession = activeSession,
+                        bookmarks = uiState.bookmarks,
+                        history = uiState.history,
+                        adShieldEnabled = uiState.preferences.adShieldEnabled,
+                        privacyMode = uiState.preferences.privacyMode,
+                        onSubmitAddress = { raw ->
+                            val url = viewModel.resolveBrowserInput(raw)
+                            val id = activeTab?.id
+                            if (id != null) browserTabManager.navigateTab(id, url)
+                            else browserTabManager.openNewTab(url, uiState.preferences.privacyMode)
+                        },
+                        onBack = { activeTab?.id?.let(browserTabManager::goBack) },
+                        onForward = { activeTab?.id?.let(browserTabManager::goForward) },
+                        onReloadOrStop = {
+                            activeTab?.let { tab ->
+                                if (tab.isLoading) browserTabManager.stop(tab.id)
+                                else browserTabManager.reload(tab.id)
+                            }
+                        },
+                        onNewTab = { isPriv ->
+                            val home = if (isPriv) "https://duckduckgo.com" else "https://www.google.com"
+                            browserTabManager.openNewTab(home, isPriv)
+                        },
+                        onSwitchTab = browserTabManager::switchTab,
+                        onCloseTab = browserTabManager::closeTab,
+                        onCloseAllPrivate = browserTabManager::closeAllPrivateTabs,
+                        onToggleDesktop = { activeTab?.id?.let(browserTabManager::toggleDesktopMode) },
+                        onToggleAdShield = { viewModel.setAdShieldEnabled(!uiState.preferences.adShieldEnabled) },
+                        onRefreshFilters = browserTabManager::refreshAdBlockFilters,
+                        onToggleBookmark = viewModel::toggleBookmark,
+                        onQueueMediaDownload = { url, title ->
+                            browserTabManager.queueDownloadFromBrowser(url, title, source = "sniffer")
+                        },
+                        onOpenUrlFromSheet = { url ->
+                            activeTab?.id?.let { browserTabManager.navigateTab(it, url) }
+                                ?: browserTabManager.openNewTab(url, uiState.preferences.privacyMode)
+                        },
                         onCloseToHome = { navController.popBackStack() },
+                        onClearNotice = browserTabManager::clearNotice,
                     )
                 }
                 composable(WorkBenchDestination.VideoGrab.route) {
@@ -258,12 +298,16 @@ fun WorkBenchAppRoot(
         if (uiState.settingsOpen) {
             SettingsDialog(
                 preferences = uiState.preferences,
+                dohTesting = uiState.dohTesting,
+                dohTestOutcome = uiState.dohTestOutcome,
+                dohRestartRequired = uiState.dohRestartRequired,
                 onDismiss = { viewModel.setSettingsOpen(false) },
                 onToggleDarkTheme = viewModel::toggleDarkTheme,
                 onToggleAdShield = viewModel::setAdShieldEnabled,
                 onTogglePrivacyMode = viewModel::setPrivacyMode,
                 onSelectSearchEngine = viewModel::setSearchEngine,
                 onUpdateDohConfig = viewModel::updateDohConfig,
+                onRunDohTest = viewModel::runDohTest,
                 onToggleWifiOnly = viewModel::setWifiOnlyDownloads,
                 onClearHistory = viewModel::clearHistory,
             )

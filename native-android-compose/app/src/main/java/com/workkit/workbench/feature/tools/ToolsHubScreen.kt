@@ -52,8 +52,8 @@ fun ToolsHubScreen(
     val modules = listOf(
         ToolCardMeta(
             ToolId.SMART_BROWSER,
-            "GeckoView engine, tab, adblock, video sniffer & DoH",
-            "Fase 4 — Shell GeckoView aktif",
+            "GeckoView engine, multi-tab, adblock, video sniffer & DoH",
+            "Fase 4 — Siap uji perangkat (DoH network.trr.*)",
             Icons.Outlined.Public,
         ),
         ToolCardMeta(

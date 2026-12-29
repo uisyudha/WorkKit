@@ -112,6 +112,20 @@ class UserPreferencesDataStore @Inject constructor(
         context.workBenchDataStore.edit { it[Keys.WIFI_ONLY_DOWNLOADS] = wifiOnly }
     }
 
+    suspend fun incrementBlockedAds() {
+        context.workBenchDataStore.edit { it[Keys.BLOCKED_ADS] = (it[Keys.BLOCKED_ADS] ?: 0L) + 1L }
+    }
+
+    suspend fun incrementBlockedPopups() {
+        context.workBenchDataStore.edit { it[Keys.BLOCKED_POPUPS] = (it[Keys.BLOCKED_POPUPS] ?: 0L) + 1L }
+    }
+
+    suspend fun incrementBlockedRedirects() {
+        context.workBenchDataStore.edit {
+            it[Keys.BLOCKED_REDIRECTS] = (it[Keys.BLOCKED_REDIRECTS] ?: 0L) + 1L
+        }
+    }
+
     suspend fun markLegacyMigrated() {
         context.workBenchDataStore.edit { it[Keys.LEGACY_MIGRATED] = true }
     }

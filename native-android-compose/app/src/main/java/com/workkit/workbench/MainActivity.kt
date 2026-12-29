@@ -5,7 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import com.workkit.workbench.core.navigation.WorkBenchAppRoot
-import com.workkit.workbench.feature.browser.GeckoRuntimeHolder
+import com.workkit.workbench.feature.browser.BrowserTabManager
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 
@@ -13,14 +13,14 @@ import javax.inject.Inject
 class MainActivity : ComponentActivity() {
 
     @Inject
-    lateinit var geckoRuntimeHolder: GeckoRuntimeHolder
+    lateinit var browserTabManager: BrowserTabManager
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
             WorkBenchAppRoot(
-                geckoRuntimeHolder = geckoRuntimeHolder,
+                browserTabManager = browserTabManager,
                 onExitApp = { finish() },
             )
         }

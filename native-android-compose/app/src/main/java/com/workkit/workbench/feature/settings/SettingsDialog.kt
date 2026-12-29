@@ -13,6 +13,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -29,17 +30,22 @@ import com.workkit.workbench.domain.model.DohConfig
 import com.workkit.workbench.domain.model.DohProviderId
 import com.workkit.workbench.domain.model.SearchEngineId
 import com.workkit.workbench.domain.model.UserPreferences
+import com.workkit.workbench.feature.browser.DohTestOutcome
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsDialog(
     preferences: UserPreferences,
+    dohTesting: Boolean,
+    dohTestOutcome: DohTestOutcome?,
+    dohRestartRequired: Boolean,
     onDismiss: () -> Unit,
     onToggleDarkTheme: () -> Unit,
     onToggleAdShield: (Boolean) -> Unit,
     onTogglePrivacyMode: (Boolean) -> Unit,
     onSelectSearchEngine: (SearchEngineId) -> Unit,
     onUpdateDohConfig: (DohConfig) -> Unit,
+    onRunDohTest: () -> Unit,
     onToggleWifiOnly: (Boolean) -> Unit,
     onClearHistory: () -> Unit,
 ) {
@@ -55,28 +61,17 @@ fun SettingsDialog(
                 modifier = Modifier
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                SettingSwitchRow(
-                    title = "Mode Gelap",
-                    checked = preferences.darkTheme,
-                    onCheckedChange = { onToggleDarkTheme() },
+                SettingSwitchRow("Mode Gelap", preferences.darkTheme) { onToggleDarkTheme() }
+                SettingSwitchRow("AdShield (Blokir Iklan)", preferences.adShieldEnabled, onToggleAdShield)
+                Text(
+                    text = "Terblokir: ${preferences.adBlockStats.blockedAds} iklan · ${preferences.adBlockStats.blockedPopups} popup · ${preferences.adBlockStats.blockedRedirects} redirect",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                SettingSwitchRow(
-                    title = "AdShield (Blokir Iklan)",
-                    checked = preferences.adShieldEnabled,
-                    onCheckedChange = onToggleAdShield,
-                )
-                SettingSwitchRow(
-                    title = "Mode Privasi (Auto DuckDuckGo)",
-                    checked = preferences.privacyMode,
-                    onCheckedChange = onTogglePrivacyMode,
-                )
-                SettingSwitchRow(
-                    title = "Unduh Hanya via Wi-Fi",
-                    checked = preferences.wifiOnlyDownloads,
-                    onCheckedChange = onToggleWifiOnly,
-                )
+                SettingSwitchRow("Mode Privasi (Auto DuckDuckGo)", preferences.privacyMode, onTogglePrivacyMode)
+                SettingSwitchRow("Unduh Hanya via Wi-Fi", preferences.wifiOnlyDownloads, onToggleWifiOnly)
 
                 Text("Mesin Pencari Default", style = MaterialTheme.typography.titleMedium)
                 FlowRow(
@@ -93,7 +88,7 @@ fun SettingsDialog(
                 }
 
                 Spacer(modifier = Modifier.height(4.dp))
-                Text("Private DoH (Scope Browser)", style = MaterialTheme.typography.titleMedium)
+                Text("Private DoH GeckoView (Scope Browser)", style = MaterialTheme.typography.titleMedium)
                 SettingSwitchRow(
                     title = "Aktifkan DNS over HTTPS",
                     checked = preferences.dohConfig.enabled,
@@ -102,7 +97,7 @@ fun SettingsDialog(
                     },
                 )
                 SettingSwitchRow(
-                    title = "Strict Mode (Cegah Fallback Sistem)",
+                    title = "Strict Mode (Cegah Fallback DNS Sistem)",
                     checked = preferences.dohConfig.strictMode,
                     onCheckedChange = { strict ->
                         onUpdateDohConfig(preferences.dohConfig.copy(strictMode = strict))
@@ -135,15 +130,45 @@ fun SettingsDialog(
                     )
                 }
 
+                if (dohRestartRequired) {
+                    Text(
+                        text = "Mulai ulang aplikasi agar perubahan DoH diterapkan ke GeckoRuntime.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = onRunDohTest,
+                    enabled = !dohTesting && preferences.dohConfig.enabled,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(if (dohTesting) "Menguji DoH..." else "Uji Koneksi DoH (example.com)")
+                }
+
+                if (dohTestOutcome != null) {
+                    Text(
+                        text = if (dohTestOutcome.ok) {
+                            "DoH OK: ${dohTestOutcome.resolvedIps.joinToString()} (${dohTestOutcome.latencyMs} ms)"
+                        } else {
+                            "DoH gagal: ${dohTestOutcome.error ?: "Error"}"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (dohTestOutcome.ok) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.error
+                        },
+                    )
+                }
+
                 TextButton(onClick = onClearHistory) {
                     Text("Hapus Riwayat Browser")
                 }
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Tutup")
-            }
+            TextButton(onClick = onDismiss) { Text("Tutup") }
         },
     )
 }
