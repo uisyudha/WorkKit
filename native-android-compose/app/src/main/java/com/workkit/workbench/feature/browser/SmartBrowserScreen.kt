@@ -90,6 +90,7 @@ fun SmartBrowserScreen(
     onNewTab: (Boolean) -> Unit,
     onSwitchTab: (String) -> Unit,
     onCloseTab: (String) -> Unit,
+    onRestoreClosedTab: (String) -> Unit = {},
     onCloseAllPrivate: () -> Unit,
     onToggleDesktop: () -> Unit,
     onToggleAdShield: () -> Unit,
@@ -456,6 +457,63 @@ fun SmartBrowserScreen(
                                 }
                                 IconButton(onClick = { onCloseTab(tab.id) }) {
                                     Icon(Icons.Outlined.Close, contentDescription = "Tutup tab")
+                                }
+                            }
+                        }
+                    }
+                    if (tabsSnapshot.recentlyClosed.isNotEmpty()) {
+                        item(key = "recently_closed_header") {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "Baru Ditutup (${tabsSnapshot.recentlyClosed.size})",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        items(tabsSnapshot.recentlyClosed, key = { it.id }) { closed ->
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        onRestoreClosedTab(closed.id)
+                                        showTabsDialog = false
+                                    },
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.History,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                        tint = MaterialTheme.colorScheme.primary,
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = closed.title,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = closed.url,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    Text(
+                                        text = "Pulihkan",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
                                 }
                             }
                         }

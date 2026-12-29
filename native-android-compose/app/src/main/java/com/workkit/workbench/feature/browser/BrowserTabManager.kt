@@ -8,7 +8,9 @@ import com.workkit.workbench.domain.model.LogLevel
 import com.workkit.workbench.feature.downloads.DownloadManagerController
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -52,6 +54,7 @@ data class BrowserTabUiState(
 data class BrowserTabsSnapshot(
     val tabs: List<BrowserTabUiState> = emptyList(),
     val activeTabId: String? = null,
+    val recentlyClosed: List<PersistedTabRecord> = emptyList(),
     val filterRuleCount: Int = AdBlockEngine.BUNDLED_DOMAINS.size,
     val updatingFilters: Boolean = false,
     val statusNotice: String? = null,
@@ -62,7 +65,8 @@ data class BrowserTabsSnapshot(
 
 /**
  * Owns live GeckoSession instances across the entire app lifetime so switching
- * between Browser, Tools, Queue, and Logs preserves open tabs and page state.
+ * between Browser, Tools, Queue, and Logs preserves open tabs and page state,
+ * while persisting non-private tabs across process restarts via [BrowserTabStore].
  */
 @Singleton
 class BrowserTabManager @Inject constructor(
@@ -70,11 +74,13 @@ class BrowserTabManager @Inject constructor(
     private val adBlockEngine: AdBlockEngine,
     private val preferencesDataStore: UserPreferencesDataStore,
     private val browserHistoryDao: BrowserHistoryDao,
+    private val browserTabStore: BrowserTabStore,
     private val downloadManagerController: DownloadManagerController,
     private val appLogger: AppLogger,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val sessions = LinkedHashMap<String, GeckoSession>()
+    private var persistJob: Job? = null
 
     @Volatile
     private var adShieldEnabled: Boolean = true
@@ -88,6 +94,37 @@ class BrowserTabManager @Inject constructor(
             _state.update { it.copy(filterRuleCount = adBlockEngine.getRuleCount()) }
         }
         scope.launch {
+            val persisted = browserTabStore.load()
+            if (persisted.tabs.isNotEmpty() || persisted.recentlyClosed.isNotEmpty()) {
+                _state.update { current ->
+                    if (current.tabs.isEmpty()) {
+                        val restoredTabs = persisted.tabs.map { rec ->
+                            BrowserTabUiState(
+                                id = rec.id,
+                                title = rec.title.ifBlank { hostOf(rec.url) },
+                                url = rec.url,
+                                isPrivate = false,
+                                desktopMode = rec.desktopMode,
+                            )
+                        }
+                        val active = restoredTabs.firstOrNull { it.id == persisted.activeTabId }?.id
+                            ?: restoredTabs.lastOrNull()?.id
+                        current.copy(
+                            tabs = restoredTabs,
+                            activeTabId = active,
+                            recentlyClosed = persisted.recentlyClosed,
+                        )
+                    } else {
+                        current.copy(
+                            recentlyClosed = (current.recentlyClosed + persisted.recentlyClosed)
+                                .distinctBy { it.id }
+                                .take(BrowserTabStore.MAX_RECENTLY_CLOSED),
+                        )
+                    }
+                }
+            }
+        }
+        scope.launch {
             preferencesDataStore.preferences.collect { prefs ->
                 adShieldEnabled = prefs.adShieldEnabled
             }
@@ -99,10 +136,49 @@ class BrowserTabManager @Inject constructor(
         return sessions[tabId]
     }
 
+    /**
+     * Lazily creates and opens a GeckoSession for a restored tab only when the user
+     * actually views or interacts with it, avoiding eager cold-start memory spikes.
+     */
+    fun ensureSessionOpened(tabId: String?, loadInitialUrl: Boolean = true): GeckoSession? {
+        val targetTab = if (tabId != null) {
+            _state.value.tabs.firstOrNull { it.id == tabId }
+        } else {
+            _state.value.activeTab
+        } ?: return null
+
+        sessions[targetTab.id]?.let { return it }
+
+        val runtime = runtimeHolder.getOrCreateRuntime()
+        val settings = GeckoSessionSettings.Builder()
+            .usePrivateMode(targetTab.isPrivate)
+            .useTrackingProtection(adShieldEnabled)
+            .userAgentMode(
+                if (targetTab.desktopMode) {
+                    GeckoSessionSettings.USER_AGENT_MODE_DESKTOP
+                } else {
+                    GeckoSessionSettings.USER_AGENT_MODE_MOBILE
+                }
+            )
+            .build()
+        val session = GeckoSession(settings)
+        attachDelegates(targetTab.id, session, targetTab.isPrivate)
+        session.open(runtime)
+        sessions[targetTab.id] = session
+        if (loadInitialUrl) {
+            updateTab(targetTab.id) { it.copy(isLoading = true, progress = 5) }
+            session.loadUri(targetTab.url.ifBlank { defaultHomeUrl(targetTab.isPrivate) })
+        }
+        return session
+    }
+
     fun ensureTabForUrl(url: String, isPrivate: Boolean): String {
         val current = _state.value.activeTab
         if (current != null && current.isPrivate == isPrivate) {
-            if (url.isNotBlank() && url != current.url) {
+            val hadSession = sessions.containsKey(current.id)
+            val willNavigate = url.isNotBlank() && (url != current.url || !hadSession)
+            ensureSessionOpened(current.id, loadInitialUrl = !willNavigate)
+            if (willNavigate) {
                 navigateTab(current.id, url)
             }
             return current.id
@@ -139,6 +215,7 @@ class BrowserTabManager @Inject constructor(
             )
         }
         session.loadUri(url)
+        if (!isPrivate) schedulePersist()
         return tabId
     }
 
@@ -167,16 +244,20 @@ class BrowserTabManager @Inject constructor(
                 activeTabId = tabId,
             )
         }
+        if (!isPrivate) schedulePersist()
         return session
     }
 
     fun switchTab(tabId: String) {
-        if (sessions.containsKey(tabId)) {
+        if (_state.value.tabs.any { it.id == tabId }) {
             _state.update { it.copy(activeTabId = tabId) }
+            ensureSessionOpened(tabId)
+            schedulePersist()
         }
     }
 
     fun closeTab(tabId: String) {
+        val closedTab = _state.value.tabs.firstOrNull { it.id == tabId }
         val session = sessions.remove(tabId)
         session?.close()
         _state.update { snap ->
@@ -185,8 +266,74 @@ class BrowserTabManager @Inject constructor(
                 snap.activeTabId != tabId -> snap.activeTabId
                 else -> remaining.lastOrNull()?.id
             }
-            snap.copy(tabs = remaining, activeTabId = nextActive)
+            val updatedClosed = if (
+                closedTab != null &&
+                !closedTab.isPrivate &&
+                (closedTab.url.startsWith("http://") || closedTab.url.startsWith("https://"))
+            ) {
+                val rec = PersistedTabRecord(
+                    id = "closed_${UUID.randomUUID().toString().take(8)}",
+                    title = closedTab.title.ifBlank { hostOf(closedTab.url) },
+                    url = closedTab.url,
+                    desktopMode = closedTab.desktopMode,
+                )
+                (listOf(rec) + snap.recentlyClosed.filterNot { it.url == rec.url })
+                    .take(BrowserTabStore.MAX_RECENTLY_CLOSED)
+            } else {
+                snap.recentlyClosed
+            }
+            snap.copy(
+                tabs = remaining,
+                activeTabId = nextActive,
+                recentlyClosed = updatedClosed,
+            )
         }
+        if (closedTab?.isPrivate != true) schedulePersist()
+    }
+
+    fun restoreLastClosedTab() {
+        val latest = _state.value.recentlyClosed.firstOrNull() ?: return
+        restoreClosedTab(latest.id)
+    }
+
+    fun restoreClosedTab(closedId: String) {
+        val record = _state.value.recentlyClosed.firstOrNull { it.id == closedId } ?: return
+        val tabId = "tab_${UUID.randomUUID().toString().take(8)}"
+        val runtime = runtimeHolder.getOrCreateRuntime()
+        val settings = GeckoSessionSettings.Builder()
+            .usePrivateMode(false)
+            .useTrackingProtection(adShieldEnabled)
+            .userAgentMode(
+                if (record.desktopMode) {
+                    GeckoSessionSettings.USER_AGENT_MODE_DESKTOP
+                } else {
+                    GeckoSessionSettings.USER_AGENT_MODE_MOBILE
+                }
+            )
+            .build()
+        val session = GeckoSession(settings)
+        attachDelegates(tabId, session, isPrivate = false)
+        session.open(runtime)
+        sessions[tabId] = session
+        val restored = BrowserTabUiState(
+            id = tabId,
+            title = record.title.ifBlank { hostOf(record.url) },
+            url = record.url,
+            isPrivate = false,
+            desktopMode = record.desktopMode,
+            isLoading = true,
+            progress = 5,
+        )
+        _state.update { snap ->
+            snap.copy(
+                tabs = snap.tabs + restored,
+                activeTabId = tabId,
+                recentlyClosed = snap.recentlyClosed.filterNot { it.id == closedId },
+                statusNotice = "Tab dipulihkan: ${restored.title}",
+            )
+        }
+        session.loadUri(record.url)
+        schedulePersist()
     }
 
     fun closeAllPrivateTabs() {
@@ -206,9 +353,11 @@ class BrowserTabManager @Inject constructor(
     }
 
     fun navigateTab(tabId: String, url: String) {
-        val session = sessions[tabId] ?: return
+        val current = _state.value.tabs.firstOrNull { it.id == tabId } ?: return
+        val session = sessions[tabId] ?: ensureSessionOpened(tabId, loadInitialUrl = false) ?: return
         updateTab(tabId) { it.copy(url = url, isLoading = true, progress = 5) }
         session.loadUri(url)
+        if (!current.isPrivate) schedulePersist()
     }
 
     fun goBack(tabId: String) {
@@ -220,7 +369,8 @@ class BrowserTabManager @Inject constructor(
     }
 
     fun reload(tabId: String) {
-        sessions[tabId]?.reload()
+        val session = sessions[tabId] ?: ensureSessionOpened(tabId)
+        session?.reload()
     }
 
     fun stop(tabId: String) {
@@ -238,6 +388,7 @@ class BrowserTabManager @Inject constructor(
         }
         updateTab(tabId) { it.copy(desktopMode = nextDesktop) }
         session.reload()
+        if (!current.isPrivate) schedulePersist()
     }
 
     fun clearNotice() {
@@ -300,6 +451,7 @@ class BrowserTabManager @Inject constructor(
                 updateTab(tabId) { it.copy(url = url) }
                 sniffMediaUrl(tabId, url, url)
                 if (!isPrivate && (url.startsWith("http://") || url.startsWith("https://"))) {
+                    schedulePersist()
                     scope.launch {
                         val host = hostOf(url)
                         browserHistoryDao.upsert(
@@ -375,6 +527,7 @@ class BrowserTabManager @Inject constructor(
             override fun onTitleChange(session: GeckoSession, title: String?) {
                 if (!title.isNullOrBlank()) {
                     updateTab(tabId) { it.copy(title = title) }
+                    if (!isPrivate) schedulePersist()
                 }
             }
 
@@ -425,6 +578,19 @@ class BrowserTabManager @Inject constructor(
                 )
                 tab.copy(detectedMedia = (listOf(item) + tab.detectedMedia).take(20))
             }
+        }
+    }
+
+    private fun schedulePersist() {
+        persistJob?.cancel()
+        persistJob = scope.launch {
+            delay(350L)
+            val snap = _state.value
+            browserTabStore.save(
+                tabs = snap.tabs,
+                activeTabId = snap.activeTabId,
+                recentlyClosed = snap.recentlyClosed,
+            )
         }
     }
 

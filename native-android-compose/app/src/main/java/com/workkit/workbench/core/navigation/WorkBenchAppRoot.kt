@@ -20,6 +20,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
@@ -99,10 +100,13 @@ fun WorkBenchAppRoot(
 
     val openTool: (ToolId) -> Unit = { toolId ->
         if (toolId == ToolId.SMART_BROWSER) {
-            val defaultUrl = if (uiState.preferences.privacyMode) "https://duckduckgo.com" else "https://www.google.com"
+            val isPrivate = uiState.preferences.privacyMode
+            val defaultUrl = if (isPrivate) "https://duckduckgo.com" else "https://www.google.com"
+            val active = tabsSnapshot.activeTab
+            val targetUrl = if (active != null && active.isPrivate == isPrivate) active.url else defaultUrl
             browserTabManager.ensureTabForUrl(
-                url = tabsSnapshot.activeTab?.url ?: defaultUrl,
-                isPrivate = uiState.preferences.privacyMode,
+                url = targetUrl,
+                isPrivate = isPrivate,
             )
             navController.navigate(WorkBenchDestination.SmartBrowser.route) {
                 launchSingleTop = true
@@ -236,7 +240,7 @@ fun WorkBenchAppRoot(
                 composable(WorkBenchDestination.Queue.route) {
                     QueueScreen(
                         uiState = uiState,
-                        onCancelDownload = viewModel::cancelDownload,
+                        onCancelDownload = downloadManagerController::cancelDownload,
                     )
                 }
                 composable(WorkBenchDestination.Logs.route) {
@@ -249,6 +253,11 @@ fun WorkBenchAppRoot(
                 composable(WorkBenchDestination.SmartBrowser.route) {
                     val activeTab = tabsSnapshot.activeTab
                     val activeSession = browserTabManager.getSession(activeTab?.id)
+                    LaunchedEffect(activeTab?.id) {
+                        if (activeTab != null && browserTabManager.getSession(activeTab.id) == null) {
+                            browserTabManager.ensureSessionOpened(activeTab.id)
+                        }
+                    }
                     SmartBrowserScreen(
                         tabsSnapshot = tabsSnapshot,
                         activeSession = activeSession,
@@ -276,6 +285,7 @@ fun WorkBenchAppRoot(
                         },
                         onSwitchTab = browserTabManager::switchTab,
                         onCloseTab = browserTabManager::closeTab,
+                        onRestoreClosedTab = browserTabManager::restoreClosedTab,
                         onCloseAllPrivate = browserTabManager::closeAllPrivateTabs,
                         onToggleDesktop = { activeTab?.id?.let(browserTabManager::toggleDesktopMode) },
                         onToggleAdShield = { viewModel.setAdShieldEnabled(!uiState.preferences.adShieldEnabled) },
