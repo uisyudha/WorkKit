@@ -24,27 +24,39 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * In-process loopback HTTP/CONNECT proxy wired into Android WebView via androidx.webkit.ProxyController.
+ * In-process IPv4 loopback HTTP/CONNECT proxy wired into Android WebView via
+ * androidx.webkit.ProxyController.
  *
  * Allows Android WebView traffic (HTTPS, HTTP/2, WebSockets, POST, cookies, Turnstile, YouTube)
  * to resolve hostnames via WorkKitDohResolver (RFC 8484 DoH with bootstrap IPs) WITHOUT enabling
  * a system VPN or modifying Android Private DNS settings.
  *
  * End-to-end TLS stays untouched inside Chromium (SNI, certificate validation, and HTTP/2 remain native).
+ *
+ * Key hardening against ERR_PROXY_CONNECTION_FAILED:
+ * - Explicitly binds to IPv4 127.0.0.1 (never InetAddress.getLoopbackAddress(), which can return ::1).
+ * - Confirms the accept loop is running and reachable via a loopback self-probe before applying ProxyController.
+ * - Clears ProxyController override before closing the listening socket on disable, guarded by a generation token.
+ * - Adds ProxyConfig.Builder.addDirect() as a safety fallback if the local socket ever hiccups.
  */
 public final class WorkKitLocalDohProxy {
 
     private static final String LOG_TAG = "WorkKitLocalDohProxy";
+    private static final byte[] IPV4_LOOPBACK = new byte[] { 127, 0, 0, 1 };
     private static final int UPSTREAM_CONNECT_TIMEOUT_MS = 7000;
     private static final int CLIENT_HEADER_TIMEOUT_MS = 10000;
+    private static final int SELF_PROBE_TIMEOUT_MS = 1200;
     private static final int MAX_HEADER_LINE_BYTES = 16 * 1024;
     private static final int MAX_HEADER_LINES = 100;
     private static final int MAX_CONCURRENT_TUNNELS = 64;
@@ -64,6 +76,8 @@ public final class WorkKitLocalDohProxy {
 
     private static final AtomicBoolean running = new AtomicBoolean(false);
     private static final AtomicBoolean proxyOverrideApplied = new AtomicBoolean(false);
+    private static final AtomicBoolean starting = new AtomicBoolean(false);
+    private static final AtomicLong lifecycleGen = new AtomicLong(0L);
     private static final AtomicInteger resolvedViaDohCount = new AtomicInteger(0);
     private static final AtomicInteger tunnelErrorCount = new AtomicInteger(0);
 
@@ -79,14 +93,15 @@ public final class WorkKitLocalDohProxy {
             WorkKitDohResolver.ensureLoaded(ctx);
         }
         if (WorkKitDohResolver.isEnabled()) {
-            startAndApplyOverride();
+            startAndApplyOverrideAsync();
         } else {
             clearOverrideAndStop();
         }
     }
 
     public static boolean isProxyActive() {
-        return running.get() && proxyOverrideApplied.get() && listenPort > 0;
+        ServerSocket ss = serverSocket;
+        return running.get() && proxyOverrideApplied.get() && ss != null && !ss.isClosed() && listenPort > 0;
     }
 
     public static int getListenPort() {
@@ -122,86 +137,156 @@ public final class WorkKitLocalDohProxy {
             return "Proxy DoH lokal aktif (127.0.0.1:" + listenPort + ") · tanpa VPN / Private DNS";
         }
         if (!lastError.isEmpty()) {
-            return "Mode fallback resolver: " + lastError;
+            return "Mode fallback DNS langsung: " + lastError;
         }
         return "Menyiapkan proxy DoH lokal...";
     }
 
-    private static synchronized void startAndApplyOverride() {
+    private static synchronized void startAndApplyOverrideAsync() {
         if (!isProxyOverrideSupported()) {
             lastError = "WebView perangkat belum mendukung ProxyController override";
             Log.w(LOG_TAG, lastError);
             return;
         }
 
-        if (!running.get() || serverSocket == null || serverSocket.isClosed()) {
-            try {
-                ServerSocket ss = new ServerSocket(0, 64, InetAddress.getLoopbackAddress());
-                serverSocket = ss;
-                listenPort = ss.getLocalPort();
-                running.set(true);
-                lastError = "";
-                proxyExecutor.execute(() -> acceptLoop(ss));
-                Log.i(LOG_TAG, "Started local DoH proxy on 127.0.0.1:" + listenPort);
-            } catch (Throwable err) {
-                lastError = err.getMessage() != null ? err.getMessage() : "Gagal membuka proxy DoH lokal";
-                Log.e(LOG_TAG, lastError, err);
-                running.set(false);
-                listenPort = 0;
-                return;
-            }
+        // Fast path: socket already alive on IPv4 127.0.0.1 and override active
+        ServerSocket existing = serverSocket;
+        if (running.get() && proxyOverrideApplied.get() && existing != null && !existing.isClosed() && listenPort > 0) {
+            return;
         }
 
-        final int port = listenPort;
-        mainHandler.post(() -> {
-            try {
-                ProxyConfig config = new ProxyConfig.Builder()
-                    .addProxyRule("http://127.0.0.1:" + port)
-                    .addBypassRule("localhost")
-                    .addBypassRule("127.0.0.1")
-                    .addBypassRule("[::1]")
-                    .addBypassRule("<local>")
-                    .addBypassRule("*.local")
-                    .addBypassRule("appassets.androidplatform.net")
-                    .build();
+        if (!starting.compareAndSet(false, true)) {
+            return;
+        }
 
-                ProxyController.getInstance().setProxyOverride(config, mainExecutor, () -> {
-                    proxyOverrideApplied.set(true);
-                    Log.i(LOG_TAG, "WebView ProxyController override active -> 127.0.0.1:" + port);
+        final long gen = lifecycleGen.incrementAndGet();
+        proxyExecutor.execute(() -> {
+            try {
+                ServerSocket ss = serverSocket;
+                int port = listenPort;
+
+                if (!running.get() || ss == null || ss.isClosed() || port <= 0) {
+                    closeSocketQuietly(ss);
+                    InetAddress ipv4Loopback = InetAddress.getByAddress(IPV4_LOOPBACK);
+                    ServerSocket newSocket = new ServerSocket();
+                    newSocket.setReuseAddress(true);
+                    newSocket.bind(new InetSocketAddress(ipv4Loopback, 0), 128);
+                    port = newSocket.getLocalPort();
+
+                    if (lifecycleGen.get() != gen) {
+                        closeSocketQuietly(newSocket);
+                        return;
+                    }
+
+                    serverSocket = newSocket;
+                    listenPort = port;
+                    running.set(true);
+                    lastError = "";
+
+                    final CountDownLatch loopStarted = new CountDownLatch(1);
+                    final ServerSocket acceptedSocket = newSocket;
+                    proxyExecutor.execute(() -> acceptLoop(acceptedSocket, loopStarted));
+                    loopStarted.await(500, TimeUnit.MILLISECONDS);
+                    ss = newSocket;
+                }
+
+                // Verify IPv4 127.0.0.1:<port> is actually reachable before pointing WebView at it
+                if (!verifyLoopbackReachable(port)) {
+                    throw new IOException("Loopback proxy 127.0.0.1:" + port + " tidak merespons self-check");
+                }
+
+                if (lifecycleGen.get() != gen) {
+                    return;
+                }
+
+                final int verifiedPort = port;
+                mainHandler.post(() -> {
+                    if (lifecycleGen.get() != gen || !running.get()) {
+                        return;
+                    }
+                    try {
+                        ProxyConfig config = new ProxyConfig.Builder()
+                            .addProxyRule("http://127.0.0.1:" + verifiedPort)
+                            .addDirect()
+                            .addBypassRule("localhost")
+                            .addBypassRule("127.0.0.1")
+                            .addBypassRule("[::1]")
+                            .addBypassRule("<local>")
+                            .addBypassRule("*.local")
+                            .addBypassRule("appassets.androidplatform.net")
+                            .build();
+
+                        ProxyController.getInstance().setProxyOverride(config, mainExecutor, () -> {
+                            if (lifecycleGen.get() == gen && running.get()) {
+                                proxyOverrideApplied.set(true);
+                                lastError = "";
+                                Log.i(LOG_TAG, "WebView ProxyController active -> http://127.0.0.1:" + verifiedPort);
+                            }
+                        });
+                    } catch (Throwable err) {
+                        proxyOverrideApplied.set(false);
+                        lastError = err.getMessage() != null ? err.getMessage() : "Gagal menerapkan proxy WebView";
+                        Log.e(LOG_TAG, lastError, err);
+                    }
                 });
             } catch (Throwable err) {
+                running.set(false);
                 proxyOverrideApplied.set(false);
-                lastError = err.getMessage() != null ? err.getMessage() : "Gagal menerapkan proxy WebView";
+                closeSocketQuietly(serverSocket);
+                serverSocket = null;
+                listenPort = 0;
+                lastError = err.getMessage() != null ? err.getMessage() : "Gagal membuka proxy DoH lokal";
                 Log.e(LOG_TAG, lastError, err);
+            } finally {
+                starting.set(false);
             }
         });
     }
 
+    private static boolean verifyLoopbackReachable(int port) {
+        Socket probe = new Socket();
+        try {
+            InetAddress ipv4Loopback = InetAddress.getByAddress(IPV4_LOOPBACK);
+            probe.connect(new InetSocketAddress(ipv4Loopback, port), SELF_PROBE_TIMEOUT_MS);
+            return true;
+        } catch (Throwable err) {
+            Log.w(LOG_TAG, "Loopback self-probe failed on 127.0.0.1:" + port, err);
+            return false;
+        } finally {
+            safeClose(probe);
+        }
+    }
+
     private static synchronized void clearOverrideAndStop() {
+        final long gen = lifecycleGen.incrementAndGet();
+        final ServerSocket oldSocket = serverSocket;
+        final boolean hadOverride = proxyOverrideApplied.get();
+
         running.set(false);
-        final ServerSocket ss = serverSocket;
+        starting.set(false);
         serverSocket = null;
         listenPort = 0;
-        if (ss != null) {
-            try {
-                ss.close();
-            } catch (Throwable ignored) {
-            }
-        }
 
-        if (isProxyOverrideSupported() && proxyOverrideApplied.get()) {
+        if (isProxyOverrideSupported() && hadOverride) {
             mainHandler.post(() -> {
                 try {
                     ProxyController.getInstance().clearProxyOverride(mainExecutor, () -> {
-                        proxyOverrideApplied.set(false);
+                        if (lifecycleGen.get() == gen) {
+                            proxyOverrideApplied.set(false);
+                        }
+                        closeSocketQuietly(oldSocket);
                         Log.i(LOG_TAG, "WebView ProxyController override cleared");
                     });
                 } catch (Throwable ignored) {
-                    proxyOverrideApplied.set(false);
+                    if (lifecycleGen.get() == gen) {
+                        proxyOverrideApplied.set(false);
+                    }
+                    closeSocketQuietly(oldSocket);
                 }
             });
         } else {
             proxyOverrideApplied.set(false);
+            closeSocketQuietly(oldSocket);
         }
     }
 
@@ -213,7 +298,8 @@ public final class WorkKitLocalDohProxy {
         }
     }
 
-    private static void acceptLoop(ServerSocket ss) {
+    private static void acceptLoop(ServerSocket ss, CountDownLatch startedLatch) {
+        startedLatch.countDown();
         while (running.get() && !ss.isClosed()) {
             try {
                 Socket client = ss.accept();
@@ -234,6 +320,8 @@ public final class WorkKitLocalDohProxy {
                 if (!running.get() || ss.isClosed()) {
                     break;
                 }
+                lastError = "Proxy accept error: " + (err.getMessage() != null ? err.getMessage() : "IO error");
+                Log.w(LOG_TAG, lastError, err);
             } catch (Throwable ignored) {
             }
         }
@@ -541,6 +629,15 @@ public final class WorkKitLocalDohProxy {
             out.write(resp.getBytes(StandardCharsets.US_ASCII));
             out.flush();
         } catch (Throwable ignored) {
+        }
+    }
+
+    private static void closeSocketQuietly(ServerSocket ss) {
+        if (ss != null) {
+            try {
+                ss.close();
+            } catch (Throwable ignored) {
+            }
         }
     }
 
