@@ -28,6 +28,7 @@ Workflow `.github/workflows/build-apk.yml` membangun APK secara otomatis dengan:
 - `versionCode` monotonik & `versionName` (`<package.json version>+<run_number>`) via `.github/scripts/patch-android-gradle.mjs`.
 - Keystore penandatangan persisten (disimpan/dipulihkan via `actions/cache@v4` atau secret `ANDROID_KEYSTORE_BASE64`) serta *rebase retry* saat commit agar pembaruan APK di perangkat Android selalu berhasil tanpa konflik tanda tangan.
 - Tag rilis `latest` yang selalu dipindahkan ke commit rilis terbaru.
+- Tanpa unggahan *GitHub Actions Artifact* agar tidak menghabiskan kuota penyimpanan *artifact* pada paket GitHub Free (APK diunduh langsung dari halaman **Releases**).
 
 ## Struktur Proyek
 

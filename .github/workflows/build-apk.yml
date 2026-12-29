@@ -127,12 +127,15 @@ jobs:
           echo "APK Signature: $CERT_SHA256"
           keytool -printcert -jarfile releases/WorkBench-debug.apk | head -n 15 || true
 
-      - name: Upload APK Artifact
-        uses: actions/upload-artifact@v6
-        with:
-          name: WorkBench-APK
-          path: releases/WorkBench-debug.apk
-          retention-days: 30
+      - name: Write APK build summary
+        run: |
+          {
+            echo "### WorkBench Android APK"
+            echo "- **Version Name**: \`${{ env.APP_VERSION_NAME }}\`"
+            echo "- **Version Code**: \`${{ env.APP_VERSION_CODE }}\`"
+            echo "- **Signing SHA-256**: \`${{ env.APK_CERT_SHA256 }}\`"
+            echo "- **Distribution**: Published to **GitHub Releases** (\`latest\` / version tag) — no GitHub Actions artifact uploaded to preserve free-tier storage."
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Commit APK and persistent keystore into repo
         if: github.event_name != 'pull_request' && !startsWith(github.ref, 'refs/tags/')
