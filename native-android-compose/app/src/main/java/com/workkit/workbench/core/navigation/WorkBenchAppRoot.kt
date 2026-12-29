@@ -44,14 +44,17 @@ import com.workkit.workbench.feature.browserhome.BrowserHomeScreen
 import com.workkit.workbench.feature.compressor.VideoCompressorScreen
 import com.workkit.workbench.feature.downloads.DownloadManagerController
 import com.workkit.workbench.feature.downloads.DownloadManagerScreen
+import com.workkit.workbench.feature.editor.VideoEditorScreen
 import com.workkit.workbench.feature.health.HealthApiRepository
 import com.workkit.workbench.feature.health.HealthApiScreen
+import com.workkit.workbench.feature.imageconverter.ImageConverterScreen
 import com.workkit.workbench.feature.logs.LogsScreen
 import com.workkit.workbench.feature.main.MainViewModel
 import com.workkit.workbench.feature.queue.QueueScreen
 import com.workkit.workbench.feature.settings.SettingsDialog
-import com.workkit.workbench.feature.tools.ModulePendingScreen
 import com.workkit.workbench.feature.tools.ToolsHubScreen
+import com.workkit.workbench.feature.videograb.VideoGrabInspector
+import com.workkit.workbench.feature.videograb.VideoGrabScreen
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -60,8 +63,10 @@ fun WorkBenchAppRoot(
     downloadManagerController: DownloadManagerController,
     healthCredentialsStore: HealthCredentialsStore,
     healthApiRepository: HealthApiRepository,
+    videoGrabInspector: VideoGrabInspector,
     mediaTaskDao: MediaTaskDao,
     appLogger: AppLogger,
+    onEnterPip: () -> Unit,
     onExitApp: () -> Unit,
     viewModel: MainViewModel = hiltViewModel(),
 ) {
@@ -283,12 +288,30 @@ fun WorkBenchAppRoot(
                             activeTab?.id?.let { browserTabManager.navigateTab(it, url) }
                                 ?: browserTabManager.openNewTab(url, uiState.preferences.privacyMode)
                         },
+                        onEnterPip = onEnterPip,
                         onCloseToHome = { navController.popBackStack() },
                         onClearNotice = browserTabManager::clearNotice,
                     )
                 }
                 composable(WorkBenchDestination.VideoGrab.route) {
-                    ModulePendingScreen(ToolId.VIDEO_GRAB, onBack = { navController.popBackStack() })
+                    VideoGrabScreen(
+                        inspector = videoGrabInspector,
+                        appLogger = appLogger,
+                        onEnqueueDownload = { url, name ->
+                            downloadManagerController.enqueueHttpDownload(
+                                url = url,
+                                filenameHint = name,
+                                source = "videograb",
+                                wifiOnly = uiState.preferences.wifiOnlyDownloads,
+                            )
+                            navController.navigate(WorkBenchDestination.Downloads.route) { launchSingleTop = true }
+                        },
+                        onOpenInBrowser = { url ->
+                            browserTabManager.ensureTabForUrl(url, uiState.preferences.privacyMode)
+                            navController.navigate(WorkBenchDestination.SmartBrowser.route) { launchSingleTop = true }
+                        },
+                        onBack = { navController.popBackStack() },
+                    )
                 }
                 composable(WorkBenchDestination.Compressor.route) {
                     VideoCompressorScreen(
@@ -298,10 +321,18 @@ fun WorkBenchAppRoot(
                     )
                 }
                 composable(WorkBenchDestination.Editor.route) {
-                    ModulePendingScreen(ToolId.EDITOR, onBack = { navController.popBackStack() })
+                    VideoEditorScreen(
+                        mediaTaskDao = mediaTaskDao,
+                        appLogger = appLogger,
+                        onBack = { navController.popBackStack() },
+                    )
                 }
                 composable(WorkBenchDestination.ImageConverter.route) {
-                    ModulePendingScreen(ToolId.IMAGE_CONVERTER, onBack = { navController.popBackStack() })
+                    ImageConverterScreen(
+                        mediaTaskDao = mediaTaskDao,
+                        appLogger = appLogger,
+                        onBack = { navController.popBackStack() },
+                    )
                 }
                 composable(WorkBenchDestination.HealthApi.route) {
                     HealthApiScreen(

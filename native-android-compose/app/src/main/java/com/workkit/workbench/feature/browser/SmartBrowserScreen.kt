@@ -33,6 +33,7 @@ import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.PictureInPictureAlt
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Shield
@@ -96,6 +97,7 @@ fun SmartBrowserScreen(
     onToggleBookmark: (String, String) -> Unit,
     onQueueMediaDownload: (String, String) -> Unit,
     onOpenUrlFromSheet: (String) -> Unit,
+    onEnterPip: () -> Unit = {},
     onCloseToHome: () -> Unit,
     onClearNotice: () -> Unit,
     modifier: Modifier = Modifier,
@@ -282,6 +284,14 @@ fun SmartBrowserScreen(
                             onClick = {
                                 menuExpanded = false
                                 onToggleDesktop()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Mode Picture-in-Picture") },
+                            leadingIcon = { Icon(Icons.Outlined.PictureInPictureAlt, null) },
+                            onClick = {
+                                menuExpanded = false
+                                onEnterPip()
                             },
                         )
                         HorizontalDivider()
