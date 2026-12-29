@@ -55,11 +55,13 @@ public final class WorkKitLocalDohProxy {
     private static final String LOG_TAG = "WorkKitLocalDohProxy";
     private static final byte[] IPV4_LOOPBACK = new byte[] { 127, 0, 0, 1 };
     private static final int UPSTREAM_CONNECT_TIMEOUT_MS = 7000;
+    private static final int UPSTREAM_IDLE_TIMEOUT_MS = 120000;
     private static final int CLIENT_HEADER_TIMEOUT_MS = 10000;
     private static final int SELF_PROBE_TIMEOUT_MS = 1200;
+    private static final long ERROR_RETENTION_MS = 5L * 60L * 1000L;
     private static final int MAX_HEADER_LINE_BYTES = 16 * 1024;
     private static final int MAX_HEADER_LINES = 100;
-    private static final int MAX_CONCURRENT_TUNNELS = 64;
+    private static final int MAX_CONCURRENT_TUNNELS = 128;
 
     private static final Set<Integer> ALLOWED_WEB_PORTS = new HashSet<>(
         Arrays.asList(80, 443, 2052, 2053, 2082, 2083, 2086, 2087, 2095, 2096, 8080, 8443, 8880)
@@ -84,7 +86,21 @@ public final class WorkKitLocalDohProxy {
     private static volatile ServerSocket serverSocket = null;
     private static volatile int listenPort = 0;
     private static volatile String lastError = "";
+    private static volatile String lastErrorHost = "";
+    private static volatile long lastErrorAtMs = 0L;
     private static volatile String lastResolvedInfo = "";
+
+    private static final class UpstreamConnection {
+        final Socket socket;
+        final String connectedIp;
+        final boolean fromDoh;
+
+        UpstreamConnection(Socket socket, String connectedIp, boolean fromDoh) {
+            this.socket = socket;
+            this.connectedIp = connectedIp;
+            this.fromDoh = fromDoh;
+        }
+    }
 
     private WorkKitLocalDohProxy() {}
 
@@ -117,7 +133,32 @@ public final class WorkKitLocalDohProxy {
     }
 
     public static String getLastError() {
-        return lastError != null ? lastError : "";
+        String err = lastError;
+        if (err == null || err.isEmpty()) return "";
+        long at = lastErrorAtMs;
+        if (at > 0L && (System.currentTimeMillis() - at) > ERROR_RETENTION_MS) {
+            return "";
+        }
+        return err;
+    }
+
+    private static void setLastError(String host, String message) {
+        lastErrorHost = host != null ? host.toLowerCase(Locale.US) : "";
+        lastError = message != null ? message : "";
+        lastErrorAtMs = lastError.isEmpty() ? 0L : System.currentTimeMillis();
+    }
+
+    private static void clearLastError() {
+        lastErrorHost = "";
+        lastError = "";
+        lastErrorAtMs = 0L;
+    }
+
+    private static void clearLastErrorIfHostMatches(String host) {
+        if (host == null || host.isEmpty()) return;
+        if (host.equalsIgnoreCase(lastErrorHost)) {
+            clearLastError();
+        }
     }
 
     public static String getLastResolvedInfo() {
@@ -136,15 +177,16 @@ public final class WorkKitLocalDohProxy {
         if (isProxyActive()) {
             return "Proxy DoH lokal aktif (127.0.0.1:" + listenPort + ") · tanpa VPN / Private DNS";
         }
-        if (!lastError.isEmpty()) {
-            return "Mode fallback DNS langsung: " + lastError;
+        String err = getLastError();
+        if (!err.isEmpty()) {
+            return "Mode fallback DNS langsung: " + err;
         }
         return "Menyiapkan proxy DoH lokal...";
     }
 
     private static synchronized void startAndApplyOverrideAsync() {
         if (!isProxyOverrideSupported()) {
-            lastError = "WebView perangkat belum mendukung ProxyController override";
+            setLastError("", "WebView perangkat belum mendukung ProxyController override");
             Log.w(LOG_TAG, lastError);
             return;
         }
@@ -181,7 +223,7 @@ public final class WorkKitLocalDohProxy {
                     serverSocket = newSocket;
                     listenPort = port;
                     running.set(true);
-                    lastError = "";
+                    clearLastError();
 
                     final CountDownLatch loopStarted = new CountDownLatch(1);
                     final ServerSocket acceptedSocket = newSocket;
@@ -219,13 +261,13 @@ public final class WorkKitLocalDohProxy {
                         ProxyController.getInstance().setProxyOverride(config, mainExecutor, () -> {
                             if (lifecycleGen.get() == gen && running.get()) {
                                 proxyOverrideApplied.set(true);
-                                lastError = "";
+                                clearLastError();
                                 Log.i(LOG_TAG, "WebView ProxyController active -> http://127.0.0.1:" + verifiedPort);
                             }
                         });
                     } catch (Throwable err) {
                         proxyOverrideApplied.set(false);
-                        lastError = err.getMessage() != null ? err.getMessage() : "Gagal menerapkan proxy WebView";
+                        setLastError("", err.getMessage() != null ? err.getMessage() : "Gagal menerapkan proxy WebView");
                         Log.e(LOG_TAG, lastError, err);
                     }
                 });
@@ -235,7 +277,7 @@ public final class WorkKitLocalDohProxy {
                 closeSocketQuietly(serverSocket);
                 serverSocket = null;
                 listenPort = 0;
-                lastError = err.getMessage() != null ? err.getMessage() : "Gagal membuka proxy DoH lokal";
+                setLastError("", err.getMessage() != null ? err.getMessage() : "Gagal membuka proxy DoH lokal");
                 Log.e(LOG_TAG, lastError, err);
             } finally {
                 starting.set(false);
@@ -320,7 +362,7 @@ public final class WorkKitLocalDohProxy {
                 if (!running.get() || ss.isClosed()) {
                     break;
                 }
-                lastError = "Proxy accept error: " + (err.getMessage() != null ? err.getMessage() : "IO error");
+                setLastError("", "Proxy accept error: " + (err.getMessage() != null ? err.getMessage() : "IO error"));
                 Log.w(LOG_TAG, lastError, err);
             } catch (Throwable ignored) {
             }
@@ -395,15 +437,23 @@ public final class WorkKitLocalDohProxy {
             return;
         }
 
-        Socket upstream = connectViaDoh(host, port);
-        if (upstream == null) {
+        UpstreamConnection conn = connectViaDoh(host, port);
+        if (conn == null) {
             sendSimpleError(client, 504, "Gateway Timeout");
             return;
         }
+        Socket upstream = conn.socket;
+        final String targetHost = host;
+        final String connectedIp = conn.connectedIp;
+        final boolean resolvedViaDoh = conn.fromDoh;
+
+        final AtomicLong clientToUpstreamBytes = new AtomicLong(0L);
+        final AtomicLong upstreamToClientBytes = new AtomicLong(0L);
+        final AtomicBoolean noTlsDiagnosticRecorded = new AtomicBoolean(false);
 
         try {
-            client.setSoTimeout(0);
-            upstream.setSoTimeout(0);
+            client.setSoTimeout(UPSTREAM_IDLE_TIMEOUT_MS);
+            upstream.setSoTimeout(UPSTREAM_IDLE_TIMEOUT_MS);
             upstream.setTcpNoDelay(true);
 
             clientOut.write("HTTP/1.1 200 Connection Established\r\n\r\n".getBytes(StandardCharsets.US_ASCII));
@@ -414,18 +464,41 @@ public final class WorkKitLocalDohProxy {
 
             final Socket finalUpstream = upstream;
             proxyExecutor.execute(() -> {
-                pipeBytes(clientIn, upstreamOut);
+                pipeBytes(clientIn, upstreamOut, clientToUpstreamBytes);
+                if (clientToUpstreamBytes.get() > 0L && upstreamToClientBytes.get() == 0L) {
+                    recordNoTlsResponse(targetHost, connectedIp, resolvedViaDoh, noTlsDiagnosticRecorded);
+                }
                 try {
                     finalUpstream.shutdownOutput();
                 } catch (Throwable ignored) {
                 }
             });
-            pipeBytes(upstreamIn, clientOut);
+            pipeBytes(upstreamIn, clientOut, upstreamToClientBytes);
+            if (clientToUpstreamBytes.get() > 0L && upstreamToClientBytes.get() == 0L) {
+                recordNoTlsResponse(targetHost, connectedIp, resolvedViaDoh, noTlsDiagnosticRecorded);
+            } else if (upstreamToClientBytes.get() > 0L) {
+                clearLastErrorIfHostMatches(targetHost);
+            }
         } catch (Throwable ignored) {
             tunnelErrorCount.incrementAndGet();
         } finally {
             safeClose(upstream);
         }
+    }
+
+    private static void recordNoTlsResponse(
+        String host,
+        String connectedIp,
+        boolean fromDoh,
+        AtomicBoolean recordedOnce
+    ) {
+        if (!recordedOnce.compareAndSet(false, true)) return;
+        tunnelErrorCount.incrementAndGet();
+        String msg = fromDoh
+            ? "DoH OK (" + host + " -> " + connectedIp + "), TCP terhubung, tapi tidak ada balasan TLS (kemungkinan blokir SNI/DPI ISP, bukan DNS)"
+            : "TCP terhubung ke " + host + " (" + connectedIp + "), tapi tidak ada balasan TLS (kemungkinan blokir SNI/DPI ISP)";
+        setLastError(host, msg);
+        Log.w(LOG_TAG, msg);
     }
 
     private static void handlePlainHttpForward(
@@ -473,11 +546,12 @@ public final class WorkKitLocalDohProxy {
             return;
         }
 
-        Socket upstream = connectViaDoh(host, port);
-        if (upstream == null) {
+        UpstreamConnection conn = connectViaDoh(host, port);
+        if (conn == null) {
             sendSimpleError(client, 504, "Gateway Timeout");
             return;
         }
+        Socket upstream = conn.socket;
 
         try {
             client.setSoTimeout(15000);
@@ -518,7 +592,10 @@ public final class WorkKitLocalDohProxy {
             }
             upstreamOut.flush();
 
-            pipeBytes(upstream.getInputStream(), clientOut);
+            long bytesForwarded = pipeBytes(upstream.getInputStream(), clientOut, null);
+            if (bytesForwarded > 0L) {
+                clearLastErrorIfHostMatches(host);
+            }
         } catch (Throwable ignored) {
             tunnelErrorCount.incrementAndGet();
         } finally {
@@ -526,11 +603,14 @@ public final class WorkKitLocalDohProxy {
         }
     }
 
-    private static Socket connectViaDoh(String host, int port) {
+    private static UpstreamConnection connectViaDoh(String host, int port) {
         WorkKitDohResolver.ResolveResult result = WorkKitDohResolver.resolveHostDetailed(host, true);
         if (result.ips.isEmpty()) {
             tunnelErrorCount.incrementAndGet();
-            lastError = "DoH gagal resolve " + host + (result.error != null ? " (" + result.error + ")" : "");
+            setLastError(
+                host,
+                "DoH gagal resolve " + host + (result.error != null ? " (" + result.error + ")" : "")
+            );
             return null;
         }
 
@@ -547,8 +627,7 @@ public final class WorkKitLocalDohProxy {
             Socket sock = new Socket();
             try {
                 sock.connect(new InetSocketAddress(ip, port), UPSTREAM_CONNECT_TIMEOUT_MS);
-                lastError = "";
-                return sock;
+                return new UpstreamConnection(sock, ip, result.fromDoh);
             } catch (Exception err) {
                 lastConnectErr = err;
                 safeClose(sock);
@@ -559,22 +638,30 @@ public final class WorkKitLocalDohProxy {
         String errDetail = lastConnectErr != null && lastConnectErr.getMessage() != null
             ? lastConnectErr.getMessage()
             : "TCP timeout";
-        lastError = result.fromDoh
+        String msg = result.fromDoh
             ? "DoH OK (" + host + " -> " + result.ips.get(0) + "), tapi TCP gagal (" + errDetail + " — kemungkinan blokir IP/SNI ISP, bukan DNS)"
             : "Koneksi gagal ke " + host + " (" + errDetail + ")";
+        setLastError(host, msg);
+        Log.w(LOG_TAG, msg);
         return null;
     }
 
-    private static void pipeBytes(InputStream in, OutputStream out) {
+    private static long pipeBytes(InputStream in, OutputStream out, AtomicLong byteCounter) {
         byte[] buf = new byte[32 * 1024];
+        long total = 0L;
         try {
             int n;
             while ((n = in.read(buf)) != -1) {
+                total += n;
+                if (byteCounter != null) {
+                    byteCounter.addAndGet(n);
+                }
                 out.write(buf, 0, n);
                 out.flush();
             }
         } catch (Throwable ignored) {
         }
+        return total;
     }
 
     private static void pipeLimitedBytes(InputStream in, OutputStream out, long remaining) throws IOException {
