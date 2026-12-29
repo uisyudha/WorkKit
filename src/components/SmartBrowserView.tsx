@@ -482,6 +482,14 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
   const [dohCustomError, setDohCustomError] = useState<string | null>(null);
   const [dohTesting, setDohTesting] = useState(false);
   const [dohTestResult, setDohTestResult] = useState<DohTestResult | null>(null);
+  const [dohProxyStatus, setDohProxyStatus] = useState<{
+    mode?: string;
+    proxyActive?: boolean;
+    proxyPort?: number;
+    resolvedCount?: number;
+    lastError?: string;
+    lastResolved?: string;
+  } | null>(null);
   const [compatibilityReport, setCompatibilityReport] = useState<WebsiteCompatibilityReport | null>(null);
   const [diagnosticsLoading, setDiagnosticsLoading] = useState(false);
   const [historyTab, setHistoryTab] = useState<'history' | 'cookies'>('history');
@@ -974,7 +982,7 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
     };
   }, [syncAdBlockToNative]);
 
-  // Sync DoH configuration into native Android resolver when changed
+  // Sync DoH configuration into native Android resolver + local WebView DoH proxy
   useEffect(() => {
     if (!nativeAvailable || !WorkKitNative.setDohConfig) return;
     if (dohSettings.enabled && dohSettings.provider === 'custom') {
@@ -985,8 +993,34 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
       enabled: dohSettings.enabled,
       provider: dohSettings.provider,
       customUrl: dohSettings.customUrl,
-    }).catch(() => {});
+    })
+      .then((res) => {
+        setDohProxyStatus({
+          mode: res.mode,
+          proxyActive: res.proxyActive,
+          proxyPort: res.proxyPort,
+          lastError: res.lastError,
+        });
+      })
+      .catch(() => {});
   }, [dohSettings, nativeAvailable]);
+
+  // Refresh live local DoH proxy telemetry when settings sheet opens
+  useEffect(() => {
+    if (!diagnosticsSheetOpen || !nativeAvailable || !WorkKitNative.getDohStatus) return;
+    void WorkKitNative.getDohStatus()
+      .then((res) => {
+        setDohProxyStatus({
+          mode: res.mode,
+          proxyActive: res.proxyActive,
+          proxyPort: res.proxyPort,
+          resolvedCount: res.resolvedCount,
+          lastError: res.lastError,
+          lastResolved: res.lastResolved,
+        });
+      })
+      .catch(() => {});
+  }, [diagnosticsSheetOpen, diagnosticsTab, nativeAvailable]);
 
   // Sync protection & compatibility configuration into native WebView
   useEffect(() => {
@@ -5629,8 +5663,28 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
                       </div>
                     )}
 
+                    {nativeAvailable && dohSettings.enabled && dohProxyStatus && (
+                      <div className="p-2.5 rounded-lg bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant/60 dark:border-dark-outline-variant/60 flex flex-col gap-0.5 font-body text-[11px]">
+                        <p className="font-medium text-light-on-surface dark:text-dark-on-surface">
+                          {dohProxyStatus.proxyActive
+                            ? `Tunnel DoH WebView aktif (127.0.0.1:${dohProxyStatus.proxyPort || '-'}) · ${dohProxyStatus.resolvedCount ?? 0} domain di-resolve`
+                            : 'Mode resolver native aktif (menyiapkan tunnel WebView...)'}
+                        </p>
+                        {dohProxyStatus.lastResolved && (
+                          <p className="font-mono text-[10px] text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">
+                            Terakhir: {dohProxyStatus.lastResolved}
+                          </p>
+                        )}
+                        {dohProxyStatus.lastError && (
+                          <p className="text-amber-700 dark:text-amber-300 mt-0.5">
+                            {dohProxyStatus.lastError}
+                          </p>
+                        )}
+                      </div>
+                    )}
+
                     <p className="font-body text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant leading-relaxed">
-                      Catatan platform: Android WebView menjalankan stack jaringan Chromium internal tanpa API DoH per-aplikasi publik. Resolver DoH bawaan (RFC 8484) mengamankan pengujian dan permintaan native aplikasi; untuk mengenkripsi seluruh DNS WebView di tingkat OS, aktifkan Private DNS di Setelan Android 9+ (atau gunakan terowongan VPN lokal).
+                      Pada APK Android, Smart Browser menjalankan proxy DoH lokal internal (loopback via ProxyController) dengan IP bootstrap langsung (1.1.1.1 / 8.8.8.8 / 94.140.14.14) tanpa VPN dan tanpa mengubah Private DNS Android. Jika situs tetap timeout setelah IP berhasil di-resolve oleh DoH, artinya jaringan memblokir koneksi TCP/SNI secara langsung, bukan DNS.
                     </p>
                   </div>
                 </>

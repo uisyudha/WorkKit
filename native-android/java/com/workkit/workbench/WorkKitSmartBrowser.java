@@ -1988,6 +1988,7 @@ public final class WorkKitSmartBrowser {
         embeddedActivityRef = new WeakReference<>(activity);
         Context appCtx = activity.getApplicationContext();
         WorkKitDohResolver.ensureLoaded(appCtx);
+        WorkKitLocalDohProxy.syncWithDohConfig(appCtx);
         initAdBlockStorageAsync(appCtx);
 
         mainHandler.post(() -> {
@@ -3322,7 +3323,12 @@ public final class WorkKitSmartBrowser {
         ret.put("dohEnabled", WorkKitDohResolver.isEnabled());
         ret.put("dohProvider", WorkKitDohResolver.getProvider());
         ret.put("dohEndpoint", WorkKitDohResolver.getActiveEndpoint());
-        ret.put("dohMode", WorkKitDohResolver.isEnabled() ? "resolver-bridge" : "disabled");
+        ret.put("dohMode", WorkKitLocalDohProxy.getStatusMode());
+        ret.put("dohProxyActive", WorkKitLocalDohProxy.isProxyActive());
+        ret.put("dohProxyPort", WorkKitLocalDohProxy.getListenPort());
+        ret.put("dohResolvedCount", WorkKitLocalDohProxy.getResolvedViaDohCount());
+        ret.put("dohLastError", WorkKitLocalDohProxy.getLastError());
+        ret.put("dohLastResolved", WorkKitLocalDohProxy.getLastResolvedInfo());
         ret.put("privateTabsCount", countRemainingPrivateTabs());
         ret.put("privateSessionActive", embeddedPrivacyMode || countRemainingPrivateTabs() > 0);
         return ret;

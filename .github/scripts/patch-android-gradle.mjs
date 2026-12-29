@@ -120,6 +120,15 @@ if (!gradle.includes('androidx.javascriptengine:javascriptengine')) {
   }
 }
 
+const webkitDep = '    implementation "androidx.webkit:webkit:1.12.1"';
+if (!gradle.includes('androidx.webkit:webkit')) {
+  if (/dependencies\s*\{/.test(gradle)) {
+    gradle = gradle.replace(/(dependencies\s*\{)/, `$1\n${webkitDep}`);
+  } else {
+    gradle += `\n\ndependencies {\n${webkitDep}\n}\n`;
+  }
+}
+
 if (process.env.USE_CUSTOM_KEYSTORE === 'true') {
   const signingBlock = [
     '    signingConfigs {',

@@ -311,6 +311,9 @@ export interface WorkKitNativePlugin {
     provider?: string;
     endpoint?: string;
     mode?: string;
+    proxyActive?: boolean;
+    proxyPort?: number;
+    lastError?: string;
     error?: string;
   }>;
   getDohStatus?(): Promise<{
@@ -320,6 +323,11 @@ export interface WorkKitNativePlugin {
     customUrl?: string;
     endpoint: string;
     mode: string;
+    proxyActive?: boolean;
+    proxyPort?: number;
+    resolvedCount?: number;
+    lastError?: string;
+    lastResolved?: string;
     summary?: string;
   }>;
   resolveDoh?(options: { domain: string }): Promise<{
@@ -377,6 +385,11 @@ export interface WorkKitNativePlugin {
     dohProvider?: 'cloudflare' | 'google' | 'adguard' | 'custom';
     dohEndpoint?: string;
     dohMode?: 'resolver-bridge' | 'disabled' | 'web-proxy';
+    dohProxyActive?: boolean;
+    dohProxyPort?: number;
+    dohResolvedCount?: number;
+    dohLastError?: string;
+    dohLastResolved?: string;
   }>;
   getBrowserCookies(options: { urls?: string[] }): Promise<{
     hasCookies: boolean;

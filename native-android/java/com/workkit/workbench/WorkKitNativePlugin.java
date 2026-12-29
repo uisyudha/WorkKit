@@ -1629,12 +1629,16 @@ public class WorkKitNativePlugin extends Plugin {
         }
 
         WorkKitDohResolver.configure(appCtx, enabled, provider, customUrl);
+        WorkKitLocalDohProxy.syncWithDohConfig(appCtx);
         JSObject ret = new JSObject();
         ret.put("ok", true);
         ret.put("enabled", WorkKitDohResolver.isEnabled());
         ret.put("provider", WorkKitDohResolver.getProvider());
         ret.put("endpoint", WorkKitDohResolver.getActiveEndpoint());
-        ret.put("mode", WorkKitDohResolver.isEnabled() ? "resolver-bridge" : "disabled");
+        ret.put("mode", WorkKitLocalDohProxy.getStatusMode());
+        ret.put("proxyActive", WorkKitLocalDohProxy.isProxyActive());
+        ret.put("proxyPort", WorkKitLocalDohProxy.getListenPort());
+        ret.put("lastError", WorkKitLocalDohProxy.getLastError());
         call.resolve(ret);
     }
 
@@ -1648,8 +1652,13 @@ public class WorkKitNativePlugin extends Plugin {
         ret.put("provider", WorkKitDohResolver.getProvider());
         ret.put("customUrl", WorkKitDohResolver.getCustomUrl());
         ret.put("endpoint", WorkKitDohResolver.getActiveEndpoint());
-        ret.put("mode", WorkKitDohResolver.isEnabled() ? "resolver-bridge" : "disabled");
-        ret.put("summary", WorkKitDohResolver.getDiagnosticSummary());
+        ret.put("mode", WorkKitLocalDohProxy.getStatusMode());
+        ret.put("proxyActive", WorkKitLocalDohProxy.isProxyActive());
+        ret.put("proxyPort", WorkKitLocalDohProxy.getListenPort());
+        ret.put("resolvedCount", WorkKitLocalDohProxy.getResolvedViaDohCount());
+        ret.put("lastError", WorkKitLocalDohProxy.getLastError());
+        ret.put("lastResolved", WorkKitLocalDohProxy.getLastResolvedInfo());
+        ret.put("summary", WorkKitLocalDohProxy.getStatusSummary());
         call.resolve(ret);
     }
 
