@@ -3,11 +3,9 @@ package com.workkit.workbench.feature.browser
 import com.workkit.workbench.core.common.AppLogger
 import com.workkit.workbench.core.database.BrowserHistoryDao
 import com.workkit.workbench.core.database.BrowserHistoryEntity
-import com.workkit.workbench.core.database.DownloadDao
-import com.workkit.workbench.core.database.DownloadEntity
 import com.workkit.workbench.core.datastore.UserPreferencesDataStore
-import com.workkit.workbench.domain.model.DownloadStatus
 import com.workkit.workbench.domain.model.LogLevel
+import com.workkit.workbench.feature.downloads.DownloadManagerController
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -72,7 +70,7 @@ class BrowserTabManager @Inject constructor(
     private val adBlockEngine: AdBlockEngine,
     private val preferencesDataStore: UserPreferencesDataStore,
     private val browserHistoryDao: BrowserHistoryDao,
-    private val downloadDao: DownloadDao,
+    private val downloadManagerController: DownloadManagerController,
     private val appLogger: AppLogger,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -274,27 +272,12 @@ class BrowserTabManager @Inject constructor(
 
     fun queueDownloadFromBrowser(url: String, filenameHint: String? = null, source: String = "browser") {
         val filename = filenameHint?.takeIf { it.isNotBlank() } ?: guessFilename(url)
-        scope.launch {
-            downloadDao.upsert(
-                DownloadEntity(
-                    id = "dl_${UUID.randomUUID().toString().take(8)}",
-                    title = filename,
-                    filename = filename,
-                    url = url,
-                    source = source,
-                    status = DownloadStatus.QUEUED.name,
-                    progress = 0,
-                    downloadedBytes = 0L,
-                    totalBytes = 0L,
-                    supportsRange = true,
-                    targetDir = "/Download/WorkKit",
-                    errorMessage = null,
-                    createdAt = System.currentTimeMillis(),
-                )
-            )
-            appLogger.log("Download Manager", "QUEUED", "Ditambahkan dari browser: $filename", LogLevel.INFO)
-            _state.update { it.copy(statusNotice = "Ditambahkan ke antrean: $filename") }
-        }
+        downloadManagerController.enqueueHttpDownload(
+            url = url,
+            filenameHint = filename,
+            source = source,
+        )
+        _state.update { it.copy(statusNotice = "Unduhan dimulai: $filename") }
     }
 
     private fun attachDelegates(tabId: String, session: GeckoSession, isPrivate: Boolean) {

@@ -32,12 +32,20 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.workkit.workbench.core.common.AppLogger
+import com.workkit.workbench.core.database.MediaTaskDao
+import com.workkit.workbench.core.datastore.HealthCredentialsStore
 import com.workkit.workbench.core.designsystem.theme.WorkBenchTheme
 import com.workkit.workbench.domain.model.HomeTab
 import com.workkit.workbench.domain.model.ToolId
 import com.workkit.workbench.feature.browser.BrowserTabManager
 import com.workkit.workbench.feature.browser.SmartBrowserScreen
 import com.workkit.workbench.feature.browserhome.BrowserHomeScreen
+import com.workkit.workbench.feature.compressor.VideoCompressorScreen
+import com.workkit.workbench.feature.downloads.DownloadManagerController
+import com.workkit.workbench.feature.downloads.DownloadManagerScreen
+import com.workkit.workbench.feature.health.HealthApiRepository
+import com.workkit.workbench.feature.health.HealthApiScreen
 import com.workkit.workbench.feature.logs.LogsScreen
 import com.workkit.workbench.feature.main.MainViewModel
 import com.workkit.workbench.feature.queue.QueueScreen
@@ -49,6 +57,11 @@ import com.workkit.workbench.feature.tools.ToolsHubScreen
 @Composable
 fun WorkBenchAppRoot(
     browserTabManager: BrowserTabManager,
+    downloadManagerController: DownloadManagerController,
+    healthCredentialsStore: HealthCredentialsStore,
+    healthApiRepository: HealthApiRepository,
+    mediaTaskDao: MediaTaskDao,
+    appLogger: AppLogger,
     onExitApp: () -> Unit,
     viewModel: MainViewModel = hiltViewModel(),
 ) {
@@ -278,7 +291,11 @@ fun WorkBenchAppRoot(
                     ModulePendingScreen(ToolId.VIDEO_GRAB, onBack = { navController.popBackStack() })
                 }
                 composable(WorkBenchDestination.Compressor.route) {
-                    ModulePendingScreen(ToolId.COMPRESSOR, onBack = { navController.popBackStack() })
+                    VideoCompressorScreen(
+                        mediaTaskDao = mediaTaskDao,
+                        appLogger = appLogger,
+                        onBack = { navController.popBackStack() },
+                    )
                 }
                 composable(WorkBenchDestination.Editor.route) {
                     ModulePendingScreen(ToolId.EDITOR, onBack = { navController.popBackStack() })
@@ -287,10 +304,37 @@ fun WorkBenchAppRoot(
                     ModulePendingScreen(ToolId.IMAGE_CONVERTER, onBack = { navController.popBackStack() })
                 }
                 composable(WorkBenchDestination.HealthApi.route) {
-                    ModulePendingScreen(ToolId.HEALTH_API, onBack = { navController.popBackStack() })
+                    HealthApiScreen(
+                        credentialsStore = healthCredentialsStore,
+                        repository = healthApiRepository,
+                        appLogger = appLogger,
+                        onBack = { navController.popBackStack() },
+                    )
                 }
                 composable(WorkBenchDestination.Downloads.route) {
-                    ModulePendingScreen(ToolId.DOWNLOAD_MANAGER, onBack = { navController.popBackStack() })
+                    DownloadManagerScreen(
+                        downloads = uiState.downloads,
+                        wifiOnly = uiState.preferences.wifiOnlyDownloads,
+                        onToggleWifiOnly = viewModel::setWifiOnlyDownloads,
+                        onEnqueueUrl = { url, name ->
+                            downloadManagerController.enqueueHttpDownload(
+                                url = url,
+                                filenameHint = name,
+                                source = "direct",
+                                wifiOnly = uiState.preferences.wifiOnlyDownloads,
+                            )
+                        },
+                        onInspectMagnet = { magnet ->
+                            downloadManagerController.registerMagnetInspection(magnet)
+                        },
+                        onPause = downloadManagerController::pauseDownload,
+                        onResume = { item ->
+                            downloadManagerController.resumeDownload(item, uiState.preferences.wifiOnlyDownloads)
+                        },
+                        onCancel = downloadManagerController::cancelDownload,
+                        onDelete = downloadManagerController::deleteDownload,
+                        onBack = { navController.popBackStack() },
+                    )
                 }
             }
         }

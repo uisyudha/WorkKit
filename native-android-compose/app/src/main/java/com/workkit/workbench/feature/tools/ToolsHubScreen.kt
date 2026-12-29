@@ -65,31 +65,31 @@ fun ToolsHubScreen(
         ToolCardMeta(
             ToolId.COMPRESSOR,
             "Kompresi video HEVC/H.264 berbasis Media3 Transformer",
-            "Fase 5 — Menunggu migrasi Media3",
+            "Fase 5A — Media3 Transformer aktif",
             Icons.Outlined.Compress,
         ),
         ToolCardMeta(
             ToolId.EDITOR,
             "Potong, gabung multi-klip & atur bitrate video",
-            "Fase 5 — Menunggu migrasi editor",
+            "Fase 5B — Menunggu migrasi editor",
             Icons.Outlined.ContentCut,
         ),
         ToolCardMeta(
             ToolId.IMAGE_CONVERTER,
             "Konversi gambar batch, HEIC & ekspor PDF",
-            "Fase 5 — Menunggu migrasi native",
+            "Fase 5B — Menunggu migrasi native",
             Icons.Outlined.Image,
         ),
         ToolCardMeta(
             ToolId.HEALTH_API,
-            "SATUSEHAT FHIR R4 (193 op) & BPJS VClaim (87 endpoint)",
-            "Fase 5 — Menunggu migrasi Retrofit",
+            "SATUSEHAT FHIR R4 (193 op) & BPJS VClaim (HMAC + AES/LZ)",
+            "Fase 5A — OkHttp + EncryptedPrefs aktif",
             Icons.Outlined.HealthAndSafety,
         ),
         ToolCardMeta(
             ToolId.DOWNLOAD_MANAGER,
-            "Unduhan multi-koneksi, resume HTTP Range & inspeksi torrent (${uiState.downloads.size})",
-            "Fase 5 — Menunggu migrasi WorkManager",
+            "Unduhan resume HTTP Range & inspeksi magnet (${uiState.downloads.size})",
+            "Fase 5A — WorkManager aktif",
             Icons.Outlined.Download,
         ),
     )
