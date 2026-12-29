@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import org.mozilla.geckoview.GeckoRuntime
 import org.mozilla.geckoview.GeckoSession
+import org.mozilla.geckoview.GeckoSessionSettings
 import org.mozilla.geckoview.GeckoView
 
 /**
@@ -58,7 +59,7 @@ fun SmartBrowserScreen(
 ) {
     val session = remember(isPrivate) {
         GeckoSession(
-            GeckoSession.Settings.Builder()
+            GeckoSessionSettings.Builder()
                 .usePrivateMode(isPrivate)
                 .build()
         )
