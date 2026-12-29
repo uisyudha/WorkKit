@@ -2,6 +2,26 @@
 
 All notable changes to **WorkKit / WorkBench** are documented in this file.
 
+## [1.3.1] - 2026-12-28
+
+### Fixed
+- **Perbaikan Freeze/Unresponsive Smart Browser Setelah Pembaruan Filter AdBlock Terputus (`filterListManager.ts`, `filterWorker.ts`, `WorkKitSmartBrowser.java`, `WorkKitNativePlugin.java`, `SmartBrowserView.tsx`)**:
+  - **Atomic Write & Rollback**: Di sisi Web/IndexedDB, hasil unduhan filter ditulis terlebih dahulu ke kunci sementara `tmp_list_<id>`, diverifikasi tidak kosong, valid format filter, dan lolos uji parsing `FiltersEngine.parse(...)` sebelum dipindahkan secara atomik ke `list_<id>` dalam satu transaksi IndexedDB; bila proses terputus di tengah jalan, entri `.tmp` dibersihkan otomatis saat startup berikutnya dan daftar aktif lama tetap dipakai. Di sisi Android native, snapshot aturan disimpan ke `adblock/adblock_rules.json.tmp` dengan `fsync` lalu di-*rename* atomik ke `adblock_rules.json`.
+  - **Background Thread & Non-Blocking Init**: Memindahkan validasi, *dry-parse*, dan ekstraksi paket aturan ke **Web Worker (`filterWorker.ts`)** serta membuat pemuatan/rebuild engine berjalan asinkron tanpa memblokir thread UI. Di sisi Android native, parsing JSON, I/O disk, dan pembentukan snapshot aturan berjalan di `ExecutorService` latar belakang (`WorkKit-AdBlockIO`), mengganti koleksi *mutable* (`clear()`/`add()`) dengan snapshot *immutable* `volatile NativeAdBlockSnapshot` bebas *race condition* pada `shouldInterceptRequest`.
+  - **Concurrency Guard (Mutex/Lock)**: Menambahkan penguncian aktif (`isUpdatingFlag` / `activeUpdatePromise` di JS dan `AtomicBoolean adBlockSyncBusy` di Java) agar permintaan pembaruan tumpang-tindih mengembalikan `skippedBecauseBusy: true`, serta menjaga tombol **Perbarui Daftar Filter** tetap nonaktif dengan ikon *spinner*.
+  - **Pemulihan Korupsi Otomatis**: Membungkus pemuatan startup dalam `try/catch`; bila cache/file filter rusak terdeteksi, file rusak dihapus otomatis, browser kembali memakai aturan bawaan yang aman, dan menampilkan toast non-intrusif (`consumeRecoveryNotice()` / event native `adblock_recovered`).
+
+### Added
+- **Auto DuckDuckGo di Mode Privasi (`adShield.ts`, `SmartBrowserView.tsx`, `App.tsx`)**:
+  - Saat **Mode Privasi** aktif, kueri pencarian di address bar maupun tab baru otomatis diarahkan ke **DuckDuckGo** (`https://duckduckgo.com/?q=` / `https://duckduckgo.com`).
+  - Saat **Mode Privasi** dimatikan, mesin pencari otomatis kembali ke pilihan normal pengguna (default: **Google**, dapat diubah ke **Google**, **DuckDuckGo**, **Brave Search**, atau **Bing** di tab *Proteksi Web* pada *Diagnostik & Pengaturan Browser*).
+- **DNS over HTTPS (DoH) Bawaan dengan Pengaturan & Uji Koneksi (`dohSettings.ts`, `WorkKitDohResolver.java`, `WorkKitNativePlugin.java`, `WorkKitSmartBrowser.java`, `server.ts`, `nativeBridge.ts`, `SmartBrowserView.tsx`)**:
+  - Aktif secara **default** dengan preset **Cloudflare** (`https://cloudflare-dns.com/dns-query`), dilengkapi pilihan **Google** (`https://dns.google/dns-query`), **AdGuard DNS** (`https://dns.adguard-dns.com/dns-query`), serta **URL DoH Kustom** dengan validasi ketat (hanya URL HTTPS publik, menolak HTTP, localhost, alamat IP privat/lokal, dan kredensial URL).
+  - Menambahkan resolver **RFC 8484 (`application/dns-message`)** native murni berbasis `HttpsURLConnection` (tanpa dependensi Gradle tambahan) dengan cache TTL dan fallback aman ke DNS sistem, endpoint uji `/api/browser/doh-test` (dengan `redirect: 'error'`) untuk pratinjau Web, serta tombol **Uji Koneksi DoH** yang menampilkan latensi nyata (`ms`) dan daftar IP hasil resolusi.
+  - Menyertakan catatan transparan batasan platform: Android WebView menjalankan stack jaringan Chromium C++ internal tanpa API DoH per-aplikasi publik; resolver DoH bawaan mengamankan pengujian dan permintaan native aplikasi, sedangkan enkripsi DNS seluruh trafik WebView di tingkat OS memerlukan **Private DNS Android 9+** atau terowongan VPN lokal (`VpnService`).
+- **Pengujian Otomatis Tambahan (`tests/adblock-engine.test.ts`)**:
+  - Menambahkan Skenario 17 (mutex pembaruan filter & pembersihan status `'updating'`), Skenario 18 (auto DuckDuckGo Mode Privasi & pemulihan mesin pencari normal), dan Skenario 19 (default DoH Cloudflare & validasi endpoint HTTPS kustom), sehingga total menjadi **19 skenario**.
+
 ## [1.3.0] - 2026-12-21
 
 ### Changed

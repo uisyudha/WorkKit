@@ -793,6 +793,176 @@ app.get('/api/browser/filter-list', async (req, res) => {
   }
 });
 
+const ALLOWED_DOH_PRESET_ENDPOINTS: Record<string, string> = {
+  cloudflare: 'https://cloudflare-dns.com/dns-query',
+  google: 'https://dns.google/dns-query',
+  adguard: 'https://dns.adguard-dns.com/dns-query',
+};
+
+function isValidPublicDohHttpsUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:') return false;
+    if (parsed.username || parsed.password) return false;
+    const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    if (!host || !host.includes('.')) return false;
+    if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local')) return false;
+    if (host === '::1' || host === '0.0.0.0' || host === '::') return false;
+    const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+    if (m) {
+      const a = Number(m[1]);
+      const b = Number(m[2]);
+      if (a === 127 || a === 10 || a === 0) return false;
+      if (a === 169 && b === 254) return false;
+      if (a === 172 && b >= 16 && b <= 31) return false;
+      if (a === 192 && b === 168) return false;
+      if (a === 100 && b >= 64 && b <= 127) return false;
+    }
+    if (host.startsWith('fc') || host.startsWith('fd') || host.startsWith('fe80:')) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function buildDnsWireQuery(domain: string, qtype = 1): Buffer {
+  const labels = domain
+    .toLowerCase()
+    .split('.')
+    .map((part) => part.trim())
+    .filter(Boolean);
+  const parts: Buffer[] = [];
+  // Header: ID=0x0000 (RFC 8484), RD=1 (0x0100), QDCOUNT=1
+  const header = Buffer.from([0x00, 0x00, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]);
+  parts.push(header);
+  for (const label of labels) {
+    const labelBuf = Buffer.from(label, 'ascii');
+    parts.push(Buffer.from([labelBuf.length]));
+    parts.push(labelBuf);
+  }
+  parts.push(Buffer.from([0x00, (qtype >> 8) & 0xff, qtype & 0xff, 0x00, 0x01]));
+  return Buffer.concat(parts);
+}
+
+function skipDnsName(buf: Buffer, offset: number): number {
+  let pos = offset;
+  let guard = 0;
+  while (pos < buf.length && guard++ < 128) {
+    const len = buf[pos];
+    if (len === 0) return pos + 1;
+    if ((len & 0xc0) === 0xc0) return pos + 2;
+    pos += 1 + len;
+  }
+  return buf.length;
+}
+
+function parseDnsWireAddresses(buf: Buffer): string[] {
+  if (buf.length < 12) return [];
+  const qdCount = buf.readUInt16BE(4);
+  const anCount = buf.readUInt16BE(6);
+  let pos = 12;
+  for (let i = 0; i < qdCount; i++) {
+    pos = skipDnsName(buf, pos) + 4;
+    if (pos > buf.length) return [];
+  }
+  const ips: string[] = [];
+  for (let i = 0; i < anCount && pos + 12 <= buf.length; i++) {
+    pos = skipDnsName(buf, pos);
+    if (pos + 10 > buf.length) break;
+    const type = buf.readUInt16BE(pos);
+    const rdLength = buf.readUInt16BE(pos + 8);
+    pos += 10;
+    if (pos + rdLength > buf.length) break;
+    if (type === 1 && rdLength === 4) {
+      ips.push(`${buf[pos]}.${buf[pos + 1]}.${buf[pos + 2]}.${buf[pos + 3]}`);
+    } else if (type === 28 && rdLength === 16) {
+      const segs: string[] = [];
+      for (let s = 0; s < 16; s += 2) {
+        segs.push(buf.readUInt16BE(pos + s).toString(16));
+      }
+      ips.push(segs.join(':'));
+    }
+    pos += rdLength;
+  }
+  return ips;
+}
+
+app.post('/api/browser/doh-test', async (req, res) => {
+  const provider = typeof req.body?.provider === 'string' ? req.body.provider.trim() : 'cloudflare';
+  const rawCustomEndpoint = typeof req.body?.endpoint === 'string' ? req.body.endpoint.trim() : '';
+  const rawDomain = typeof req.body?.domain === 'string' ? req.body.domain.trim().toLowerCase() : 'example.com';
+
+  const domain = /^[a-z0-9.-]+\.[a-z]{2,}$/i.test(rawDomain) ? rawDomain : 'example.com';
+  const endpoint =
+    provider === 'custom'
+      ? rawCustomEndpoint
+      : ALLOWED_DOH_PRESET_ENDPOINTS[provider] || ALLOWED_DOH_PRESET_ENDPOINTS.cloudflare;
+
+  if (!isValidPublicDohHttpsUrl(endpoint)) {
+    return res.status(400).json({
+      ok: false,
+      endpoint,
+      domain,
+      resolvedIps: [],
+      latencyMs: 0,
+      error: 'Invalid or restricted DoH endpoint URL (HTTPS public host required).',
+    });
+  }
+
+  const startedAt = Date.now();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    const queryPacket = buildDnsWireQuery(domain, 1);
+    const upstream = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/dns-message',
+        Accept: 'application/dns-message',
+        'User-Agent': 'WorkBench-DoH-Tester/1.0',
+      },
+      body: new Uint8Array(queryPacket),
+      redirect: 'error',
+      signal: controller.signal,
+    });
+    const latencyMs = Date.now() - startedAt;
+    if (!upstream.ok) {
+      return res.status(502).json({
+        ok: false,
+        provider,
+        endpoint,
+        domain,
+        resolvedIps: [],
+        latencyMs,
+        error: `DoH server responded HTTP ${upstream.status}`,
+      });
+    }
+    const wireBuf = Buffer.from(await upstream.arrayBuffer());
+    const resolvedIps = parseDnsWireAddresses(wireBuf);
+    return res.json({
+      ok: resolvedIps.length > 0,
+      provider,
+      endpoint,
+      domain,
+      resolvedIps,
+      latencyMs,
+      error: resolvedIps.length > 0 ? undefined : 'DoH server returned no A/AAAA records.',
+    });
+  } catch (err) {
+    return res.status(502).json({
+      ok: false,
+      provider,
+      endpoint,
+      domain,
+      resolvedIps: [],
+      latencyMs: Date.now() - startedAt,
+      error: err instanceof Error ? err.message : 'DoH request failed',
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+});
+
 app.get('/api/browser/fetch', async (req, res) => {
   const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
   const adShieldEnabled = req.query.adShield !== '0';

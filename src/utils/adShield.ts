@@ -356,14 +356,89 @@ export function isYouTubeUrl(rawUrl: string): boolean {
   }
 }
 
-export function normalizeBrowserInput(input: string): string {
+export type BrowserSearchEngine = 'google' | 'duckduckgo' | 'bing' | 'brave';
+
+export const SEARCH_ENGINE_CONFIG: Record<
+  BrowserSearchEngine,
+  { label: string; homeUrl: string; searchUrlPrefix: string }
+> = {
+  google: {
+    label: 'Google',
+    homeUrl: 'https://www.google.com',
+    searchUrlPrefix: 'https://www.google.com/search?q=',
+  },
+  duckduckgo: {
+    label: 'DuckDuckGo',
+    homeUrl: 'https://duckduckgo.com',
+    searchUrlPrefix: 'https://duckduckgo.com/?q=',
+  },
+  brave: {
+    label: 'Brave Search',
+    homeUrl: 'https://search.brave.com',
+    searchUrlPrefix: 'https://search.brave.com/search?q=',
+  },
+  bing: {
+    label: 'Bing',
+    homeUrl: 'https://www.bing.com',
+    searchUrlPrefix: 'https://www.bing.com/search?q=',
+  },
+};
+
+export const SEARCH_ENGINE_STORAGE_KEY = 'workkit_smart_browser_search_engine_v1';
+
+export function loadDefaultSearchEngine(): BrowserSearchEngine {
+  if (typeof localStorage === 'undefined') return 'google';
+  try {
+    const raw = localStorage.getItem(SEARCH_ENGINE_STORAGE_KEY);
+    if (raw === 'google' || raw === 'duckduckgo' || raw === 'bing' || raw === 'brave') {
+      return raw;
+    }
+  } catch {
+    // ignore
+  }
+  return 'google';
+}
+
+export function saveDefaultSearchEngine(engine: BrowserSearchEngine): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(SEARCH_ENGINE_STORAGE_KEY, engine);
+  } catch {
+    // ignore
+  }
+}
+
+export function getEffectiveSearchEngine(options?: {
+  privacyMode?: boolean;
+  searchEngine?: BrowserSearchEngine;
+}): BrowserSearchEngine {
+  if (options?.privacyMode) {
+    return 'duckduckgo';
+  }
+  return options?.searchEngine ?? 'google';
+}
+
+export function getDefaultHomeUrl(options?: {
+  privacyMode?: boolean;
+  searchEngine?: BrowserSearchEngine;
+}): string {
+  const effective = getEffectiveSearchEngine(options);
+  return SEARCH_ENGINE_CONFIG[effective].homeUrl;
+}
+
+export function normalizeBrowserInput(
+  input: string,
+  options?: { privacyMode?: boolean; searchEngine?: BrowserSearchEngine }
+): string {
+  const effectiveEngine = getEffectiveSearchEngine(options);
+  const cfg = SEARCH_ENGINE_CONFIG[effectiveEngine];
   const trimmed = input.trim();
-  if (!trimmed) return 'https://www.google.com';
+  if (!trimmed) return cfg.homeUrl;
   if (/^https?:\/\//i.test(trimmed)) return trimmed;
   if (/^[a-z0-9-]+(\.[a-z0-9-]+)+([/:?#].*)?$/i.test(trimmed) && !trimmed.includes(' ')) {
     return `https://${trimmed}`;
   }
-  return `https://www.google.com/search?q=${encodeURIComponent(trimmed)}`;
+  return `${cfg.searchUrlPrefix}${encodeURIComponent(trimmed)}`;
 }
 
 export function detectMediaKind(

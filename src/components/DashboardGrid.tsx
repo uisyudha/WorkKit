@@ -407,7 +407,7 @@ export const DashboardGrid: React.FC<DashboardGridProps> = ({
 
   return (
     <div className="min-h-screen w-full max-w-[480px] sm:max-w-2xl lg:max-w-5xl mx-auto flex flex-col bg-light-surface dark:bg-dark-surface sm:border-x sm:border-light-outline-variant/70 dark:sm:border-dark-outline-variant/70 transition-colors duration-200">
-      {/* Top App Bar — Material 3 compact header dengan status readiness & safe-area top */}
+      {/* Top App Bar — Material 3 compact header dengan safe-area top */}
       <header className="sticky top-0 z-20 pt-safe bg-light-surface/95 dark:bg-dark-surface/95 backdrop-blur-md border-b border-light-outline-variant/60 dark:border-dark-outline-variant/60 shrink-0">
         <div className="h-[58px] px-4 sm:px-5 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -421,30 +421,7 @@ export const DashboardGrid: React.FC<DashboardGridProps> = ({
             </h1>
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => onChangeTab(workspaceHasIssue ? 'logs' : workspaceRunning ? 'queue' : 'tools')}
-              role="status"
-              aria-label={`Status WorkBench: ${workspaceHasIssue ? 'Periksa' : workspaceRunning ? 'Aktif' : 'Siap'}`}
-              className={`min-h-[32px] px-2.5 rounded-full inline-flex items-center gap-1.5 font-label text-[12px] font-semibold border transition-colors whitespace-nowrap shrink-0 ${
-                workspaceHasIssue
-                  ? 'bg-light-error-container dark:bg-dark-error-container border-light-error/30 text-light-on-error-container dark:text-dark-on-error-container'
-                  : workspaceRunning
-                    ? 'bg-light-warning-container dark:bg-dark-warning-container border-light-warning/30 text-light-on-warning-container dark:text-dark-on-warning-container'
-                    : 'bg-light-success-container dark:bg-dark-success-container border-light-success/30 text-light-on-success-container dark:text-dark-on-success-container'
-              }`}
-            >
-              <span
-                className="material-symbols-outlined text-[15px]"
-                style={{ fontVariationSettings: "'FILL' 1" }}
-                aria-hidden="true"
-              >
-                {workspaceHasIssue ? 'warning' : workspaceRunning ? 'sync' : 'verified_user'}
-              </span>
-              <span>{workspaceHasIssue ? 'Periksa' : workspaceRunning ? 'Aktif' : 'Siap'}</span>
-            </button>
-
+          <div className="flex items-center gap-1 shrink-0">
             <button
               type="button"
               onClick={onToggleTheme}

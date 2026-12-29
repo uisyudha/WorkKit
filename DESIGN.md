@@ -1,7 +1,7 @@
 # Design System & UI/UX Specification
 **Proyek:** WorkKit / WorkBench
 **Filosofi Desain:** WorkKit Tactical Utility (Clean, High-Contrast, Mobile-First Precision)
-**Terakhir Diperbarui:** 2026-12-21
+**Terakhir Diperbarui:** 2026-12-28
 
 ---
 
@@ -47,7 +47,7 @@ Aplikasi ini menggunakan sistem desain **WorkBench** berbasis referensi Google S
 ## 4. Tata Letak & Pola Layar
 
 ### A. Hybrid Browser Home & Tools Hub (`BrowserHomeView`, `DashboardGrid`)
-* **Top App Bar (`h-[58px]` + `pt-safe`):** Logo terminal + `WorkBench` di kiri; badge status sistem hidup (`Siap` / `Aktif` / `Periksa`), toggle tema Terang/Gelap (*Light Mode default*), dan tombol Settings di kanan.
+* **Top App Bar (`h-[58px]` + `pt-safe`):** Logo terminal + `WorkBench` di kiri; toggle tema Terang/Gelap (*Light Mode default*) dan tombol Settings di kanan.
 * **Tab `Browser` (`BrowserHomeView`):** Omnibox *pill* (`Cari atau ketik URL...`, toggle indikator **AdBlock**, tombol **Refresh** aktif hanya saat sesi browser ada), **Akses Cepat** (4 pintasan lingkaran + `Tambah (+)` + modal `Kelola Akses Cepat`), **Alat Cepat** (4 kolom kartu `rounded-[18px]`: `VideoGrab`, `Compressor`, `SATUSEHAT`, `Download`), **Ringkasan Workspace** (counter aktual `Antrean Aktif` & `Log Terbaru` + `Lihat Semua Modul →`), dan **Terakhir Dikunjungi** (`Smart Browser · Aktif/Siap` + `Buka Peramban`).
 * **Tab `Tools`, `Queue`, `Logs`:** `Tools` menampilkan **7 modul** dengan hitungan kategori dinamis dari `WORKBENCH_MODULES` (**Media & Utilitas (5)** & **API & Transfer (2)**), pencarian, dan filter. Navigasi bawah sticky **4 tab (`Browser | Tools | Queue | Logs`)** dengan kapsul ikon aktif `primary-container` bergaya Material 3.
 
@@ -57,7 +57,7 @@ Aplikasi ini menggunakan sistem desain **WorkBench** berbasis referensi Google S
 
 ### C. Smart Browser, AdShield Sheet & Filter Manager (`SmartBrowserView`)
 * **Omnibox Gaya Chrome & Progress Bar (Full-Screen Viewport):** Bilah atas ringkas (`h-[54px]`) berformat **`[Back] [Address Bar] [Tabs] [Menu]`**: tombol Back browser (kembali ke WorkBench bila riwayat tab kosong), Omnibox *pill* (`rounded-full`) berisi indikator keamanan HTTPS/HTTP/Privasi/Perisai (`#shield-sheet-btn` dengan badge total blokir), input URL/pencarian (`inputMode="url"`, `enterKeyHint="go"`) + overlay pintasan cepat (Google, YouTube, YouTube Music), tombol **Stop (`close`) / Muat Ulang (`refresh`)**, ikon penghitung tab kotak `[N]`, menu 3 titik (`⋮`, dengan titik indikator saat Video Sniffer mendeteksi stream) berisi baris aksi cepat (*Forward*, *Pintasan*, *Video Sniffer/Unduh* ber-badge, *Info Situs*, *Refresh/Stop*) serta item *Tab baru*, *Mode Privasi*, *Riwayat*, *Hapus data penjelajahan*, *Situs desktop*, *Perlindungan Perisai*, *Diagnostik & Pengaturan*, *PiP*, *Tema*, dan *Beranda WorkBench*, diikuti bilah progres linear `0%–100%` tanpa pergeseran layout.
-* **Tanpa Bilah Bawah Permanen, Long-Press Menu & Bottom Sheets:** Bilah kontrol bawah browser telah dihapus sepenuhnya sehingga konten web (seperti navigasi bawah YouTube Mobile `Home/Shorts/Subscriptions/You`) mengisi penuh `h-dvh` hingga tepi aman `pb-safe` (`env(safe-area-inset-bottom)`), tanpa menyisakan ruang kosong atau memodifikasi DOM situs. **Tab Grid Switcher** layar penuh (termasuk toggle Mode Privasi beraksen gelap), **Menu Konteks Tekan-Tahan Tautan** bergaya Chrome, **AdShield Bottom Sheet** (4 kartu statistik + toggle cepat allowlist per situs), serta modal **Diagnostik & Pengaturan Browser** 3 tab (**`Proteksi Web | Filter & AdBlock | Diagnostik Situs`**) seluruhnya tersinkron dengan `syncNativeViewport`.
+* **Tanpa Bilah Bawah Permanen, Long-Press Menu & Bottom Sheets:** Bilah kontrol bawah browser telah dihapus sepenuhnya sehingga konten web (seperti navigasi bawah YouTube Mobile `Home/Shorts/Subscriptions/You`) mengisi penuh `h-dvh` hingga tepi aman `pb-safe` (`env(safe-area-inset-bottom)`), tanpa menyisakan ruang kosong atau memodifikasi DOM situs. **Tab Grid Switcher** layar penuh (termasuk toggle Mode Privasi beraksen gelap), **Menu Konteks Tekan-Tahan Tautan** bergaya Chrome, **AdShield Bottom Sheet** (4 kartu statistik + toggle cepat allowlist per situs), serta modal **Diagnostik & Pengaturan Browser** 3 tab (**`Proteksi Web | Filter & AdBlock | Diagnostik Situs`**) seluruhnya tersinkron dengan `syncNativeViewport`. Di dalam tab **`Proteksi Web`** tersedia kartu **Mesin Pencari Bawaan** (dengan badge indikator *DuckDuckGo Aktif* saat Mode Privasi menyala) serta kartu **DNS over HTTPS (DoH)** (toggle aktif default Cloudflare, pemilih provider Google/AdGuard/URL Kustom dengan validasi inline, tombol *Uji Koneksi DoH* berindikator hasil & latensi `ms`, dan catatan batasan platform Android WebView). Di tab **`Filter & AdBlock`**, tombol *Perbarui Daftar Filter* memakai status nonaktif + *spinner* selama proses pembaruan atomik berlangsung.
 
 ### D. Pola Layar Healthcare API Explorer (`HealthApiView`, `SatuSehatExplorer`, `BpjsVclaimExplorer`)
 * **Responsif Mobile-to-Desktop:** Menggunakan lebar `max-w-[480px]` pada ponsel dengan kontrol segmen 4 tab (**`Params | Headers | Body | Response`**) dan tombol Send lengket (`48px`) di bawah, lalu meluas hingga `1180px` pada layar desktop (`lg:grid-cols-12`) dengan Panel Request di kiri dan Response Viewer di kanan.

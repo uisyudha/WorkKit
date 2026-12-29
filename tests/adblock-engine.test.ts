@@ -13,7 +13,17 @@ import {
   scoreNetworkRequest,
 } from '../src/utils/smartAdScoring';
 import { buildUnifiedDomShieldScript } from '../src/utils/domShieldScriptBuilder';
-import { evaluateUrlShield } from '../src/utils/adShield';
+import {
+  evaluateUrlShield,
+  getDefaultHomeUrl,
+  normalizeBrowserInput,
+} from '../src/utils/adShield';
+import {
+  DEFAULT_DOH_SETTINGS,
+  DOH_PROVIDER_PRESETS,
+  resolveActiveDohEndpoint,
+  validateCustomDohUrl,
+} from '../src/utils/dohSettings';
 import { PopupClassifier } from '../src/utils/popupClassifier';
 
 interface TestCase {
@@ -436,6 +446,95 @@ test('Scenario 16: Search engine outbound redirect to normal site allowed while 
   });
   assert.equal(googleToAd.blocked, true);
   assert.equal(googleToAd.rule, 'ad-redirector-blocked');
+});
+
+// 17. Filter update concurrency mutex guard prevents overlapping runs & cleans stuck updating state
+test('Scenario 17: Filter update mutex prevents overlapping updates and startup resets stuck updating state', async () => {
+  const manager = new FilterListManager();
+  const originalFetch = globalThis.fetch;
+  let releaseFetch: (() => void) | null = null;
+  let callCount = 0;
+  const fetchStarted = new Promise<void>((resolve) => {
+    globalThis.fetch = (async () => {
+      callCount += 1;
+      if (callCount === 1) {
+        resolve();
+        await new Promise<void>((r) => {
+          releaseFetch = r;
+        });
+      }
+      return new Response('! Title: Test\n||ads.example.test^\n', {
+        status: 200,
+        headers: { 'Content-Type': 'text/plain' },
+      });
+    }) as typeof fetch;
+  });
+
+  try {
+    const firstPromise = manager.updateAllEnabledLists(true);
+    await fetchStarted;
+    assert.equal(manager.isUpdating(), true);
+
+    const overlapping = await manager.updateAllEnabledLists(true);
+    assert.equal(overlapping.skippedBecauseBusy, true);
+    assert.equal(overlapping.updatedIds.length, 0);
+
+    if (releaseFetch) releaseFetch();
+    await firstPromise;
+    assert.equal(manager.isUpdating(), false);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  // Startup initialization always completes safely with no stuck 'updating' entries
+  const recoveryManager = new FilterListManager();
+  const entries = await recoveryManager.initialize();
+  assert.ok(entries.length > 0);
+  assert.ok(entries.every((e) => e.status !== 'updating'));
+});
+
+// 18. Auto DuckDuckGo search routing in Privacy Mode & restore when Privacy Mode is off
+test('Scenario 18: Privacy Mode routes search queries and empty new tabs to DuckDuckGo and restores normal engine', () => {
+  assert.equal(
+    normalizeBrowserInput('android browser', { privacyMode: true, searchEngine: 'google' }),
+    'https://duckduckgo.com/?q=android%20browser'
+  );
+  assert.equal(
+    getDefaultHomeUrl({ privacyMode: true, searchEngine: 'google' }),
+    'https://duckduckgo.com'
+  );
+  assert.equal(
+    normalizeBrowserInput('android browser', { privacyMode: false, searchEngine: 'google' }),
+    'https://www.google.com/search?q=android%20browser'
+  );
+  assert.equal(
+    normalizeBrowserInput('android browser', { privacyMode: false, searchEngine: 'brave' }),
+    'https://search.brave.com/search?q=android%20browser'
+  );
+  assert.equal(
+    normalizeBrowserInput('example.com', { privacyMode: true, searchEngine: 'google' }),
+    'https://example.com'
+  );
+});
+
+// 19. DoH default configuration (Cloudflare enabled) & custom HTTPS URL validation
+test('Scenario 19: DoH defaults to Cloudflare enabled and validates custom HTTPS endpoints strictly', () => {
+  assert.equal(DEFAULT_DOH_SETTINGS.enabled, true);
+  assert.equal(DEFAULT_DOH_SETTINGS.provider, 'cloudflare');
+  assert.equal(
+    resolveActiveDohEndpoint(DEFAULT_DOH_SETTINGS),
+    DOH_PROVIDER_PRESETS.cloudflare.endpoint
+  );
+  assert.equal(DOH_PROVIDER_PRESETS.google.endpoint, 'https://dns.google/dns-query');
+  assert.equal(DOH_PROVIDER_PRESETS.adguard.endpoint, 'https://dns.adguard-dns.com/dns-query');
+
+  assert.equal(validateCustomDohUrl('https://dns.quad9.net/dns-query').valid, true);
+  assert.equal(validateCustomDohUrl('http://dns.quad9.net/dns-query').valid, false);
+  assert.equal(validateCustomDohUrl('https://localhost/dns-query').valid, false);
+  assert.equal(validateCustomDohUrl('https://192.168.1.1/dns-query').valid, false);
+  assert.equal(validateCustomDohUrl('https://169.254.169.254/latest/meta-data').valid, false);
+  assert.equal(validateCustomDohUrl('https://user:pass@dns.quad9.net/dns-query').valid, false);
+  assert.equal(validateCustomDohUrl('https://dns.quad9.net/dns query').valid, false);
 });
 
 async function run() {

@@ -11,6 +11,9 @@ import {
   BrowserProtectionSettings,
   BrowserTabItem,
   DiagnosticStatus,
+  DohProviderId,
+  DohSettings,
+  DohTestResult,
   FilterListEntry,
   FilterListId,
   RedirectProtectionLevel,
@@ -21,13 +24,26 @@ import {
   YouTubeQueueEntry,
 } from '../types';
 import {
+  BrowserSearchEngine,
   detectMediaKind,
   evaluateUrlShield,
   extractYouTubeVideoId,
+  getDefaultHomeUrl,
   isCloudflareChallengePage,
   isYouTubeUrl,
+  loadDefaultSearchEngine,
   normalizeBrowserInput,
+  saveDefaultSearchEngine,
+  SEARCH_ENGINE_CONFIG,
 } from '../utils/adShield';
+import {
+  DOH_PROVIDER_PRESETS,
+  loadDohSettings,
+  resolveActiveDohEndpoint,
+  runDohConnectivityTest,
+  saveDohSettings,
+  validateCustomDohUrl,
+} from '../utils/dohSettings';
 import {
   isDuplicateTab,
   sharedPopupClassifier,
@@ -458,6 +474,14 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
   );
   const [newExceptionInput, setNewExceptionInput] = useState('');
   const [resetFiltersConfirmOpen, setResetFiltersConfirmOpen] = useState(false);
+  const [defaultSearchEngine, setDefaultSearchEngine] = useState<BrowserSearchEngine>(
+    loadDefaultSearchEngine
+  );
+  const [dohSettings, setDohSettings] = useState<DohSettings>(loadDohSettings);
+  const [dohCustomInput, setDohCustomInput] = useState<string>(() => loadDohSettings().customUrl);
+  const [dohCustomError, setDohCustomError] = useState<string | null>(null);
+  const [dohTesting, setDohTesting] = useState(false);
+  const [dohTestResult, setDohTestResult] = useState<DohTestResult | null>(null);
   const [compatibilityReport, setCompatibilityReport] = useState<WebsiteCompatibilityReport | null>(null);
   const [diagnosticsLoading, setDiagnosticsLoading] = useState(false);
   const [historyTab, setHistoryTab] = useState<'history' | 'cookies'>('history');
@@ -862,7 +886,7 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
     async (nextAdBlock: AdBlockEngineSettings, currentUrl?: string) => {
       if (!nativeAvailable) return;
       try {
-        const pack = sharedFilterListManager.extractNativeRulePack(nextAdBlock);
+        const pack = await sharedFilterListManager.extractNativeRulePackAsync(nextAdBlock);
         let siteExceptionActive = false;
         if (currentUrl) {
           try {
@@ -932,18 +956,37 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
     [adShieldEnabled, nativeAvailable]
   );
 
-  // Initialize cached filter lists from IndexedDB on mount
+  // Initialize cached filter lists from IndexedDB on mount (with corruption recovery notice)
   useEffect(() => {
     let cancelled = false;
     void sharedFilterListManager.initialize().then((entries) => {
       if (cancelled) return;
       setFilterLists(entries);
+      const recoveryMsg = sharedFilterListManager.consumeRecoveryNotice();
+      if (recoveryMsg) {
+        showToast(recoveryMsg);
+        onAddLog('Smart Browser', recoveryMsg, 'warning');
+      }
       void syncAdBlockToNative(adBlockSettingsRef.current, activeTab?.url);
     });
     return () => {
       cancelled = true;
     };
   }, [syncAdBlockToNative]);
+
+  // Sync DoH configuration into native Android resolver when changed
+  useEffect(() => {
+    if (!nativeAvailable || !WorkKitNative.setDohConfig) return;
+    if (dohSettings.enabled && dohSettings.provider === 'custom') {
+      const check = validateCustomDohUrl(dohSettings.customUrl);
+      if (!check.valid) return;
+    }
+    void WorkKitNative.setDohConfig({
+      enabled: dohSettings.enabled,
+      provider: dohSettings.provider,
+      customUrl: dohSettings.customUrl,
+    }).catch(() => {});
+  }, [dohSettings, nativeAvailable]);
 
   // Sync protection & compatibility configuration into native WebView
   useEffect(() => {
@@ -1106,10 +1149,17 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
   );
 
   const handleRefreshFilterLists = useCallback(async () => {
-    if (updatingFilterLists) return;
+    if (updatingFilterLists || sharedFilterListManager.isUpdating()) {
+      showToast('Pembaruan daftar filter sedang berjalan...');
+      return;
+    }
     setUpdatingFilterLists(true);
     try {
       const result = await sharedFilterListManager.updateAllEnabledLists(true);
+      if (result.skippedBecauseBusy) {
+        showToast('Pembaruan daftar filter sedang berjalan...');
+        return;
+      }
       setFilterLists(result.entries);
       await syncAdBlockToNative(adBlockSettingsRef.current, activeTab?.url);
       if (result.failedIds.length === 0) {
@@ -1454,6 +1504,12 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
           selector: ev.selector,
           isPrivateSession: tabIsPrivate,
         });
+      } else if (ev.type === 'adblock_recovered') {
+        const msg =
+          ev.detail ||
+          'Cache filter AdBlock rusak terdeteksi & dibersihkan. Memakai aturan bawaan.';
+        showToast(msg);
+        onAddLog('Smart Browser', msg, 'warning');
       } else if (ev.type === 'blocked_duplicate') {
         diagCountersRef.current.duplicateTabBlockedCount += 1;
         updateTab(targetTabId, (t) => ({
@@ -1631,7 +1687,10 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
         return;
       }
 
-      const normalized = normalizeBrowserInput(trimmed);
+      const normalized = normalizeBrowserInput(trimmed, {
+        privacyMode: Boolean(activeTab.isPrivate || privacyModeRef.current),
+        searchEngine: defaultSearchEngine,
+      });
       const navShield = evaluateUrlShield(normalized, {
         adShieldEnabled,
         cloudflareChallengeExceptionEnabled: cfExcept,
@@ -1777,6 +1836,7 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
       finishProgressBar,
       loadYouTubeContext,
       nativeAvailable,
+      defaultSearchEngine,
       onAddLog,
       recordAdBlockDiag,
       recordBrowserDiagLog,
@@ -2516,10 +2576,10 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
     }
 
     const msg = next
-      ? 'Mode Privasi aktif — riwayat permanen mati, Back/Forward tab tetap aktif'
-      : 'Mode Privasi dimatikan — data sesi privat dibersihkan';
+      ? 'Mode Privasi aktif — pencarian otomatis memakai DuckDuckGo, riwayat permanen mati'
+      : `Mode Privasi dimatikan — mesin pencari kembali ke ${SEARCH_ENGINE_CONFIG[defaultSearchEngine].label}`;
     showToast(msg);
-    onAddLog('Smart Browser', next ? 'Private mode enabled' : 'Private mode ended & cleaned', next ? 'warning' : 'info');
+    onAddLog('Smart Browser', next ? 'Private mode enabled (DuckDuckGo active)' : 'Private mode ended & cleaned', next ? 'warning' : 'info');
   };
 
   const handleSwitchTab = (tab: BrowserTabItem) => {
@@ -2560,12 +2620,23 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
 
   const handleNewTab = useCallback(
     (
-      initialUrl = 'https://www.google.com',
+      initialUrl?: string,
       openerTabId?: string,
       manualNewTab = true,
       options?: { switchToTab?: boolean; forcePrivate?: boolean }
     ) => {
-      const normalizedUrl = normalizeBrowserInput(initialUrl);
+      const targetIsPrivate = Boolean(options?.forcePrivate || privacyModeRef.current);
+      const rawTarget =
+        initialUrl && initialUrl.trim().length > 0
+          ? initialUrl
+          : getDefaultHomeUrl({
+              privacyMode: targetIsPrivate,
+              searchEngine: defaultSearchEngine,
+            });
+      const normalizedUrl = normalizeBrowserInput(rawTarget, {
+        privacyMode: targetIsPrivate,
+        searchEngine: defaultSearchEngine,
+      });
       // Duplicate tab check ONLY for non-manual / programmatic new-tab requests
       if (
         !manualNewTab &&
@@ -2659,6 +2730,7 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
     [
       adShieldEnabled,
       beginProgressBar,
+      defaultSearchEngine,
       desktopMode,
       loadYouTubeContext,
       nativeAvailable,
@@ -3308,7 +3380,7 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
                       role="menuitem"
                       onClick={() => {
                         setMenuOpen(false);
-                        handleNewTab('https://www.google.com', activeTab?.id);
+                        handleNewTab(undefined, activeTab?.id);
                       }}
                       className="w-full min-h-[46px] px-4 flex items-center gap-3.5 text-left text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition-colors"
                     >
@@ -4059,7 +4131,7 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => handleNewTab('https://www.google.com')}
+                  onClick={() => handleNewTab()}
                   className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-full bg-light-surface-container dark:bg-dark-surface-container hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high text-light-on-surface dark:text-dark-on-surface font-label text-label-md transition-colors"
                 >
                   <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
@@ -5293,6 +5365,274 @@ export const SmartBrowserView: React.FC<SmartBrowserViewProps> = ({
                       {protectionSettings.diagnosticLoggingEnabled ? 'Aktif' : 'Mati'}
                     </span>
                   </button>
+
+                  {/* Default Search Engine & Auto DuckDuckGo in Privacy Mode */}
+                  <div className="p-3.5 rounded-xl bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant/80 dark:border-dark-outline-variant/80 flex flex-col gap-2.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="font-title text-[14px] font-medium text-light-on-surface dark:text-dark-on-surface">
+                          Mesin Pencari Bawaan
+                        </p>
+                        <p className="font-body text-[12px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                          {privacyMode
+                            ? 'Mode Privasi aktif — pencarian otomatis dialihkan ke DuckDuckGo.'
+                            : 'Saat Mode Privasi aktif, pencarian otomatis beralih ke DuckDuckGo.'}
+                        </p>
+                      </div>
+                      {privacyMode && (
+                        <span className="px-2 py-0.5 rounded-full bg-indigo-600/15 text-indigo-700 dark:bg-indigo-400/20 dark:text-indigo-300 font-label text-[10px] font-semibold shrink-0">
+                          DuckDuckGo Aktif
+                        </span>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      {(['google', 'duckduckgo', 'brave', 'bing'] as BrowserSearchEngine[]).map(
+                        (engineId) => {
+                          const selected = defaultSearchEngine === engineId;
+                          return (
+                            <button
+                              key={engineId}
+                              type="button"
+                              onClick={() => {
+                                setDefaultSearchEngine(engineId);
+                                saveDefaultSearchEngine(engineId);
+                                showToast(
+                                  `Mesin pencari normal diubah ke ${SEARCH_ENGINE_CONFIG[engineId].label}`
+                                );
+                              }}
+                              className={`min-h-[40px] px-3 rounded-lg border font-label text-[12px] transition-colors ${
+                                selected
+                                  ? 'border-light-primary dark:border-dark-primary bg-light-primary-container/50 dark:bg-dark-secondary-container/60 text-light-on-surface dark:text-dark-on-surface'
+                                  : 'border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant'
+                              }`}
+                            >
+                              {SEARCH_ENGINE_CONFIG[engineId].label}
+                            </button>
+                          );
+                        }
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Private DNS over HTTPS (DoH) Section */}
+                  <div className="p-3.5 rounded-xl bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant/80 dark:border-dark-outline-variant/80 flex flex-col gap-3">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next: DohSettings = {
+                          ...dohSettings,
+                          enabled: !dohSettings.enabled,
+                        };
+                        setDohSettings(next);
+                        saveDohSettings(next);
+                        setDohTestResult(null);
+                        showToast(
+                          next.enabled
+                            ? 'DNS over HTTPS (DoH) diaktifkan'
+                            : 'DNS over HTTPS (DoH) dinonaktifkan (DNS sistem)'
+                        );
+                      }}
+                      className="w-full flex items-center justify-between gap-3 text-left"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <p className="font-title text-[14px] font-medium text-light-on-surface dark:text-dark-on-surface">
+                          DNS over HTTPS (DoH)
+                        </p>
+                        <p className="font-body text-[12px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                          Mengenkripsi kueri DNS melalui HTTPS (RFC 8484). Default: Cloudflare.
+                        </p>
+                      </div>
+                      <span
+                        className={`px-2.5 py-1 rounded-full font-label text-[11px] shrink-0 ${
+                          dohSettings.enabled
+                            ? 'bg-emerald-600/15 text-emerald-700 dark:bg-emerald-400/20 dark:text-emerald-300'
+                            : 'bg-zinc-500/15 text-zinc-700 dark:text-zinc-300'
+                        }`}
+                      >
+                        {dohSettings.enabled ? 'Aktif' : 'Mati'}
+                      </span>
+                    </button>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      {(['cloudflare', 'google', 'adguard', 'custom'] as DohProviderId[]).map(
+                        (providerId) => {
+                          const selected = dohSettings.provider === providerId;
+                          const label =
+                            providerId === 'custom'
+                              ? 'URL Kustom'
+                              : DOH_PROVIDER_PRESETS[providerId].label;
+                          return (
+                            <button
+                              key={providerId}
+                              type="button"
+                              disabled={!dohSettings.enabled}
+                              onClick={() => {
+                                setDohCustomError(null);
+                                setDohTestResult(null);
+                                const next: DohSettings = {
+                                  ...dohSettings,
+                                  provider: providerId,
+                                };
+                                setDohSettings(next);
+                                saveDohSettings(next);
+                              }}
+                              className={`min-h-[40px] px-3 rounded-lg border font-label text-[12px] transition-colors disabled:opacity-50 ${
+                                selected
+                                  ? 'border-light-primary dark:border-dark-primary bg-light-primary-container/50 dark:bg-dark-secondary-container/60 text-light-on-surface dark:text-dark-on-surface'
+                                  : 'border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant'
+                              }`}
+                            >
+                              {label}
+                            </button>
+                          );
+                        }
+                      )}
+                    </div>
+
+                    {dohSettings.provider === 'custom' && (
+                      <div className="flex flex-col gap-1.5">
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="url"
+                            value={dohCustomInput}
+                            onChange={(e) => {
+                              setDohCustomInput(e.target.value);
+                              setDohCustomError(null);
+                            }}
+                            placeholder="https://dns.quad9.net/dns-query"
+                            className="flex-1 min-w-0 h-10 px-3 rounded-lg bg-light-surface dark:bg-dark-surface border border-light-outline-variant dark:border-dark-outline-variant text-[12px] font-mono text-light-on-surface dark:text-dark-on-surface focus:outline-none focus:border-light-primary dark:focus:border-dark-primary"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const check = validateCustomDohUrl(dohCustomInput);
+                              if (!check.valid) {
+                                setDohCustomError(check.error || 'URL DoH tidak valid');
+                                return;
+                              }
+                              const next: DohSettings = {
+                                ...dohSettings,
+                                provider: 'custom',
+                                customUrl: check.normalizedUrl,
+                              };
+                              setDohSettings(next);
+                              setDohCustomInput(check.normalizedUrl);
+                              setDohCustomError(null);
+                              setDohTestResult(null);
+                              saveDohSettings(next);
+                              showToast('Endpoint DoH kustom disimpan');
+                            }}
+                            className="h-10 px-3 rounded-lg bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-[12px] shrink-0"
+                          >
+                            Simpan
+                          </button>
+                        </div>
+                        {dohCustomError && (
+                          <p className="font-body text-[11px] text-rose-600 dark:text-rose-400">
+                            {dohCustomError}
+                          </p>
+                        )}
+                      </div>
+                    )}
+
+                    <div className="flex items-center justify-between gap-2 pt-0.5">
+                      <p className="font-mono text-[10px] text-light-on-surface-variant dark:text-dark-on-surface-variant truncate min-w-0">
+                        {dohSettings.enabled
+                          ? resolveActiveDohEndpoint(dohSettings)
+                          : 'DNS bawaan sistem operasi'}
+                      </p>
+                      <button
+                        type="button"
+                        disabled={!dohSettings.enabled || dohTesting}
+                        onClick={async () => {
+                          if (dohSettings.provider === 'custom') {
+                            const check = validateCustomDohUrl(
+                              dohCustomInput || dohSettings.customUrl
+                            );
+                            if (!check.valid) {
+                              setDohCustomError(check.error || 'URL DoH tidak valid');
+                              return;
+                            }
+                            if (check.normalizedUrl !== dohSettings.customUrl) {
+                              const saved: DohSettings = {
+                                ...dohSettings,
+                                customUrl: check.normalizedUrl,
+                              };
+                              setDohSettings(saved);
+                              saveDohSettings(saved);
+                            }
+                          }
+                          setDohTesting(true);
+                          setDohTestResult(null);
+                          try {
+                            const target: DohSettings =
+                              dohSettings.provider === 'custom'
+                                ? {
+                                    ...dohSettings,
+                                    customUrl:
+                                      validateCustomDohUrl(dohCustomInput || dohSettings.customUrl)
+                                        .normalizedUrl || dohSettings.customUrl,
+                                  }
+                                : dohSettings;
+                            const res = await runDohConnectivityTest(target, 'example.com');
+                            setDohTestResult(res);
+                          } catch (err) {
+                            setDohTestResult({
+                              ok: false,
+                              provider: dohSettings.provider,
+                              endpoint: resolveActiveDohEndpoint(dohSettings),
+                              resolvedIps: [],
+                              latencyMs: 0,
+                              domain: 'example.com',
+                              mode: nativeAvailable ? 'native-doh' : 'server-doh',
+                              error: err instanceof Error ? err.message : 'Pengujian DoH gagal',
+                            });
+                          } finally {
+                            setDohTesting(false);
+                          }
+                        }}
+                        className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface font-label text-[11px] shrink-0 disabled:opacity-50"
+                      >
+                        <span
+                          className={`material-symbols-outlined text-[15px] ${
+                            dohTesting ? 'animate-spin' : ''
+                          }`}
+                        >
+                          {dohTesting ? 'progress_activity' : 'dns'}
+                        </span>
+                        <span>{dohTesting ? 'Menguji...' : 'Uji Koneksi DoH'}</span>
+                      </button>
+                    </div>
+
+                    {dohTestResult && (
+                      <div
+                        className={`p-2.5 rounded-lg border font-body text-[11px] ${
+                          dohTestResult.ok
+                            ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-800 dark:text-emerald-200'
+                            : 'bg-rose-500/10 border-rose-500/30 text-rose-800 dark:text-rose-200'
+                        }`}
+                      >
+                        <p className="font-medium">
+                          {dohTestResult.ok
+                            ? `Terhubung (${dohTestResult.latencyMs} ms) · ${dohTestResult.mode === 'native-doh' ? 'Native DoH RFC 8484' : 'Uji DoH Server'}`
+                            : `Gagal (${dohTestResult.latencyMs} ms)`}
+                        </p>
+                        {dohTestResult.resolvedIps.length > 0 ? (
+                          <p className="font-mono text-[10px] mt-0.5 break-all">
+                            {dohTestResult.domain} → {dohTestResult.resolvedIps.join(', ')}
+                          </p>
+                        ) : (
+                          dohTestResult.error && (
+                            <p className="mt-0.5">{dohTestResult.error}</p>
+                          )
+                        )}
+                      </div>
+                    )}
+
+                    <p className="font-body text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant leading-relaxed">
+                      Catatan platform: Android WebView menjalankan stack jaringan Chromium internal tanpa API DoH per-aplikasi publik. Resolver DoH bawaan (RFC 8484) mengamankan pengujian dan permintaan native aplikasi; untuk mengenkripsi seluruh DNS WebView di tingkat OS, aktifkan Private DNS di Setelan Android 9+ (atau gunakan terowongan VPN lokal).
+                    </p>
+                  </div>
                 </>
               ) : (
                 <>

@@ -102,6 +102,25 @@ export interface BrowserTabItem {
 export type PopupHandlingMode = 'block-suspicious' | 'allow-trusted';
 export type RedirectProtectionLevel = 'off' | 'balanced' | 'strict';
 export type PrivateSessionCleanupPolicy = 'session-domains' | 'strict-all-site-data';
+export type SearchEngineId = 'google' | 'duckduckgo' | 'bing' | 'brave';
+export type DohProviderId = 'cloudflare' | 'google' | 'adguard' | 'custom';
+
+export interface DohSettings {
+  enabled: boolean;
+  provider: DohProviderId;
+  customUrl: string;
+}
+
+export interface DohTestResult {
+  ok: boolean;
+  provider: DohProviderId;
+  endpoint: string;
+  resolvedIps: string[];
+  latencyMs: number;
+  domain: string;
+  mode: 'native-doh' | 'server-doh';
+  error?: string;
+}
 
 export type FilterListId =
   | 'easylist'
@@ -220,6 +239,10 @@ export interface NativeBrowserDiagnosticsSnapshot {
   activeRedirectHops: number;
   privateTabsCount: number;
   privateSessionActive: boolean;
+  dohEnabled?: boolean;
+  dohProvider?: DohProviderId;
+  dohEndpoint?: string;
+  dohMode?: 'resolver-bridge' | 'disabled' | 'web-proxy';
 }
 
 export interface WebsiteCompatibilityReport {

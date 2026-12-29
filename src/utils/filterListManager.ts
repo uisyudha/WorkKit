@@ -15,6 +15,8 @@ import { isCloudflareChallengeResource } from './adShield';
 const FILTER_META_STORAGE_KEY = 'workkit_adblock_filter_meta_v1';
 const FILTER_IDB_NAME = 'workkit_adblock_db_v1';
 const FILTER_IDB_STORE = 'filter_lists';
+const FILTER_TMP_PREFIX = 'tmp_list_';
+const FILTER_ACTIVE_PREFIX = 'list_';
 const MAX_FILTER_LIST_BYTES = 32 * 1024 * 1024; // 32 MB safety ceiling (AdGuard Tracking Protection is ~18-20 MB)
 const AUTO_UPDATE_COOLDOWN_MS = 12 * 60 * 60 * 1000; // 12h cooldown
 
@@ -107,25 +109,61 @@ async function readListFromIdb(key: string): Promise<string | null> {
   }
 }
 
-async function writeListToIdb(key: string, value: string): Promise<void> {
-  if (!canUseIndexedDb()) return;
+async function writeListToIdb(key: string, value: string): Promise<boolean> {
+  if (!canUseIndexedDb()) return false;
   try {
     const db = await openFilterDb();
-    await new Promise<void>((resolve) => {
+    return await new Promise<boolean>((resolve) => {
       const tx = db.transaction(FILTER_IDB_STORE, 'readwrite');
       const store = tx.objectStore(FILTER_IDB_STORE);
       store.put(value, key);
       tx.oncomplete = () => {
         db.close();
-        resolve();
+        resolve(true);
       };
       tx.onerror = () => {
         db.close();
-        resolve();
+        resolve(false);
+      };
+      tx.onabort = () => {
+        db.close();
+        resolve(false);
       };
     });
   } catch {
     // Ignore storage quota or private storage restrictions
+    return false;
+  }
+}
+
+/**
+ * Atomic commit inside a single IndexedDB readwrite transaction:
+ * promotes validated staging payload to the active key and removes the temp key together.
+ */
+async function atomicCommitListInIdb(id: FilterListId, validatedText: string): Promise<boolean> {
+  if (!canUseIndexedDb()) return false;
+  try {
+    const db = await openFilterDb();
+    return await new Promise<boolean>((resolve) => {
+      const tx = db.transaction(FILTER_IDB_STORE, 'readwrite');
+      const store = tx.objectStore(FILTER_IDB_STORE);
+      store.put(validatedText, `${FILTER_ACTIVE_PREFIX}${id}`);
+      store.delete(`${FILTER_TMP_PREFIX}${id}`);
+      tx.oncomplete = () => {
+        db.close();
+        resolve(true);
+      };
+      tx.onerror = () => {
+        db.close();
+        resolve(false);
+      };
+      tx.onabort = () => {
+        db.close();
+        resolve(false);
+      };
+    });
+  } catch {
+    return false;
   }
 }
 
@@ -148,6 +186,42 @@ async function deleteListFromIdb(key: string): Promise<void> {
   } catch {
     // Ignore
   }
+}
+
+async function cleanupOrphanedTmpKeysInIdb(): Promise<number> {
+  if (!canUseIndexedDb()) return 0;
+  try {
+    const db = await openFilterDb();
+    return await new Promise<number>((resolve) => {
+      let deletedCount = 0;
+      const tx = db.transaction(FILTER_IDB_STORE, 'readwrite');
+      const store = tx.objectStore(FILTER_IDB_STORE);
+      const keyReq = store.getAllKeys();
+      keyReq.onsuccess = () => {
+        const keys = Array.isArray(keyReq.result) ? keyReq.result : [];
+        for (const k of keys) {
+          if (typeof k === 'string' && k.startsWith(FILTER_TMP_PREFIX)) {
+            store.delete(k);
+            deletedCount++;
+          }
+        }
+      };
+      tx.oncomplete = () => {
+        db.close();
+        resolve(deletedCount);
+      };
+      tx.onerror = () => {
+        db.close();
+        resolve(deletedCount);
+      };
+    });
+  } catch {
+    return 0;
+  }
+}
+
+function yieldToEventLoop(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
 }
 
 export function isTrustedFilterListUrl(rawUrl: string): boolean {
@@ -303,7 +377,18 @@ export class FilterListManager {
   private trackersEngine: FiltersEngine | null = null;
   private combinedEngine: FiltersEngine | null = null;
   private initialized = false;
+  private initializingPromise: Promise<FilterListEntry[]> | null = null;
   private lastAutoUpdateAttemptAt = 0;
+  private isUpdatingFlag = false;
+  private activeUpdatePromise: Promise<{
+    updatedIds: FilterListId[];
+    failedIds: Array<{ id: FilterListId; error: string }>;
+    entries: FilterListEntry[];
+    skippedBecauseBusy?: boolean;
+  }> | null = null;
+  private worker: Worker | null = null;
+  private workerReqSeq = 1;
+  private recoveryNotice: string | null = null;
 
   constructor() {
     this.loadMetadataFromStorage();
@@ -311,6 +396,114 @@ export class FilterListManager {
       this.listTextCache.set(id, BUNDLED_FILTER_RULES_BY_LIST[id]);
     }
     this.rebuildEnginesSync();
+  }
+
+  private getOrCreateWorker(): Worker | null {
+    if (typeof Worker === 'undefined') return null;
+    if (this.worker) return this.worker;
+    try {
+      this.worker = new Worker(new URL('./filterWorker.ts', import.meta.url), {
+        type: 'module',
+      });
+      return this.worker;
+    } catch {
+      this.worker = null;
+      return null;
+    }
+  }
+
+  private runWorkerTask<TResponse>(payload: Record<string, unknown>, timeoutMs = 45000): Promise<TResponse | null> {
+    const worker = this.getOrCreateWorker();
+    if (!worker) return Promise.resolve(null);
+    const reqId = this.workerReqSeq++;
+    return new Promise((resolve) => {
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        worker.removeEventListener('message', onMessage);
+        resolve(null);
+      }, timeoutMs);
+
+      const onMessage = (event: MessageEvent<{ id?: number; type?: string } & Record<string, unknown>>) => {
+        const data = event.data;
+        if (!data || data.id !== reqId) return;
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        worker.removeEventListener('message', onMessage);
+        if (data.type === 'error') {
+          resolve(null);
+        } else {
+          resolve(data as unknown as TResponse);
+        }
+      };
+
+      worker.addEventListener('message', onMessage);
+      try {
+        worker.postMessage({ ...payload, id: reqId });
+      } catch {
+        clearTimeout(timer);
+        worker.removeEventListener('message', onMessage);
+        resolve(null);
+      }
+    });
+  }
+
+  private async validateFilterTextOffMainThread(rawText: string): Promise<{
+    valid: boolean;
+    reason?: string;
+    ruleCount: number;
+    version: string;
+  }> {
+    const workerResult = await this.runWorkerTask<{
+      valid: boolean;
+      reason?: string;
+      ruleCount: number;
+      version: string;
+    }>({
+      type: 'validate_and_verify',
+      rawText,
+      maxBytes: MAX_FILTER_LIST_BYTES,
+    });
+    if (workerResult) {
+      return {
+        valid: workerResult.valid,
+        reason: workerResult.reason,
+        ruleCount: workerResult.ruleCount,
+        version: workerResult.version,
+      };
+    }
+    // Fallback when Worker is unavailable (Node tests / restricted WebView)
+    await yieldToEventLoop();
+    const basic = validateDownloadedFilterText(rawText);
+    if (!basic.valid) return basic;
+    try {
+      FiltersEngine.parse(rawText, {
+        loadCosmeticFilters: true,
+        loadNetworkFilters: true,
+        loadExtendedSelectors: false,
+        enableCompression: false,
+      });
+    } catch {
+      return {
+        valid: false,
+        reason: 'Filter list failed parser integrity verification',
+        ruleCount: 0,
+        version: '',
+      };
+    }
+    return basic;
+  }
+
+  consumeRecoveryNotice(): string | null {
+    const msg = this.recoveryNotice;
+    this.recoveryNotice = null;
+    return msg;
+  }
+
+  isUpdating(): boolean {
+    return this.isUpdatingFlag;
   }
 
   private loadMetadataFromStorage(): void {
@@ -330,15 +523,22 @@ export class FilterListManager {
           lastUpdated: typeof saved.lastUpdated === 'number' ? saved.lastUpdated : null,
           ruleCount:
             typeof saved.ruleCount === 'number' && saved.ruleCount > 0 ? saved.ruleCount : base.ruleCount,
+          // Never leave a list stuck in 'updating' after an interrupted app restart
           status:
             saved.status === 'cached' || saved.status === 'bundled' || saved.status === 'error'
               ? saved.status
-              : base.status,
-          lastError: saved.lastError ?? null,
+              : 'bundled',
+          lastError: saved.status === 'updating' ? null : (saved.lastError ?? null),
         };
       });
     } catch {
-      // Ignore malformed stored metadata
+      // Malformed metadata: reset safely to defaults
+      try {
+        localStorage.removeItem(FILTER_META_STORAGE_KEY);
+      } catch {
+        // ignore
+      }
+      this.recoveryNotice = 'Metadata filter rusak telah dipulihkan ke bawaan.';
     }
   }
 
@@ -353,24 +553,73 @@ export class FilterListManager {
 
   async initialize(): Promise<FilterListEntry[]> {
     if (this.initialized) return this.getEntries();
-    let restoredCached = false;
-    for (const entry of this.entries) {
-      const cached = await readListFromIdb(`list_${entry.id}`);
-      if (cached) {
-        const validation = validateDownloadedFilterText(cached);
-        if (validation.valid) {
-          this.listTextCache.set(entry.id, cached);
+    if (this.initializingPromise) return this.initializingPromise;
+
+    this.initializingPromise = (async () => {
+      // 1. Discard any leftover partial staging (.tmp) files from interrupted updates
+      const orphanTmpCount = await cleanupOrphanedTmpKeysInIdb();
+      let restoredCached = false;
+      const recoveredLists: string[] = [];
+
+      for (const entry of this.entries) {
+        const activeKey = `${FILTER_ACTIVE_PREFIX}${entry.id}`;
+        try {
+          const cached = await readListFromIdb(activeKey);
+          if (!cached) {
+            if (entry.status === 'cached' || entry.status === 'updating') {
+              entry.status = 'bundled';
+              entry.ruleCount = validateDownloadedFilterText(
+                BUNDLED_FILTER_RULES_BY_LIST[entry.id]
+              ).ruleCount;
+            }
+            continue;
+          }
+
+          const validation = await this.validateFilterTextOffMainThread(cached);
+          if (!validation.valid) {
+            await deleteListFromIdb(activeKey);
+            this.listTextCache.set(entry.id, BUNDLED_FILTER_RULES_BY_LIST[entry.id]);
+            entry.status = 'bundled';
+            entry.lastError = null;
+            entry.ruleCount = validateDownloadedFilterText(
+              BUNDLED_FILTER_RULES_BY_LIST[entry.id]
+            ).ruleCount;
+            recoveredLists.push(entry.name);
+            continue;
+          }
+
+          const merged = `${cached}\n${BUNDLED_FILTER_RULES_BY_LIST[entry.id]}`;
+          this.listTextCache.set(entry.id, merged);
           entry.ruleCount = validation.ruleCount;
+          entry.version = validation.version || entry.version;
           entry.status = 'cached';
           restoredCached = true;
+        } catch {
+          await deleteListFromIdb(activeKey);
+          this.listTextCache.set(entry.id, BUNDLED_FILTER_RULES_BY_LIST[entry.id]);
+          entry.status = 'bundled';
+          entry.lastError = null;
+          recoveredLists.push(entry.name);
         }
       }
-    }
-    if (restoredCached) {
-      this.rebuildEnginesSync();
-    }
-    this.initialized = true;
-    return this.getEntries();
+
+      if (recoveredLists.length > 0) {
+        this.saveMetadataToStorage();
+        this.recoveryNotice = `Filter rusak (${recoveredLists.join(', ')}) dihapus & dipulihkan ke daftar bawaan aman.`;
+      } else if (orphanTmpCount > 0) {
+        this.recoveryNotice = 'Sisa file pembaruan filter sebelumnya dibersihkan; daftar aktif tetap aman.';
+      }
+
+      if (restoredCached) {
+        await this.rebuildEnginesAsync();
+      }
+      this.initialized = true;
+      return this.getEntries();
+    })().finally(() => {
+      this.initializingPromise = null;
+    });
+
+    return this.initializingPromise;
   }
 
   getEntries(): FilterListEntry[] {
@@ -382,7 +631,7 @@ export class FilterListManager {
       entry.id === id ? { ...entry, enabled } : entry
     );
     this.saveMetadataToStorage();
-    this.rebuildEnginesSync();
+    void this.rebuildEnginesAsync();
     return this.getEntries();
   }
 
@@ -390,10 +639,11 @@ export class FilterListManager {
     this.entries = createInitialEntries();
     for (const id of Object.keys(BUNDLED_FILTER_RULES_BY_LIST) as FilterListId[]) {
       this.listTextCache.set(id, BUNDLED_FILTER_RULES_BY_LIST[id]);
-      await deleteListFromIdb(`list_${id}`);
+      await deleteListFromIdb(`${FILTER_ACTIVE_PREFIX}${id}`);
+      await deleteListFromIdb(`${FILTER_TMP_PREFIX}${id}`);
     }
     this.saveMetadataToStorage();
-    this.rebuildEnginesSync();
+    await this.rebuildEnginesAsync();
     return this.getEntries();
   }
 
@@ -414,10 +664,9 @@ export class FilterListManager {
     this.rebuildEnginesSync();
   }
 
-  private rebuildEnginesSync(): void {
+  private collectEngineChunks(): { adChunks: string[]; trackerChunks: string[] } {
     const adChunks: string[] = [];
     const trackerChunks: string[] = [];
-
     for (const entry of this.entries) {
       if (!entry.enabled) continue;
       const text = this.listTextCache.get(entry.id) || BUNDLED_FILTER_RULES_BY_LIST[entry.id];
@@ -428,7 +677,11 @@ export class FilterListManager {
         trackerChunks.push(text);
       }
     }
+    return { adChunks, trackerChunks };
+  }
 
+  private rebuildEnginesSync(): void {
+    const { adChunks, trackerChunks } = this.collectEngineChunks();
     const parseConfig = {
       loadCosmeticFilters: true,
       loadNetworkFilters: true,
@@ -458,8 +711,61 @@ export class FilterListManager {
     try {
       this.combinedEngine = FiltersEngine.parse(allChunks.join('\n'), parseConfig);
     } catch {
-      this.combinedEngine = FiltersEngine.parse(Object.values(BUNDLED_FILTER_RULES_BY_LIST).join('\n'), parseConfig);
+      this.combinedEngine = FiltersEngine.parse(
+        Object.values(BUNDLED_FILTER_RULES_BY_LIST).join('\n'),
+        parseConfig
+      );
     }
+  }
+
+  /**
+   * Non-blocking rebuild that yields to the browser/WebView event loop between engine builds
+   * and swaps references atomically only after each engine parses cleanly.
+   */
+  private async rebuildEnginesAsync(): Promise<void> {
+    const { adChunks, trackerChunks } = this.collectEngineChunks();
+    const parseConfig = {
+      loadCosmeticFilters: true,
+      loadNetworkFilters: true,
+      loadExtendedSelectors: false,
+      enableCompression: false,
+    };
+
+    await yieldToEventLoop();
+    let nextAds = this.adsEngine;
+    try {
+      nextAds = FiltersEngine.parse(adChunks.join('\n'), parseConfig);
+    } catch {
+      nextAds = FiltersEngine.parse(
+        `${BUNDLED_FILTER_RULES_BY_LIST.easylist}\n${BUNDLED_FILTER_RULES_BY_LIST['adguard-base']}`,
+        parseConfig
+      );
+    }
+    this.adsEngine = nextAds;
+
+    await yieldToEventLoop();
+    let nextTrackers = this.trackersEngine;
+    try {
+      nextTrackers = FiltersEngine.parse(trackerChunks.join('\n'), parseConfig);
+    } catch {
+      nextTrackers = FiltersEngine.parse(
+        `${BUNDLED_FILTER_RULES_BY_LIST.easyprivacy}\n${BUNDLED_FILTER_RULES_BY_LIST['adguard-tracking']}`,
+        parseConfig
+      );
+    }
+    this.trackersEngine = nextTrackers;
+
+    await yieldToEventLoop();
+    let nextCombined = this.combinedEngine;
+    try {
+      nextCombined = FiltersEngine.parse([...adChunks, ...trackerChunks].join('\n'), parseConfig);
+    } catch {
+      nextCombined = FiltersEngine.parse(
+        Object.values(BUNDLED_FILTER_RULES_BY_LIST).join('\n'),
+        parseConfig
+      );
+    }
+    this.combinedEngine = nextCombined;
   }
 
   private async fetchFilterText(id: FilterListId, sourceUrl: string): Promise<string> {
@@ -497,53 +803,86 @@ export class FilterListManager {
     updatedIds: FilterListId[];
     failedIds: Array<{ id: FilterListId; error: string }>;
     entries: FilterListEntry[];
+    skippedBecauseBusy?: boolean;
   }> {
+    // Mutex guard: never run overlapping filter list downloads or parses
+    if (this.isUpdatingFlag || this.activeUpdatePromise) {
+      return {
+        updatedIds: [],
+        failedIds: [],
+        entries: this.getEntries(),
+        skippedBecauseBusy: true,
+      };
+    }
+
     const now = Date.now();
     if (!force && now - this.lastAutoUpdateAttemptAt < AUTO_UPDATE_COOLDOWN_MS) {
       return { updatedIds: [], failedIds: [], entries: this.getEntries() };
     }
+
+    this.isUpdatingFlag = true;
     this.lastAutoUpdateAttemptAt = now;
 
-    const updatedIds: FilterListId[] = [];
-    const failedIds: Array<{ id: FilterListId; error: string }> = [];
+    this.activeUpdatePromise = (async () => {
+      const updatedIds: FilterListId[] = [];
+      const failedIds: Array<{ id: FilterListId; error: string }> = [];
 
-    for (const entry of this.entries) {
-      if (!entry.enabled) continue;
-      entry.status = 'updating';
-      entry.lastError = null;
-      try {
-        const rawText = await this.fetchFilterText(entry.id, entry.sourceUrl);
-        const validation = validateDownloadedFilterText(rawText);
-        if (!validation.valid) {
-          throw new Error(validation.reason || 'Validation failed');
-        }
-        // Append critical bundled core safeguards so AdSpyglass/Cloudflare protections stay intact
-        const mergedText = `${rawText}\n${BUNDLED_FILTER_RULES_BY_LIST[entry.id]}`;
-        this.listTextCache.set(entry.id, mergedText);
-        await writeListToIdb(`list_${entry.id}`, rawText);
-        entry.version = validation.version || `updated-${new Date().toISOString().slice(0, 10)}`;
-        entry.lastUpdated = Date.now();
-        entry.ruleCount = validation.ruleCount;
-        entry.status = 'cached';
+      for (const entry of this.entries) {
+        if (!entry.enabled) continue;
+        const previousStatus = entry.status === 'cached' ? 'cached' : 'bundled';
+        const tmpKey = `${FILTER_TMP_PREFIX}${entry.id}`;
+        entry.status = 'updating';
         entry.lastError = null;
-        updatedIds.push(entry.id);
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Download failed';
-        entry.status = this.listTextCache.get(entry.id) ? 'cached' : 'bundled';
-        entry.lastError = msg;
-        failedIds.push({ id: entry.id, error: msg });
+        try {
+          // 1. Download raw filter text
+          const rawText = await this.fetchFilterText(entry.id, entry.sourceUrl);
+          // 2. Stage to temporary entry first (never overwrite active list directly)
+          await writeListToIdb(tmpKey, rawText);
+          // 3. Validate format & dry-parse integrity off the main UI thread
+          const validation = await this.validateFilterTextOffMainThread(rawText);
+          if (!validation.valid) {
+            await deleteListFromIdb(tmpKey);
+            throw new Error(validation.reason || 'Validation failed');
+          }
+          // 4. Atomically promote validated temp entry -> active key & delete temp key
+          const committed = await atomicCommitListInIdb(entry.id, rawText);
+          if (canUseIndexedDb() && !committed) {
+            await deleteListFromIdb(tmpKey);
+            throw new Error('Atomic storage commit failed — retaining previous working filter');
+          }
+          // 5. Swap in-memory cache only after atomic validation + commit succeed
+          const mergedText = `${rawText}\n${BUNDLED_FILTER_RULES_BY_LIST[entry.id]}`;
+          this.listTextCache.set(entry.id, mergedText);
+          entry.version = validation.version || `updated-${new Date().toISOString().slice(0, 10)}`;
+          entry.lastUpdated = Date.now();
+          entry.ruleCount = validation.ruleCount;
+          entry.status = 'cached';
+          entry.lastError = null;
+          updatedIds.push(entry.id);
+        } catch (err) {
+          await deleteListFromIdb(tmpKey);
+          const msg = err instanceof Error ? err.message : 'Download failed';
+          entry.status = previousStatus;
+          entry.lastError = msg;
+          failedIds.push({ id: entry.id, error: msg });
+        }
       }
-    }
 
-    this.saveMetadataToStorage();
-    if (updatedIds.length > 0) {
-      this.rebuildEnginesSync();
-    }
-    return {
-      updatedIds,
-      failedIds,
-      entries: this.getEntries(),
-    };
+      this.saveMetadataToStorage();
+      if (updatedIds.length > 0) {
+        await this.rebuildEnginesAsync();
+      }
+      return {
+        updatedIds,
+        failedIds,
+        entries: this.getEntries(),
+      };
+    })().finally(() => {
+      this.isUpdatingFlag = false;
+      this.activeUpdatePromise = null;
+    });
+
+    return this.activeUpdatePromise;
   }
 
   evaluateNetworkRequest(params: {
@@ -821,6 +1160,42 @@ export class FilterListManager {
       cosmeticExceptionRules: cosmeticExceptionObj,
       perSiteExceptions: settings.perSiteExceptions.map(normalizeSiteExceptionDomain).filter(Boolean),
     };
+  }
+
+  async extractNativeRulePackAsync(settings: AdBlockEngineSettings): Promise<ExtractedNativeRulePack> {
+    const lists: Array<{ text: string; isTracker: boolean }> = [];
+    for (const entry of this.entries) {
+      if (!entry.enabled) continue;
+      const isTracker = entry.category === 'tracking';
+      const text = this.listTextCache.get(entry.id) || BUNDLED_FILTER_RULES_BY_LIST[entry.id];
+      if (text) {
+        lists.push({ text, isTracker });
+      }
+    }
+
+    const workerPack = await this.runWorkerTask<ExtractedNativeRulePack>({
+      type: 'extract_native_pack',
+      lists,
+      adBlockingEnabled: settings.adBlockingEnabled,
+      trackerEnabled: settings.trackerBlockingEnabled || settings.strictTrackingProtection,
+      perSiteExceptions: settings.perSiteExceptions,
+    });
+    if (workerPack && Array.isArray(workerPack.blockedDomains)) {
+      return {
+        blockedDomains: workerPack.blockedDomains,
+        trackerDomains: workerPack.trackerDomains,
+        exceptionDomains: workerPack.exceptionDomains,
+        urlPatterns: workerPack.urlPatterns,
+        importantPatterns: workerPack.importantPatterns,
+        genericCosmeticSelectors: workerPack.genericCosmeticSelectors,
+        domainCosmeticRules: workerPack.domainCosmeticRules,
+        cosmeticExceptionRules: workerPack.cosmeticExceptionRules,
+        perSiteExceptions: workerPack.perSiteExceptions,
+      };
+    }
+
+    await yieldToEventLoop();
+    return this.extractNativeRulePack(settings);
   }
 }
 

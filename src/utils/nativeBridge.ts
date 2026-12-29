@@ -159,6 +159,7 @@ export interface WorkKitNativePlugin {
         | 'blocked_duplicate'
         | 'cosmetic_hidden'
         | 'adblock_diag'
+        | 'adblock_recovered'
         | 'media_detected'
         | 'page_started'
         | 'page_progress'
@@ -298,8 +299,48 @@ export interface WorkKitNativePlugin {
     perSiteExceptionsJson: string;
     domShieldScript: string;
     configJson?: string;
-  }): Promise<{ ok: boolean; syncedRules?: number }>;
+  }): Promise<{ ok: boolean; syncedRules?: number; skippedBecauseBusy?: boolean; error?: string }>;
   clearAdBlockRuntimeState(options?: { tabId?: string }): Promise<{ ok: boolean }>;
+  setDohConfig?(options: {
+    enabled: boolean;
+    provider: 'cloudflare' | 'google' | 'adguard' | 'custom';
+    customUrl?: string;
+  }): Promise<{
+    ok: boolean;
+    enabled?: boolean;
+    provider?: string;
+    endpoint?: string;
+    mode?: string;
+    error?: string;
+  }>;
+  getDohStatus?(): Promise<{
+    ok: boolean;
+    enabled: boolean;
+    provider: string;
+    customUrl?: string;
+    endpoint: string;
+    mode: string;
+    summary?: string;
+  }>;
+  resolveDoh?(options: { domain: string }): Promise<{
+    ok: boolean;
+    domain: string;
+    resolvedIps: string[];
+    endpoint?: string;
+  }>;
+  testDohConnection?(options: {
+    provider: 'cloudflare' | 'google' | 'adguard' | 'custom';
+    endpoint?: string;
+    domain?: string;
+  }): Promise<{
+    ok: boolean;
+    provider: string;
+    endpoint: string;
+    domain: string;
+    resolvedIps: string[];
+    latencyMs: number;
+    error?: string;
+  }>;
   getBrowserDiagnostics(options?: { tabId?: string }): Promise<{
     platform: 'android-webview';
     webViewVersion: string;
@@ -332,6 +373,10 @@ export interface WorkKitNativePlugin {
     activeRedirectHops: number;
     privateTabsCount: number;
     privateSessionActive: boolean;
+    dohEnabled?: boolean;
+    dohProvider?: 'cloudflare' | 'google' | 'adguard' | 'custom';
+    dohEndpoint?: string;
+    dohMode?: 'resolver-bridge' | 'disabled' | 'web-proxy';
   }>;
   getBrowserCookies(options: { urls?: string[] }): Promise<{
     hasCookies: boolean;

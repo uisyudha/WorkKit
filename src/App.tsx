@@ -38,7 +38,12 @@ import {
   isWifiConnectionAvailable,
   runResumableRangeDownload,
 } from './utils/downloadEngine';
-import { detectMediaKind, isYouTubeUrl, normalizeBrowserInput } from './utils/adShield';
+import {
+  detectMediaKind,
+  isYouTubeUrl,
+  loadDefaultSearchEngine,
+  normalizeBrowserInput,
+} from './utils/adShield';
 import { extractDomainDisplay } from './utils/quickAccess';
 import { DashboardGrid } from './components/DashboardGrid';
 import { VideoGrabView } from './components/VideoGrabView';
@@ -378,7 +383,13 @@ export function App() {
     const trimmed = rawInput.trim();
     if (!trimmed) return;
     if (!hasBrowserSessionStarted) {
-      const normalized = normalizeBrowserInput(trimmed);
+      const isPrivacyStored =
+        typeof window !== 'undefined' &&
+        window.localStorage.getItem('workkit_smart_browser_privacy_v1') === '1';
+      const normalized = normalizeBrowserInput(trimmed, {
+        privacyMode: isPrivacyStored,
+        searchEngine: loadDefaultSearchEngine(),
+      });
       const targetTabId = activeBrowserTabId || browserTabs[0]?.id || 'tab_home';
       const domainLabel = extractDomainDisplay(normalized);
       setBrowserTabs((prev) =>

@@ -1552,47 +1552,152 @@ public class WorkKitNativePlugin extends Plugin {
 
     @PluginMethod
     public void syncAdBlockRules(PluginCall call) {
-        List<String> blockedDomains = parseJsonStringArray(call.getString("blockedDomainsJson", "[]"));
-        List<String> trackerDomains = parseJsonStringArray(call.getString("trackerDomainsJson", "[]"));
-        List<String> exceptionDomains = parseJsonStringArray(call.getString("exceptionDomainsJson", "[]"));
-        List<String> urlPatterns = parseJsonStringArray(call.getString("urlPatternsJson", "[]"));
-        List<String> importantPatterns = parseJsonStringArray(call.getString("importantPatternsJson", "[]"));
-        List<String> perSiteExceptions = parseJsonStringArray(call.getString("perSiteExceptionsJson", "[]"));
-        String domShieldScript = call.getString("domShieldScript", "");
-        String configJson = call.getString("configJson", "");
+        final String blockedDomainsJson = call.getString("blockedDomainsJson", "[]");
+        final String trackerDomainsJson = call.getString("trackerDomainsJson", "[]");
+        final String exceptionDomainsJson = call.getString("exceptionDomainsJson", "[]");
+        final String urlPatternsJson = call.getString("urlPatternsJson", "[]");
+        final String importantPatternsJson = call.getString("importantPatternsJson", "[]");
+        final String perSiteExceptionsJson = call.getString("perSiteExceptionsJson", "[]");
+        final String domShieldScript = call.getString("domShieldScript", "");
+        final String configJson = call.getString("configJson", "");
+        final Context appCtx = getContext() != null ? getContext().getApplicationContext() : null;
 
-        if (configJson != null && !configJson.trim().isEmpty()) {
-            try {
-                JSONObject cfg = new JSONObject(configJson);
-                WorkKitSmartBrowser.setAdBlockAdvancedConfig(
-                    cfg.optBoolean("adBlockingEnabled", true),
-                    cfg.optBoolean("trackerBlockingEnabled", true),
-                    cfg.optBoolean("strictTrackingProtection", false),
-                    cfg.optBoolean("cosmeticFilteringEnabled", true),
-                    cfg.optBoolean("smartScoringEnabled", true),
-                    cfg.optBoolean("adSpyglassProtectionEnabled", true),
-                    cfg.optBoolean("notificationPromptGuardEnabled", true),
-                    cfg.optString("redirectProtectionLevel", "balanced"),
-                    cfg.optBoolean("adBlockDiagnosticMode", false)
-                );
-            } catch (Throwable ignored) {
+        executor.execute(() -> {
+            List<String> blockedDomains = parseJsonStringArray(blockedDomainsJson);
+            List<String> trackerDomains = parseJsonStringArray(trackerDomainsJson);
+            List<String> exceptionDomains = parseJsonStringArray(exceptionDomainsJson);
+            List<String> urlPatterns = parseJsonStringArray(urlPatternsJson);
+            List<String> importantPatterns = parseJsonStringArray(importantPatternsJson);
+            List<String> perSiteExceptions = parseJsonStringArray(perSiteExceptionsJson);
+
+            if (configJson != null && !configJson.trim().isEmpty()) {
+                try {
+                    JSONObject cfg = new JSONObject(configJson);
+                    WorkKitSmartBrowser.setAdBlockAdvancedConfig(
+                        cfg.optBoolean("adBlockingEnabled", true),
+                        cfg.optBoolean("trackerBlockingEnabled", true),
+                        cfg.optBoolean("strictTrackingProtection", false),
+                        cfg.optBoolean("cosmeticFilteringEnabled", true),
+                        cfg.optBoolean("smartScoringEnabled", true),
+                        cfg.optBoolean("adSpyglassProtectionEnabled", true),
+                        cfg.optBoolean("notificationPromptGuardEnabled", true),
+                        cfg.optString("redirectProtectionLevel", "balanced"),
+                        cfg.optBoolean("adBlockDiagnosticMode", false)
+                    );
+                } catch (Throwable ignored) {
+                }
             }
+
+            WorkKitSmartBrowser.syncAdBlockRulesAsync(
+                appCtx,
+                blockedDomains,
+                trackerDomains,
+                exceptionDomains,
+                urlPatterns,
+                importantPatterns,
+                perSiteExceptions,
+                domShieldScript,
+                (syncedRules, skippedBecauseBusy, error) -> {
+                    JSObject ret = new JSObject();
+                    ret.put("ok", error == null);
+                    ret.put("syncedRules", syncedRules);
+                    ret.put("skippedBecauseBusy", skippedBecauseBusy);
+                    if (error != null) {
+                        ret.put("error", error);
+                    }
+                    call.resolve(ret);
+                }
+            );
+        });
+    }
+
+    @PluginMethod
+    public void setDohConfig(PluginCall call) {
+        Context appCtx = getContext() != null ? getContext().getApplicationContext() : null;
+        boolean enabled = Boolean.TRUE.equals(call.getBoolean("enabled", true));
+        String provider = WorkKitDohResolver.normalizeProvider(call.getString("provider", WorkKitDohResolver.PROVIDER_CLOUDFLARE));
+        String customUrl = call.getString("customUrl", "");
+        if (customUrl == null) customUrl = "";
+        customUrl = customUrl.trim();
+
+        if (enabled && WorkKitDohResolver.PROVIDER_CUSTOM.equals(provider) && !WorkKitDohResolver.isValidPublicDohHttpsUrl(customUrl)) {
+            JSObject ret = new JSObject();
+            ret.put("ok", false);
+            ret.put("error", "URL DoH kustom harus berupa URL HTTPS publik yang valid.");
+            call.resolve(ret);
+            return;
         }
 
-        int total = WorkKitSmartBrowser.syncAdBlockRules(
-            blockedDomains,
-            trackerDomains,
-            exceptionDomains,
-            urlPatterns,
-            importantPatterns,
-            perSiteExceptions,
-            domShieldScript
-        );
-
+        WorkKitDohResolver.configure(appCtx, enabled, provider, customUrl);
         JSObject ret = new JSObject();
         ret.put("ok", true);
-        ret.put("syncedRules", total);
+        ret.put("enabled", WorkKitDohResolver.isEnabled());
+        ret.put("provider", WorkKitDohResolver.getProvider());
+        ret.put("endpoint", WorkKitDohResolver.getActiveEndpoint());
+        ret.put("mode", WorkKitDohResolver.isEnabled() ? "resolver-bridge" : "disabled");
         call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void getDohStatus(PluginCall call) {
+        Context appCtx = getContext() != null ? getContext().getApplicationContext() : null;
+        WorkKitDohResolver.ensureLoaded(appCtx);
+        JSObject ret = new JSObject();
+        ret.put("ok", true);
+        ret.put("enabled", WorkKitDohResolver.isEnabled());
+        ret.put("provider", WorkKitDohResolver.getProvider());
+        ret.put("customUrl", WorkKitDohResolver.getCustomUrl());
+        ret.put("endpoint", WorkKitDohResolver.getActiveEndpoint());
+        ret.put("mode", WorkKitDohResolver.isEnabled() ? "resolver-bridge" : "disabled");
+        ret.put("summary", WorkKitDohResolver.getDiagnosticSummary());
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void resolveDoh(PluginCall call) {
+        final Context appCtx = getContext() != null ? getContext().getApplicationContext() : null;
+        final String domain = call.getString("domain", "example.com");
+        executor.execute(() -> {
+            WorkKitDohResolver.ensureLoaded(appCtx);
+            List<String> ips = WorkKitDohResolver.resolveHost(domain);
+            JSArray arr = new JSArray();
+            for (String ip : ips) {
+                arr.put(ip);
+            }
+            JSObject ret = new JSObject();
+            ret.put("ok", !ips.isEmpty());
+            ret.put("domain", domain);
+            ret.put("resolvedIps", arr);
+            ret.put("endpoint", WorkKitDohResolver.getActiveEndpoint());
+            call.resolve(ret);
+        });
+    }
+
+    @PluginMethod
+    public void testDohConnection(PluginCall call) {
+        final Context appCtx = getContext() != null ? getContext().getApplicationContext() : null;
+        final String provider = call.getString("provider", WorkKitDohResolver.PROVIDER_CLOUDFLARE);
+        final String endpoint = call.getString("endpoint", "");
+        final String domain = call.getString("domain", "example.com");
+        executor.execute(() -> {
+            WorkKitDohResolver.ensureLoaded(appCtx);
+            WorkKitDohResolver.DohTestOutcome outcome = WorkKitDohResolver.testConnection(domain, provider, endpoint);
+            JSArray arr = new JSArray();
+            for (String ip : outcome.resolvedIps) {
+                arr.put(ip);
+            }
+            JSObject ret = new JSObject();
+            ret.put("ok", outcome.ok);
+            ret.put("provider", outcome.provider);
+            ret.put("endpoint", outcome.endpoint);
+            ret.put("domain", domain);
+            ret.put("resolvedIps", arr);
+            ret.put("latencyMs", outcome.latencyMs);
+            if (outcome.error != null) {
+                ret.put("error", outcome.error);
+            }
+            call.resolve(ret);
+        });
     }
 
     @PluginMethod

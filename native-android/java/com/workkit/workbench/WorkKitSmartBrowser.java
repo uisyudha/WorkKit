@@ -43,9 +43,15 @@ import android.widget.Toast;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.lang.ref.WeakReference;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -54,7 +60,12 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 public final class WorkKitSmartBrowser {
 
@@ -206,12 +217,61 @@ public final class WorkKitSmartBrowser {
     private static volatile String redirectProtectionLevel = "balanced";
     private static volatile boolean adBlockDiagnosticMode = false;
     private static volatile String syncedDomShieldScript = "";
-    private static final Set<String> dynamicBlockedAdDomains = ConcurrentHashMap.newKeySet();
-    private static final Set<String> dynamicBlockedTrackerDomains = ConcurrentHashMap.newKeySet();
-    private static final Set<String> dynamicExceptionDomains = ConcurrentHashMap.newKeySet();
-    private static final Set<String> dynamicPerSiteExceptions = ConcurrentHashMap.newKeySet();
-    private static volatile List<String> dynamicUrlPatterns = Collections.emptyList();
-    private static volatile List<String> dynamicImportantPatterns = Collections.emptyList();
+    private static final String ADBLOCK_STORAGE_DIR = "adblock";
+    private static final String ADBLOCK_RULES_FILE = "adblock_rules.json";
+    private static final String ADBLOCK_RULES_TMP_FILE = "adblock_rules.json.tmp";
+
+    private static final class NativeAdBlockSnapshot {
+        static final NativeAdBlockSnapshot EMPTY = new NativeAdBlockSnapshot(
+            Collections.emptySet(),
+            Collections.emptySet(),
+            Collections.emptySet(),
+            Collections.emptySet(),
+            Collections.emptyList(),
+            Collections.emptyList()
+        );
+
+        final Set<String> blockedAdDomains;
+        final Set<String> blockedTrackerDomains;
+        final Set<String> exceptionDomains;
+        final Set<String> perSiteExceptions;
+        final List<String> urlPatterns;
+        final List<String> importantPatterns;
+
+        NativeAdBlockSnapshot(
+            Set<String> blockedAdDomains,
+            Set<String> blockedTrackerDomains,
+            Set<String> exceptionDomains,
+            Set<String> perSiteExceptions,
+            List<String> urlPatterns,
+            List<String> importantPatterns
+        ) {
+            this.blockedAdDomains = Collections.unmodifiableSet(blockedAdDomains);
+            this.blockedTrackerDomains = Collections.unmodifiableSet(blockedTrackerDomains);
+            this.exceptionDomains = Collections.unmodifiableSet(exceptionDomains);
+            this.perSiteExceptions = Collections.unmodifiableSet(perSiteExceptions);
+            this.urlPatterns = Collections.unmodifiableList(urlPatterns);
+            this.importantPatterns = Collections.unmodifiableList(importantPatterns);
+        }
+
+        int totalRuleCount() {
+            return blockedAdDomains.size() + blockedTrackerDomains.size() +
+                urlPatterns.size() + importantPatterns.size();
+        }
+    }
+
+    public interface AdBlockSyncCallback {
+        void onComplete(int syncedRules, boolean skippedBecauseBusy, String error);
+    }
+
+    private static volatile NativeAdBlockSnapshot activeAdBlockSnapshot = NativeAdBlockSnapshot.EMPTY;
+    private static final ExecutorService adBlockIoExecutor = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "WorkKit-AdBlockIO");
+        t.setDaemon(true);
+        return t;
+    });
+    private static final AtomicBoolean adBlockSyncBusy = new AtomicBoolean(false);
+    private static volatile boolean adBlockStorageInitialized = false;
     private static final AtomicInteger cfChallengeRequestsAllowed = new AtomicInteger(0);
     private static final AtomicInteger cfChallengeRequestsBlocked = new AtomicInteger(0);
     private static final AtomicInteger popupBlockedCounter = new AtomicInteger(0);
@@ -577,10 +637,11 @@ public final class WorkKitSmartBrowser {
     }
 
     public static boolean isSiteExceptionActive(String pageUrl) {
-        if (pageUrl == null || pageUrl.isEmpty() || dynamicPerSiteExceptions.isEmpty()) return false;
+        NativeAdBlockSnapshot snap = activeAdBlockSnapshot;
+        if (pageUrl == null || pageUrl.isEmpty() || snap.perSiteExceptions.isEmpty()) return false;
         try {
             String host = Uri.parse(pageUrl).getHost();
-            return matchesHostSet(host, dynamicPerSiteExceptions);
+            return matchesHostSet(host, snap.perSiteExceptions);
         } catch (Throwable ignored) {
             return false;
         }
@@ -666,13 +727,14 @@ public final class WorkKitSmartBrowser {
             Uri uri = Uri.parse(lower);
             String host = uri.getHost();
             if (host == null || host.isEmpty()) return false;
-            if (matchesHostSet(host, dynamicExceptionDomains)) {
+            NativeAdBlockSnapshot snap = activeAdBlockSnapshot;
+            if (matchesHostSet(host, snap.exceptionDomains)) {
                 return false;
             }
-            if (adBlockingEnabled && matchesHostSet(host, dynamicBlockedAdDomains)) {
+            if (adBlockingEnabled && matchesHostSet(host, snap.blockedAdDomains)) {
                 return true;
             }
-            if ((trackerBlockingEnabled || strictTrackingProtection) && matchesHostSet(host, dynamicBlockedTrackerDomains)) {
+            if ((trackerBlockingEnabled || strictTrackingProtection) && matchesHostSet(host, snap.blockedTrackerDomains)) {
                 return true;
             }
             if (adBlockingEnabled) {
@@ -703,6 +765,7 @@ public final class WorkKitSmartBrowser {
         try {
             Uri uri = Uri.parse(lower);
             String host = uri.getHost();
+            NativeAdBlockSnapshot snap = activeAdBlockSnapshot;
             if (host != null) {
                 if (host.endsWith("googlevideo.com")) {
                     String q = uri.getQuery();
@@ -710,22 +773,22 @@ public final class WorkKitSmartBrowser {
                         ? "BLOCK_AD"
                         : "ALLOW";
                 }
-                if (matchesHostSet(host, dynamicExceptionDomains)) {
+                if (matchesHostSet(host, snap.exceptionDomains)) {
                     return "ALLOW";
                 }
                 if (adBlockingEnabled) {
-                    List<String> imp = dynamicImportantPatterns;
+                    List<String> imp = snap.importantPatterns;
                     for (String pat : imp) {
                         if (pat != null && !pat.isEmpty() && lower.contains(pat)) {
                             return "BLOCK_AD";
                         }
                     }
-                    if (matchesHostSet(host, dynamicBlockedAdDomains)) {
+                    if (matchesHostSet(host, snap.blockedAdDomains)) {
                         return "BLOCK_AD";
                     }
                 }
                 if (trackerBlockingEnabled || strictTrackingProtection) {
-                    if (matchesHostSet(host, dynamicBlockedTrackerDomains)) {
+                    if (matchesHostSet(host, snap.blockedTrackerDomains)) {
                         return "BLOCK_TRACKER";
                     }
                     if (
@@ -745,7 +808,7 @@ public final class WorkKitSmartBrowser {
                 }
             }
             if (adBlockingEnabled) {
-                List<String> patterns = dynamicUrlPatterns;
+                List<String> patterns = snap.urlPatterns;
                 for (String pat : patterns) {
                     if (pat != null && !pat.isEmpty() && lower.contains(pat)) {
                         return "BLOCK_AD";
@@ -778,7 +841,7 @@ public final class WorkKitSmartBrowser {
                     String query = uri.getQuery();
                     return query != null && (query.contains("oad=") || query.contains("adformat="));
                 }
-                if (matchesHostSet(host, dynamicBlockedAdDomains)) {
+                if (matchesHostSet(host, activeAdBlockSnapshot.blockedAdDomains)) {
                     return true;
                 }
                 for (String adDom : AD_DOMAINS) {
@@ -1923,6 +1986,9 @@ public final class WorkKitSmartBrowser {
         embeddedPrivacyMode = privacyMode;
         embeddedActiveTabId = resolvedTabId;
         embeddedActivityRef = new WeakReference<>(activity);
+        Context appCtx = activity.getApplicationContext();
+        WorkKitDohResolver.ensureLoaded(appCtx);
+        initAdBlockStorageAsync(appCtx);
 
         mainHandler.post(() -> {
             try {
@@ -2602,6 +2668,251 @@ public final class WorkKitSmartBrowser {
         adBlockDiagnosticMode = diagnosticMode;
     }
 
+    private static File getAdBlockStorageDir(Context ctx) {
+        File dir = new File(ctx.getFilesDir(), ADBLOCK_STORAGE_DIR);
+        if (!dir.exists()) {
+            dir.mkdirs();
+        }
+        return dir;
+    }
+
+    private static Set<String> normalizeDomainSet(List<String> raw, boolean stripWww) {
+        Set<String> out = new HashSet<>();
+        if (raw == null) return out;
+        for (String d : raw) {
+            if (d == null) continue;
+            String clean = d.trim().toLowerCase(Locale.US);
+            if (clean.isEmpty()) continue;
+            if (stripWww && clean.startsWith("www.")) {
+                clean = clean.substring(4);
+            }
+            out.add(clean);
+        }
+        return out;
+    }
+
+    private static List<String> normalizePatternList(List<String> raw) {
+        List<String> out = new ArrayList<>();
+        if (raw == null) return out;
+        for (String p : raw) {
+            if (p == null) continue;
+            String clean = p.trim();
+            if (!clean.isEmpty()) {
+                out.add(clean);
+            }
+        }
+        return out;
+    }
+
+    private static JSONArray toJsonArray(Collection<String> values) {
+        JSONArray arr = new JSONArray();
+        for (String v : values) {
+            arr.put(v);
+        }
+        return arr;
+    }
+
+    private static List<String> fromJsonArray(JSONArray arr) {
+        List<String> out = new ArrayList<>();
+        if (arr == null) return out;
+        for (int i = 0; i < arr.length(); i++) {
+            String val = arr.optString(i, "").trim();
+            if (!val.isEmpty()) {
+                out.add(val);
+            }
+        }
+        return out;
+    }
+
+    private static String readFileUtf8(File file) throws Exception {
+        try (FileInputStream fis = new FileInputStream(file); ByteArrayOutputStream baos = new ByteArrayOutputStream()) {
+            byte[] buf = new byte[4096];
+            int n;
+            int total = 0;
+            final int MAX_BYTES = 12 * 1024 * 1024;
+            while ((n = fis.read(buf)) != -1) {
+                total += n;
+                if (total > MAX_BYTES) {
+                    throw new Exception("Stored AdBlock rule file exceeds safety limit");
+                }
+                baos.write(buf, 0, n);
+            }
+            return baos.toString(StandardCharsets.UTF_8.name());
+        }
+    }
+
+    private static void persistAdBlockSnapshotAtomic(
+        Context ctx,
+        NativeAdBlockSnapshot snap,
+        String domScript
+    ) throws Exception {
+        if (ctx == null) return;
+        File dir = getAdBlockStorageDir(ctx);
+        File tmpFile = new File(dir, ADBLOCK_RULES_TMP_FILE);
+        File activeFile = new File(dir, ADBLOCK_RULES_FILE);
+
+        JSONObject root = new JSONObject();
+        root.put("version", 1);
+        root.put("updatedAtMs", System.currentTimeMillis());
+        root.put("blockedAdDomains", toJsonArray(snap.blockedAdDomains));
+        root.put("blockedTrackerDomains", toJsonArray(snap.blockedTrackerDomains));
+        root.put("exceptionDomains", toJsonArray(snap.exceptionDomains));
+        root.put("perSiteExceptions", toJsonArray(snap.perSiteExceptions));
+        root.put("urlPatterns", toJsonArray(snap.urlPatterns));
+        root.put("importantPatterns", toJsonArray(snap.importantPatterns));
+        if (domScript != null) {
+            root.put("domShieldScript", domScript);
+        }
+
+        byte[] payload = root.toString().getBytes(StandardCharsets.UTF_8);
+        if (payload.length == 0) {
+            throw new Exception("Serialized AdBlock snapshot is empty");
+        }
+
+        try (FileOutputStream fos = new FileOutputStream(tmpFile, false)) {
+            fos.write(payload);
+            fos.flush();
+            try {
+                fos.getFD().sync();
+            } catch (Throwable ignored) {
+            }
+        }
+
+        if (!tmpFile.exists() || tmpFile.length() == 0) {
+            tmpFile.delete();
+            throw new Exception("Temporary AdBlock snapshot validation failed");
+        }
+
+        if (!tmpFile.renameTo(activeFile)) {
+            if (activeFile.exists() && !activeFile.delete()) {
+                tmpFile.delete();
+                throw new Exception("Unable to replace active AdBlock rule file");
+            }
+            if (!tmpFile.renameTo(activeFile)) {
+                tmpFile.delete();
+                throw new Exception("Atomic rename of AdBlock rule file failed");
+            }
+        }
+    }
+
+    public static void initAdBlockStorageAsync(final Context ctx) {
+        if (ctx == null || adBlockStorageInitialized) return;
+        adBlockStorageInitialized = true;
+        final Context appCtx = ctx.getApplicationContext();
+        adBlockIoExecutor.execute(() -> {
+            try {
+                File dir = getAdBlockStorageDir(appCtx);
+                File tmpFile = new File(dir, ADBLOCK_RULES_TMP_FILE);
+                if (tmpFile.exists()) {
+                    Log.w(LOG_TAG, "Discarding incomplete temporary AdBlock rule file from previous session.");
+                    tmpFile.delete();
+                }
+                File activeFile = new File(dir, ADBLOCK_RULES_FILE);
+                if (!activeFile.exists() || activeFile.length() == 0) {
+                    return;
+                }
+                try {
+                    String raw = readFileUtf8(activeFile);
+                    JSONObject obj = new JSONObject(raw);
+                    if (obj.optInt("version", 0) < 1) {
+                        throw new Exception("Invalid AdBlock snapshot version");
+                    }
+                    NativeAdBlockSnapshot loaded = new NativeAdBlockSnapshot(
+                        normalizeDomainSet(fromJsonArray(obj.optJSONArray("blockedAdDomains")), false),
+                        normalizeDomainSet(fromJsonArray(obj.optJSONArray("blockedTrackerDomains")), false),
+                        normalizeDomainSet(fromJsonArray(obj.optJSONArray("exceptionDomains")), false),
+                        normalizeDomainSet(fromJsonArray(obj.optJSONArray("perSiteExceptions")), true),
+                        normalizePatternList(fromJsonArray(obj.optJSONArray("urlPatterns"))),
+                        normalizePatternList(fromJsonArray(obj.optJSONArray("importantPatterns")))
+                    );
+                    String domScript = obj.optString("domShieldScript", "");
+                    activeAdBlockSnapshot = loaded;
+                    if (!domScript.trim().isEmpty()) {
+                        syncedDomShieldScript = domScript;
+                    }
+                } catch (Throwable corruptErr) {
+                    Log.w(LOG_TAG, "Corrupted AdBlock cache detected; clearing and falling back to built-in rules.", corruptErr);
+                    activeFile.delete();
+                    activeAdBlockSnapshot = NativeAdBlockSnapshot.EMPTY;
+                    JSObject ev = new JSObject();
+                    ev.put("detail", "Cache filter AdBlock rusak terdeteksi & dibersihkan. Memakai aturan bawaan yang aman.");
+                    emitSinkEvent("adblock_recovered", ev);
+                }
+            } catch (Throwable ignored) {
+            }
+        });
+    }
+
+    public static void syncAdBlockRulesAsync(
+        final Context ctx,
+        final List<String> blockedDomains,
+        final List<String> trackerDomains,
+        final List<String> exceptionDomains,
+        final List<String> urlPatterns,
+        final List<String> importantPatterns,
+        final List<String> perSiteExceptions,
+        final String domShieldScript,
+        final AdBlockSyncCallback callback
+    ) {
+        if (!adBlockSyncBusy.compareAndSet(false, true)) {
+            if (callback != null) {
+                callback.onComplete(activeAdBlockSnapshot.totalRuleCount(), true, null);
+            }
+            return;
+        }
+        final Context appCtx = ctx != null ? ctx.getApplicationContext() : null;
+        adBlockIoExecutor.execute(() -> {
+            try {
+                NativeAdBlockSnapshot nextSnap = new NativeAdBlockSnapshot(
+                    normalizeDomainSet(blockedDomains, false),
+                    normalizeDomainSet(trackerDomains, false),
+                    normalizeDomainSet(exceptionDomains, false),
+                    normalizeDomainSet(perSiteExceptions, true),
+                    normalizePatternList(urlPatterns),
+                    normalizePatternList(importantPatterns)
+                );
+                String nextDomScript = (domShieldScript != null && !domShieldScript.trim().isEmpty())
+                    ? domShieldScript
+                    : syncedDomShieldScript;
+
+                if (appCtx != null) {
+                    try {
+                        persistAdBlockSnapshotAtomic(appCtx, nextSnap, nextDomScript);
+                    } catch (Throwable persistErr) {
+                        Log.w(LOG_TAG, "Atomic persistence of AdBlock rules failed; keeping previous on-disk copy.", persistErr);
+                    }
+                }
+
+                activeAdBlockSnapshot = nextSnap;
+                if (domShieldScript != null && !domShieldScript.trim().isEmpty()) {
+                    syncedDomShieldScript = domShieldScript;
+                }
+
+                final int total = nextSnap.totalRuleCount();
+                mainHandler.post(() -> {
+                    TabSession active = getActiveSession();
+                    if (active != null && active.webView != null) {
+                        injectAdShieldAndSniffer(active.webView, embeddedAdShield, false, active.lastUrl);
+                    }
+                });
+                if (callback != null) {
+                    callback.onComplete(total, false, null);
+                }
+            } catch (Throwable err) {
+                Log.e(LOG_TAG, "AdBlock rule sync failed; keeping previous active snapshot.", err);
+                if (callback != null) {
+                    callback.onComplete(
+                        activeAdBlockSnapshot.totalRuleCount(),
+                        false,
+                        err.getMessage() != null ? err.getMessage() : "AdBlock sync failed"
+                    );
+                }
+            } finally {
+                adBlockSyncBusy.set(false);
+            }
+        });
+    }
+
     public static int syncAdBlockRules(
         final List<String> blockedDomains,
         final List<String> trackerDomains,
@@ -2611,46 +2922,15 @@ public final class WorkKitSmartBrowser {
         final List<String> perSiteExceptions,
         final String domShieldScript
     ) {
-        dynamicBlockedAdDomains.clear();
-        if (blockedDomains != null) {
-            for (String d : blockedDomains) {
-                if (d != null && !d.trim().isEmpty()) {
-                    dynamicBlockedAdDomains.add(d.trim().toLowerCase(Locale.US));
-                }
-            }
-        }
-        dynamicBlockedTrackerDomains.clear();
-        if (trackerDomains != null) {
-            for (String d : trackerDomains) {
-                if (d != null && !d.trim().isEmpty()) {
-                    dynamicBlockedTrackerDomains.add(d.trim().toLowerCase(Locale.US));
-                }
-            }
-        }
-        dynamicExceptionDomains.clear();
-        if (exceptionDomains != null) {
-            for (String d : exceptionDomains) {
-                if (d != null && !d.trim().isEmpty()) {
-                    dynamicExceptionDomains.add(d.trim().toLowerCase(Locale.US));
-                }
-            }
-        }
-        dynamicPerSiteExceptions.clear();
-        if (perSiteExceptions != null) {
-            for (String d : perSiteExceptions) {
-                if (d != null && !d.trim().isEmpty()) {
-                    String clean = d.trim().toLowerCase(Locale.US);
-                    if (clean.startsWith("www.")) clean = clean.substring(4);
-                    dynamicPerSiteExceptions.add(clean);
-                }
-            }
-        }
-        dynamicUrlPatterns = urlPatterns != null
-            ? Collections.unmodifiableList(new ArrayList<>(urlPatterns))
-            : Collections.emptyList();
-        dynamicImportantPatterns = importantPatterns != null
-            ? Collections.unmodifiableList(new ArrayList<>(importantPatterns))
-            : Collections.emptyList();
+        NativeAdBlockSnapshot nextSnap = new NativeAdBlockSnapshot(
+            normalizeDomainSet(blockedDomains, false),
+            normalizeDomainSet(trackerDomains, false),
+            normalizeDomainSet(exceptionDomains, false),
+            normalizeDomainSet(perSiteExceptions, true),
+            normalizePatternList(urlPatterns),
+            normalizePatternList(importantPatterns)
+        );
+        activeAdBlockSnapshot = nextSnap;
         if (domShieldScript != null && !domShieldScript.trim().isEmpty()) {
             syncedDomShieldScript = domShieldScript;
         }
@@ -2660,8 +2940,7 @@ public final class WorkKitSmartBrowser {
                 injectAdShieldAndSniffer(active.webView, embeddedAdShield, false, active.lastUrl);
             }
         });
-        return dynamicBlockedAdDomains.size() + dynamicBlockedTrackerDomains.size() +
-            dynamicUrlPatterns.size() + dynamicImportantPatterns.size();
+        return nextSnap.totalRuleCount();
     }
 
     public static void clearAdBlockRuntimeState(final String tabId) {
@@ -3039,6 +3318,11 @@ public final class WorkKitSmartBrowser {
         ret.put("canGoBack", canGoBack);
         ret.put("canGoForward", canGoForward);
         ret.put("activeRedirectHops", session != null ? session.activeRedirectHops : 0);
+        WorkKitDohResolver.ensureLoaded(ctx);
+        ret.put("dohEnabled", WorkKitDohResolver.isEnabled());
+        ret.put("dohProvider", WorkKitDohResolver.getProvider());
+        ret.put("dohEndpoint", WorkKitDohResolver.getActiveEndpoint());
+        ret.put("dohMode", WorkKitDohResolver.isEnabled() ? "resolver-bridge" : "disabled");
         ret.put("privateTabsCount", countRemainingPrivateTabs());
         ret.put("privateSessionActive", embeddedPrivacyMode || countRemainingPrivateTabs() > 0);
         return ret;
