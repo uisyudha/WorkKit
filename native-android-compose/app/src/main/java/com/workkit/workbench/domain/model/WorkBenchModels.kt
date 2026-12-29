@@ -40,6 +40,54 @@ enum class DohProviderId(val label: String, val endpoint: String, val bootstrapI
     CUSTOM("Custom", "", emptyList()),
 }
 
+enum class FilterListId(
+    val key: String,
+    val label: String,
+    val description: String,
+    val category: String,
+    val sourceUrl: String,
+) {
+    EASYLIST(
+        key = "easylist",
+        label = "EasyList",
+        description = "Daftar filter utama untuk iklan banner, skrip jaringan iklan, pop-up, dan elemen halaman.",
+        category = "Iklan",
+        sourceUrl = "https://easylist.to/easylist/easylist.txt",
+    ),
+    EASYPRIVACY(
+        key = "easyprivacy",
+        label = "EasyPrivacy",
+        description = "Memblokir skrip pelacak analitik, piksel pelacakan, dan telemetri pihak ketiga.",
+        category = "Pelacak",
+        sourceUrl = "https://easylist.to/easylist/easyprivacy.txt",
+    ),
+    ADGUARD_BASE(
+        key = "adguard-base",
+        label = "AdGuard Base Filter",
+        description = "Aturan lanjutan untuk iklan dinamis, overlay agresif, pop-under, dan iklan video.",
+        category = "Iklan",
+        sourceUrl = "https://filters.adtidy.org/extension/ublock/filters/2.txt",
+    ),
+    ADGUARD_TRACKING(
+        key = "adguard-tracking",
+        label = "AdGuard Tracking Protection",
+        description = "Proteksi privasi ketat terhadap beacon, CNAME tracker, dan fingerprinting.",
+        category = "Pelacak",
+        sourceUrl = "https://filters.adtidy.org/extension/ublock/filters/3.txt",
+    ),
+    PETER_LOWE(
+        key = "peter-lowe",
+        label = "Peter Lowe's Ad & Tracking List",
+        description = "Daftar host ringkas berkinerja tinggi untuk server iklan dan pelacakan.",
+        category = "Hosts",
+        sourceUrl = "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=adblockplus&showintro=0&mimetype=plaintext",
+    );
+
+    companion object {
+        val DEFAULT_ENABLED_KEYS: Set<String> = entries.map { it.key }.toSet()
+    }
+}
+
 enum class DownloadStatus {
     QUEUED,
     CONNECTING,
@@ -133,6 +181,8 @@ data class AdBlockStats(
 data class UserPreferences(
     val darkTheme: Boolean = false,
     val adShieldEnabled: Boolean = true,
+    val enabledFilterLists: Set<String> = FilterListId.DEFAULT_ENABLED_KEYS,
+    val adBlockExceptions: Set<String> = emptySet(),
     val privacyMode: Boolean = false,
     val searchEngine: SearchEngineId = SearchEngineId.GOOGLE,
     val dohConfig: DohConfig = DohConfig(),

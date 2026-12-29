@@ -63,6 +63,9 @@ data class WorkBenchUiState(
     val activeTaskCount: Int
         get() = mediaTasks.count { it.status == TaskStatus.RUNNING }
 
+    val errorLogCount: Int
+        get() = logs.count { it.level == LogLevel.ERROR }
+
     val effectiveSearchEngine: SearchEngineId
         get() = if (preferences.privacyMode) SearchEngineId.DUCKDUCKGO else preferences.searchEngine
 }
@@ -231,6 +234,49 @@ class MainViewModel @Inject constructor(
         viewModelScope.launch { preferencesDataStore.setWifiOnlyDownloads(wifiOnly) }
     }
 
+    fun setMaxConcurrentDownloads(count: Int) {
+        viewModelScope.launch { preferencesDataStore.setMaxConcurrentDownloads(count) }
+    }
+
+    fun setOutputDirs(downloadDir: String, videoDir: String, audioDir: String) {
+        viewModelScope.launch {
+            preferencesDataStore.setOutputDirs(downloadDir, videoDir, audioDir)
+            appLogger.log("Settings", "OUTPUT_DIRS", "Folder output diperbarui")
+        }
+    }
+
+    fun setAutoRegisterGallery(enabled: Boolean) {
+        viewModelScope.launch { preferencesDataStore.setAutoRegisterGallery(enabled) }
+    }
+
+    fun setFilterListEnabled(listKey: String, enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesDataStore.setFilterListEnabled(listKey, enabled)
+            appLogger.log(
+                "Smart Browser",
+                "FILTER_LIST",
+                "$listKey: ${if (enabled) "diaktifkan" else "dinonaktifkan"}",
+            )
+        }
+    }
+
+    fun addAdBlockException(rawHost: String): Boolean {
+        val host = com.workkit.workbench.feature.browser.AdBlockEngine.normalizeExceptionHost(rawHost)
+            ?: return false
+        viewModelScope.launch {
+            preferencesDataStore.addAdBlockException(host)
+            appLogger.log("Smart Browser", "ADBLOCK_ALLOW", "Situs dikecualikan: $host")
+        }
+        return true
+    }
+
+    fun removeAdBlockException(host: String) {
+        viewModelScope.launch {
+            preferencesDataStore.removeAdBlockException(host)
+            appLogger.log("Smart Browser", "ADBLOCK_DENY", "Pengecualian dihapus: $host")
+        }
+    }
+
     fun resolveBrowserInput(rawInput: String): String {
         val trimmed = rawInput.trim()
         return when {
@@ -296,5 +342,76 @@ class MainViewModel @Inject constructor(
             downloadDao.updateStatus(id, DownloadStatus.CANCELLED.name)
             appLogger.log("Download Manager", "CANCEL", "Unduhan dibatalkan ($id)", LogLevel.WARNING)
         }
+    }
+
+    fun addShortcut(label: String, rawUrl: String) {
+        val cleanLabel = label.trim()
+        val normalizedUrl = normalizeShortcutUrl(rawUrl) ?: return
+        if (cleanLabel.isEmpty()) return
+        viewModelScope.launch {
+            val order = (uiState.value.shortcuts.size)
+            quickAccessDao.upsertAll(
+                listOf(
+                    com.workkit.workbench.core.database.QuickAccessEntity(
+                        id = "qa_${UUID.randomUUID().toString().take(8)}",
+                        label = cleanLabel,
+                        url = normalizedUrl,
+                        brandKey = "custom",
+                        sortOrder = order,
+                    )
+                )
+            )
+            appLogger.log("Smart Browser", "SHORTCUT_ADD", "Pintasan ditambahkan: $cleanLabel")
+        }
+    }
+
+    fun updateShortcut(id: String, label: String, rawUrl: String) {
+        val cleanLabel = label.trim()
+        val normalizedUrl = normalizeShortcutUrl(rawUrl) ?: return
+        if (cleanLabel.isEmpty()) return
+        val existingIdx = uiState.value.shortcuts.indexOfFirst { it.id == id }
+        val existingBrand = uiState.value.shortcuts.getOrNull(existingIdx)?.brandKey ?: "custom"
+        val order = if (existingIdx >= 0) existingIdx else uiState.value.shortcuts.size
+        viewModelScope.launch {
+            quickAccessDao.upsertAll(
+                listOf(
+                    com.workkit.workbench.core.database.QuickAccessEntity(
+                        id = id,
+                        label = cleanLabel,
+                        url = normalizedUrl,
+                        brandKey = existingBrand,
+                        sortOrder = order,
+                    )
+                )
+            )
+            appLogger.log("Smart Browser", "SHORTCUT_UPDATE", "Pintasan diperbarui: $cleanLabel")
+        }
+    }
+
+    fun deleteShortcut(id: String) {
+        viewModelScope.launch {
+            quickAccessDao.deleteById(id)
+            appLogger.log("Smart Browser", "SHORTCUT_DELETE", "Pintasan dihapus ($id)")
+        }
+    }
+
+    fun resetShortcuts() {
+        viewModelScope.launch {
+            uiState.value.shortcuts.forEach { quickAccessDao.deleteById(it.id) }
+            quickAccessDao.upsertAll(LegacyStorageMigrator.DEFAULT_SHORTCUTS)
+            appLogger.log("Smart Browser", "SHORTCUT_RESET", "Pintasan dikembalikan ke default")
+        }
+    }
+
+    private fun normalizeShortcutUrl(raw: String): String? {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty() || trimmed.contains(' ')) return null
+        val withScheme = if (trimmed.startsWith("http://", true) || trimmed.startsWith("https://", true)) {
+            trimmed
+        } else {
+            "https://$trimmed"
+        }
+        val uri = runCatching { URI(withScheme) }.getOrNull() ?: return null
+        return if (uri.host.isNullOrBlank()) null else withScheme
     }
 }

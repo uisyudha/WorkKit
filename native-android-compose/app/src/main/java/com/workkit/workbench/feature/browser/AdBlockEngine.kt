@@ -1,10 +1,10 @@
 package com.workkit.workbench.feature.browser
 
 import android.content.Context
+import com.workkit.workbench.domain.model.FilterListId
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -84,16 +84,22 @@ class AdBlockEngine @Inject constructor(
         initialized = true
     }
 
-    suspend fun refreshFromRemoteLists(): Result<Int> = withContext(Dispatchers.IO) {
+    suspend fun refreshFromRemoteLists(
+        enabledListKeys: Set<String> = FilterListId.DEFAULT_ENABLED_KEYS,
+    ): Result<Int> = withContext(Dispatchers.IO) {
         if (!updateMutex.tryLock()) {
             return@withContext Result.failure(IllegalStateException("Pembaruan filter sedang berjalan"))
         }
         try {
             rulesDir.mkdirs()
+            val targets = FilterListId.entries.filter { it.key in enabledListKeys }
+            if (targets.isEmpty()) {
+                return@withContext Result.failure(IllegalStateException("Aktifkan minimal satu daftar filter"))
+            }
             val merged = LinkedHashSet<String>(BUNDLED_DOMAINS)
-            for (url in DEFAULT_FILTER_URLS) {
+            for (listDef in targets) {
                 runCatching {
-                    val req = Request.Builder().url(url).build()
+                    val req = Request.Builder().url(listDef.sourceUrl).build()
                     okHttpClient.newCall(req).execute().use { resp ->
                         if (resp.isSuccessful) {
                             val body = resp.body?.string().orEmpty()
@@ -135,6 +141,7 @@ class AdBlockEngine @Inject constructor(
         adShieldEnabled: Boolean,
         isRedirect: Boolean,
         hasUserGesture: Boolean,
+        exceptions: Set<String> = emptySet(),
     ): NavigationDecision {
         val lower = targetUrl.trim().lowercase()
         if (lower.isEmpty()) return NavigationDecision.ALLOW
@@ -146,6 +153,11 @@ class AdBlockEngine @Inject constructor(
 
         val targetHost = extractHost(lower) ?: return NavigationDecision.ALLOW
         val currentHost = currentPageUrl?.let { extractHost(it.lowercase()) }
+
+        // Per-site whitelist exceptions override ad/popup blocking
+        if (exceptions.isNotEmpty() && (isHostMatch(currentHost, exceptions) || isHostMatch(targetHost, exceptions))) {
+            return NavigationDecision.ALLOW
+        }
 
         // Never block Cloudflare Turnstile challenge endpoints
         if (targetHost == "challenges.cloudflare.com" || targetHost.endsWith(".challenges.cloudflare.com")) {
@@ -170,15 +182,19 @@ class AdBlockEngine @Inject constructor(
         targetUrl: String,
         openerUrl: String?,
         adShieldEnabled: Boolean,
+        exceptions: Set<String> = emptySet(),
     ): Boolean {
         if (!adShieldEnabled) return false
         val lower = targetUrl.trim().lowercase()
         if (lower.startsWith("about:blank") || lower.isEmpty()) return true
         if (BLOCKED_INTENT_SCHEMES.any { lower.startsWith(it) }) return true
         val targetHost = extractHost(lower) ?: return true
+        val openerHost = openerUrl?.let { extractHost(it.lowercase()) }
+        if (exceptions.isNotEmpty() && (isHostMatch(openerHost, exceptions) || isHostMatch(targetHost, exceptions))) {
+            return false
+        }
         if (isDomainBlocked(targetHost)) return true
         if (SUSPICIOUS_PATH_KEYWORDS.any { lower.contains(it) }) return true
-        val openerHost = openerUrl?.let { extractHost(it.lowercase()) }
         if (openerHost != null && targetHost != openerHost && isSuspiciousCrossOriginRedirect(targetHost)) {
             return true
         }
@@ -187,9 +203,14 @@ class AdBlockEngine @Inject constructor(
 
     private fun isDomainBlocked(host: String): Boolean {
         val blocked = snapshot.blockedDomains
-        var candidate = host.removePrefix("www.")
+        return isHostMatch(host, blocked)
+    }
+
+    private fun isHostMatch(host: String?, set: Set<String>): Boolean {
+        if (host.isNullOrBlank() || set.isEmpty()) return false
+        var candidate = host.lowercase().removePrefix("www.")
         while (true) {
-            if (candidate in blocked) return true
+            if (candidate in set) return true
             val dot = candidate.indexOf('.')
             if (dot < 0 || dot == candidate.lastIndex) return false
             candidate = candidate.substring(dot + 1)
@@ -231,10 +252,19 @@ class AdBlockEngine @Inject constructor(
         runCatching { URI(url).host?.lowercase() }.getOrNull()
 
     companion object {
-        private val DEFAULT_FILTER_URLS = listOf(
-            "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=hosts&showintro=0&mimetype=plaintext",
-            "https://easylist.to/easylist/easylist.txt",
-        )
+        fun normalizeExceptionHost(raw: String): String? {
+            val trimmed = raw.trim().lowercase()
+            if (trimmed.isEmpty() || trimmed.contains(' ')) return null
+            val withScheme = if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+                trimmed
+            } else {
+                "https://$trimmed"
+            }
+            val host = runCatching { URI(withScheme).host?.lowercase()?.removePrefix("www.") }.getOrNull()
+                ?: return null
+            if (!host.contains('.') || host.length < 4 || host.length > 253) return null
+            return host
+        }
 
         private val BLOCKED_INTENT_SCHEMES = listOf(
             "intent:", "market:", "shopee:", "tokopedia:", "lazada:", "blibli:",

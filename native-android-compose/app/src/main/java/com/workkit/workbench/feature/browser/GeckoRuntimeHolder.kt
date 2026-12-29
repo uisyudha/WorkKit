@@ -9,6 +9,7 @@ import kotlinx.coroutines.runBlocking
 import org.mozilla.geckoview.ContentBlocking
 import org.mozilla.geckoview.GeckoRuntime
 import org.mozilla.geckoview.GeckoRuntimeSettings
+import org.mozilla.geckoview.StorageController
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -79,5 +80,29 @@ class GeckoRuntimeHolder @Inject constructor(
         runCatching {
             GeckoDohConfigWriter.writeRuntimeConfig(context, config)
         }
+    }
+
+    fun clearCookies(onComplete: (Boolean, String?) -> Unit) {
+        clearStorageFlags(StorageController.ClearFlags.COOKIES, onComplete)
+    }
+
+    fun clearCaches(onComplete: (Boolean, String?) -> Unit) {
+        clearStorageFlags(StorageController.ClearFlags.ALL_CACHES, onComplete)
+    }
+
+    fun clearAllSiteData(onComplete: (Boolean, String?) -> Unit) {
+        clearStorageFlags(StorageController.ClearFlags.ALL, onComplete)
+    }
+
+    private fun clearStorageFlags(flags: Long, onComplete: (Boolean, String?) -> Unit) {
+        val activeRuntime = runtime
+        if (activeRuntime == null) {
+            onComplete(true, "Mesin browser belum aktif")
+            return
+        }
+        activeRuntime.storageController.clearData(flags).accept(
+            { onComplete(true, null) },
+            { err -> onComplete(false, err?.message) },
+        )
     }
 }

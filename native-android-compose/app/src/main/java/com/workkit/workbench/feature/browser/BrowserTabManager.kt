@@ -85,6 +85,12 @@ class BrowserTabManager @Inject constructor(
     @Volatile
     private var adShieldEnabled: Boolean = true
 
+    @Volatile
+    private var enabledFilterLists: Set<String> = com.workkit.workbench.domain.model.FilterListId.DEFAULT_ENABLED_KEYS
+
+    @Volatile
+    private var adBlockExceptions: Set<String> = emptySet()
+
     private val _state = MutableStateFlow(BrowserTabsSnapshot())
     val state: StateFlow<BrowserTabsSnapshot> = _state.asStateFlow()
 
@@ -127,6 +133,8 @@ class BrowserTabManager @Inject constructor(
         scope.launch {
             preferencesDataStore.preferences.collect { prefs ->
                 adShieldEnabled = prefs.adShieldEnabled
+                enabledFilterLists = prefs.enabledFilterLists
+                adBlockExceptions = prefs.adBlockExceptions
             }
         }
     }
@@ -398,8 +406,9 @@ class BrowserTabManager @Inject constructor(
     fun refreshAdBlockFilters() {
         if (_state.value.updatingFilters) return
         scope.launch {
-            _state.update { it.copy(updatingFilters = true, statusNotice = "Memperbarui daftar filter...") }
-            val result = adBlockEngine.refreshFromRemoteLists()
+            val activeCount = enabledFilterLists.size
+            _state.update { it.copy(updatingFilters = true, statusNotice = "Memperbarui $activeCount daftar filter...") }
+            val result = adBlockEngine.refreshFromRemoteLists(enabledFilterLists)
             result.onSuccess { count ->
                 _state.update {
                     it.copy(
@@ -408,7 +417,7 @@ class BrowserTabManager @Inject constructor(
                         statusNotice = "Filter AdBlock diperbarui ($count domain)",
                     )
                 }
-                appLogger.log("Smart Browser", "ADBLOCK_UPDATE", "Filter diperbarui: $count domain", LogLevel.SUCCESS)
+                appLogger.log("Smart Browser", "ADBLOCK_UPDATE", "Filter diperbarui ($activeCount daftar): $count domain", LogLevel.SUCCESS)
             }.onFailure { err ->
                 _state.update {
                     it.copy(
@@ -417,6 +426,36 @@ class BrowserTabManager @Inject constructor(
                     )
                 }
                 appLogger.log("Smart Browser", "ADBLOCK_UPDATE", "Gagal memperbarui filter", LogLevel.WARNING, err.message)
+            }
+        }
+    }
+
+    fun clearCookies() {
+        runtimeHolder.clearCookies { ok, err ->
+            scope.launch {
+                val msg = if (ok) "Cookie browser dibersihkan" else "Gagal membersihkan cookie: $err"
+                _state.update { it.copy(statusNotice = msg) }
+                appLogger.log("Smart Browser", "CLEAR_COOKIES", msg, if (ok) LogLevel.SUCCESS else LogLevel.WARNING)
+            }
+        }
+    }
+
+    fun clearCaches() {
+        runtimeHolder.clearCaches { ok, err ->
+            scope.launch {
+                val msg = if (ok) "Cache browser dibersihkan" else "Gagal membersihkan cache: $err"
+                _state.update { it.copy(statusNotice = msg) }
+                appLogger.log("Smart Browser", "CLEAR_CACHE", msg, if (ok) LogLevel.SUCCESS else LogLevel.WARNING)
+            }
+        }
+    }
+
+    fun clearAllSiteData() {
+        runtimeHolder.clearAllSiteData { ok, err ->
+            scope.launch {
+                val msg = if (ok) "Semua data situs & cookie dibersihkan" else "Gagal menghapus data situs: $err"
+                _state.update { it.copy(statusNotice = msg) }
+                appLogger.log("Smart Browser", "CLEAR_SITE_DATA", msg, if (ok) LogLevel.SUCCESS else LogLevel.WARNING)
             }
         }
     }
@@ -481,6 +520,7 @@ class BrowserTabManager @Inject constructor(
                     adShieldEnabled = adShieldEnabled,
                     isRedirect = request.isRedirect,
                     hasUserGesture = request.hasUserGesture,
+                    exceptions = adBlockExceptions,
                 )
                 return when (decision) {
                     NavigationDecision.ALLOW -> GeckoResult.fromValue(AllowOrDeny.ALLOW)
@@ -509,7 +549,7 @@ class BrowserTabManager @Inject constructor(
 
             override fun onNewSession(session: GeckoSession, uri: String): GeckoResult<GeckoSession>? {
                 val openerUrl = _state.value.tabs.firstOrNull { it.id == tabId }?.url
-                if (adBlockEngine.shouldBlockPopup(uri, openerUrl, adShieldEnabled)) {
+                if (adBlockEngine.shouldBlockPopup(uri, openerUrl, adShieldEnabled, adBlockExceptions)) {
                     updateTab(tabId) { it.copy(blockedPopups = it.blockedPopups + 1) }
                     scope.launch {
                         preferencesDataStore.incrementBlockedPopups()

@@ -8,10 +8,12 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.workkit.workbench.domain.model.AdBlockStats
 import com.workkit.workbench.domain.model.DohConfig
 import com.workkit.workbench.domain.model.DohProviderId
+import com.workkit.workbench.domain.model.FilterListId
 import com.workkit.workbench.domain.model.SearchEngineId
 import com.workkit.workbench.domain.model.UserPreferences
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -31,6 +33,8 @@ class UserPreferencesDataStore @Inject constructor(
     private object Keys {
         val DARK_THEME = booleanPreferencesKey("dark_theme")
         val AD_SHIELD_ENABLED = booleanPreferencesKey("ad_shield_enabled")
+        val ENABLED_FILTER_LISTS = stringSetPreferencesKey("enabled_filter_lists")
+        val ADBLOCK_EXCEPTIONS = stringSetPreferencesKey("adblock_exceptions")
         val PRIVACY_MODE = booleanPreferencesKey("privacy_mode")
         val SEARCH_ENGINE = stringPreferencesKey("search_engine")
         val DOH_ENABLED = booleanPreferencesKey("doh_enabled")
@@ -61,6 +65,8 @@ class UserPreferencesDataStore @Inject constructor(
         UserPreferences(
             darkTheme = prefs[Keys.DARK_THEME] ?: false,
             adShieldEnabled = prefs[Keys.AD_SHIELD_ENABLED] ?: true,
+            enabledFilterLists = prefs[Keys.ENABLED_FILTER_LISTS] ?: FilterListId.DEFAULT_ENABLED_KEYS,
+            adBlockExceptions = prefs[Keys.ADBLOCK_EXCEPTIONS] ?: emptySet(),
             privacyMode = prefs[Keys.PRIVACY_MODE] ?: false,
             searchEngine = searchEngine,
             dohConfig = DohConfig(
@@ -110,6 +116,46 @@ class UserPreferencesDataStore @Inject constructor(
 
     suspend fun setWifiOnlyDownloads(wifiOnly: Boolean) {
         context.workBenchDataStore.edit { it[Keys.WIFI_ONLY_DOWNLOADS] = wifiOnly }
+    }
+
+    suspend fun setFilterListEnabled(listKey: String, enabled: Boolean) {
+        context.workBenchDataStore.edit { prefs ->
+            val current = prefs[Keys.ENABLED_FILTER_LISTS] ?: FilterListId.DEFAULT_ENABLED_KEYS
+            prefs[Keys.ENABLED_FILTER_LISTS] = if (enabled) current + listKey else current - listKey
+        }
+    }
+
+    suspend fun addAdBlockException(domain: String) {
+        val clean = domain.trim().lowercase()
+        if (clean.isEmpty()) return
+        context.workBenchDataStore.edit { prefs ->
+            val current = prefs[Keys.ADBLOCK_EXCEPTIONS] ?: emptySet()
+            prefs[Keys.ADBLOCK_EXCEPTIONS] = current + clean
+        }
+    }
+
+    suspend fun removeAdBlockException(domain: String) {
+        val clean = domain.trim().lowercase()
+        context.workBenchDataStore.edit { prefs ->
+            val current = prefs[Keys.ADBLOCK_EXCEPTIONS] ?: emptySet()
+            prefs[Keys.ADBLOCK_EXCEPTIONS] = current - clean
+        }
+    }
+
+    suspend fun setMaxConcurrentDownloads(count: Int) {
+        context.workBenchDataStore.edit { it[Keys.MAX_CONCURRENT_DOWNLOADS] = count.coerceIn(1, 6) }
+    }
+
+    suspend fun setOutputDirs(downloadDir: String, videoDir: String, audioDir: String) {
+        context.workBenchDataStore.edit {
+            it[Keys.DOWNLOAD_DIR] = downloadDir.trim().ifBlank { "/Download/WorkKit" }
+            it[Keys.VIDEO_OUTPUT_DIR] = videoDir.trim().ifBlank { "/Movies/WorkKit" }
+            it[Keys.AUDIO_OUTPUT_DIR] = audioDir.trim().ifBlank { "/Music/WorkKit" }
+        }
+    }
+
+    suspend fun setAutoRegisterGallery(enabled: Boolean) {
+        context.workBenchDataStore.edit { it[Keys.AUTO_REGISTER_GALLERY] = enabled }
     }
 
     suspend fun incrementBlockedAds() {

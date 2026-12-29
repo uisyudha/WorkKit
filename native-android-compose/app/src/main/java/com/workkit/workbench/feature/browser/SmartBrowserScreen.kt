@@ -82,6 +82,7 @@ fun SmartBrowserScreen(
     bookmarks: List<BookmarkItem>,
     history: List<BrowserHistoryItem>,
     adShieldEnabled: Boolean,
+    adBlockExceptions: Set<String> = emptySet(),
     privacyMode: Boolean,
     onSubmitAddress: (String) -> Unit,
     onBack: () -> Unit,
@@ -94,7 +95,10 @@ fun SmartBrowserScreen(
     onCloseAllPrivate: () -> Unit,
     onToggleDesktop: () -> Unit,
     onToggleAdShield: () -> Unit,
+    onToggleSiteException: (String) -> Unit = {},
     onRefreshFilters: () -> Unit,
+    onClearAllSiteData: () -> Unit = {},
+    onOpenSettings: () -> Unit = {},
     onToggleBookmark: (String, String) -> Unit,
     onQueueMediaDownload: (String, String) -> Unit,
     onOpenUrlFromSheet: (String) -> Unit,
@@ -105,6 +109,10 @@ fun SmartBrowserScreen(
 ) {
     val activeTab = tabsSnapshot.activeTab
     val activeUrl = activeTab?.url.orEmpty()
+    val activeHost = remember(activeUrl) { AdBlockEngine.normalizeExceptionHost(activeUrl) }
+    val isSiteWhitelisted = activeHost != null && adBlockExceptions.any {
+        activeHost == it || activeHost.endsWith(".$it")
+    }
     val isHttps = activeUrl.startsWith("https://", ignoreCase = true)
     val isBookmarked = bookmarks.any { it.url == activeUrl }
 
@@ -114,6 +122,7 @@ fun SmartBrowserScreen(
     var showMediaDialog by remember { mutableStateOf(false) }
     var showBookmarksDialog by remember { mutableStateOf(false) }
     var showHistoryDialog by remember { mutableStateOf(false) }
+    var showClearSiteDataDialog by remember { mutableStateOf(false) }
 
     BackHandler {
         if (activeTab?.canGoBack == true) {
@@ -306,6 +315,20 @@ fun SmartBrowserScreen(
                                 onToggleAdShield()
                             },
                         )
+                        if (activeHost != null) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        if (isSiteWhitelisted) "Aktifkan AdBlock di $activeHost"
+                                        else "Whitelist $activeHost",
+                                    )
+                                },
+                                onClick = {
+                                    menuExpanded = false
+                                    onToggleSiteException(activeHost)
+                                },
+                            )
+                        }
                         DropdownMenuItem(
                             text = {
                                 Text(if (tabsSnapshot.updatingFilters) "Memperbarui Filter..." else "Perbarui Filter AdBlock")
@@ -314,6 +337,13 @@ fun SmartBrowserScreen(
                             onClick = {
                                 menuExpanded = false
                                 onRefreshFilters()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Hapus Cookie & Data Situs") },
+                            onClick = {
+                                menuExpanded = false
+                                showClearSiteDataDialog = true
                             },
                         )
                         DropdownMenuItem(
@@ -333,6 +363,13 @@ fun SmartBrowserScreen(
                             },
                         )
                         HorizontalDivider()
+                        DropdownMenuItem(
+                            text = { Text("Pengaturan Browser & DoH") },
+                            onClick = {
+                                menuExpanded = false
+                                onOpenSettings()
+                            },
+                        )
                         DropdownMenuItem(
                             text = { Text("Beranda WorkBench") },
                             leadingIcon = { Icon(Icons.Outlined.Home, null) },
@@ -659,6 +696,27 @@ fun SmartBrowserScreen(
                 }
             },
             confirmButton = { TextButton(onClick = { showHistoryDialog = false }) { Text("Tutup") } },
+        )
+    }
+
+    if (showClearSiteDataDialog) {
+        AlertDialog(
+            onDismissRequest = { showClearSiteDataDialog = false },
+            title = { Text("Hapus Cookie & Data Situs?") },
+            text = { Text("Semua cookie, cache, dan penyimpanan situs di Smart Browser akan dibersihkan.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showClearSiteDataDialog = false
+                        onClearAllSiteData()
+                    },
+                ) {
+                    Text("Hapus", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearSiteDataDialog = false }) { Text("Batal") }
+            },
         )
     }
 }
