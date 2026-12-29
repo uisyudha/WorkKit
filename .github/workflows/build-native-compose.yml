@@ -98,6 +98,10 @@ jobs:
             echo "Generated new persistent debug keystore at .github/signing/debug.keystore."
           fi
 
+      - name: Run Unit Tests
+        working-directory: native-android-compose
+        run: gradle testDebugUnitTest --no-daemon
+
       - name: Build Debug APK
         working-directory: native-android-compose
         env:

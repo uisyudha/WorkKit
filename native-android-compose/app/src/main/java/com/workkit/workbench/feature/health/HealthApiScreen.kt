@@ -68,7 +68,7 @@ fun HealthApiScreen(
     var statusNotice by remember { mutableStateOf<String?>(null) }
 
     var ssCatalog by remember { mutableStateOf<List<HealthEndpointItem>>(emptyList()) }
-    val bpjsCatalog = remember { repository.getBpjsCoreEndpoints() }
+    var bpjsCatalog by remember { mutableStateOf(repository.getBpjsCoreEndpoints()) }
 
     var ssCreds by remember(isProd) { mutableStateOf(credentialsStore.loadSatuSehat(isProd)) }
     var bpjsCreds by remember(isProd) { mutableStateOf(credentialsStore.loadBpjs(isProd)) }
@@ -80,9 +80,10 @@ fun HealthApiScreen(
 
     LaunchedEffect(Unit) {
         ssCatalog = repository.loadSatuSehatCatalog()
+        bpjsCatalog = repository.loadBpjsCatalog()
     }
 
-    val activeList = remember(activePlatform, ssCatalog, searchQuery) {
+    val activeList = remember(activePlatform, ssCatalog, bpjsCatalog, searchQuery) {
         val base = if (activePlatform == "SATUSEHAT") ssCatalog else bpjsCatalog
         if (searchQuery.isBlank()) base
         else base.filter {
@@ -246,7 +247,7 @@ fun HealthApiScreen(
                 }
             }
 
-            items(activeList.take(80), key = { "${activePlatform}_${it.id}" }) { ep ->
+            items(activeList.take(250), key = { "${activePlatform}_${it.id}" }) { ep ->
                 Card(
                     shape = RoundedCornerShape(12.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),

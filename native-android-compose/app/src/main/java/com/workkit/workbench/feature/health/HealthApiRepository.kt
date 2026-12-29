@@ -43,6 +43,7 @@ class HealthApiRepository @Inject constructor(
     private val json: Json,
 ) {
     private var cachedSatuSehatOps: List<HealthEndpointItem>? = null
+    private var cachedBpjsOps: List<HealthEndpointItem>? = null
 
     suspend fun loadSatuSehatCatalog(): List<HealthEndpointItem> = withContext(Dispatchers.IO) {
         cachedSatuSehatOps?.let { return@withContext it }
@@ -61,6 +62,30 @@ class HealthApiRepository @Inject constructor(
             cachedSatuSehatOps = ops
             ops
         }.getOrElse { emptyList() }
+    }
+
+    suspend fun loadBpjsCatalog(): List<HealthEndpointItem> = withContext(Dispatchers.IO) {
+        cachedBpjsOps?.let { return@withContext it }
+        runCatching {
+            val raw = context.assets.open("bpjsVclaimCatalog.json").bufferedReader().use { it.readText() }
+            val root = json.parseToJsonElement(raw).jsonObject
+            val eps = root["endpoints"]?.jsonArray.orEmpty().mapNotNull { elem ->
+                val obj = elem.jsonObject
+                val id = obj["id"]?.jsonPrimitive?.content ?: return@mapNotNull null
+                val group = obj["group"]?.jsonPrimitive?.content ?: "VClaim"
+                val method = obj["method"]?.jsonPrimitive?.content ?: "GET"
+                val title = obj["title"]?.jsonPrimitive?.content ?: id
+                val path = obj["pathTemplate"]?.jsonPrimitive?.content ?: ""
+                val ct = obj["contentType"]?.jsonPrimitive?.content ?: "application/json; charset=utf-8"
+                HealthEndpointItem(id = id, group = group, method = method, title = title, pathTemplate = path, contentType = ct)
+            }
+            if (eps.isNotEmpty()) {
+                cachedBpjsOps = eps
+                eps
+            } else {
+                getBpjsCoreEndpoints()
+            }
+        }.getOrElse { getBpjsCoreEndpoints() }
     }
 
     fun getBpjsCoreEndpoints(): List<HealthEndpointItem> = listOf(

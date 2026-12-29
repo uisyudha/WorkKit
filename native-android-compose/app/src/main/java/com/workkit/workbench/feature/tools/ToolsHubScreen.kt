@@ -82,7 +82,7 @@ fun ToolsHubScreen(
         ),
         ToolCardMeta(
             ToolId.HEALTH_API,
-            "SATUSEHAT FHIR R4 (193 op) & BPJS VClaim (HMAC + AES/LZ)",
+            "SATUSEHAT FHIR R4 (193 op) & BPJS VClaim (87 endpoint)",
             "Native OkHttp + EncryptedPrefs aktif",
             Icons.Outlined.HealthAndSafety,
         ),

@@ -1,0 +1,702 @@
+{
+  "modules": 8,
+  "count": 87,
+  "endpoints": [
+    {
+      "id": "peserta-nokartu",
+      "group": "Peserta",
+      "method": "GET",
+      "title": "Pencarian Peserta by No. Kartu BPJS",
+      "pathTemplate": "/Peserta/nokartu/{noKartu}/tglSEP/{tglSEP}",
+      "contentType": "application/json; charset=utf-8"
+    },
+    {
+      "id": "peserta-nik",
+      "group": "Peserta",
+      "method": "GET",
+      "title": "Pencarian Peserta by NIK",
+      "pathTemplate": "/Peserta/nik/{nik}/tglSEP/{tglSEP}",
+      "contentType": "application/json; charset=utf-8"
+    },
+    {
+      "id": "sep-v1-insert",
+      "group": "SEP",
+      "method": "POST",
+      "title": "Insert SEP v1.1",
+      "pathTemplate": "/SEP/1.1/insert",
+      "contentType": "Application/x-www-form-urlencoded"
+    },
+    {
+      "id": "sep-v1-update",
+      "group": "SEP",
+      "method": "PUT",
+      "title": "Update SEP v1.1",
+      "pathTemplate": "/SEP/1.1/Update",
+      "contentType": "Application/x-www-form-urlencoded"
+    },
+    {
+      "id": "sep-v1-delete",
+      "group": "SEP",
+      "method": "DELETE",
+      "title": "Hapus SEP",
+      "pathTemplate": "/SEP/Delete",
+      "contentType": "Application/x-www-form-urlencoded"
+    },
+    {
+      "id": "sep-cari",
+      "group": "SEP",
+      "method": "GET",
+      "title": "Cari SEP",
+      "pathTemplate": "/SEP/{noSep}",
+      "contentType": "application/json; charset=utf-8"
+    },
+    {
+      "id": "sep-last-rujukan",
+      "group": "SEP",
+      "method": "GET",
+      "title": "Cari SEP Terakhir by No. Rujukan",
+      "pathTemplate": "/Rujukan/lastsep/norujukan/{noRujukan}",
+      "contentType": "application/json; charset=utf-8"
+    },
+    {
+      "id": "sep-v2-insert",
+      "group": "SEP",
+      "method": "POST",
+      "title": "Insert SEP 2.0",
+      "pathTemplate": "/SEP/2.0/insert",
+      "contentType": "Application/x-www-form-urlencoded"
+    },
+    {
+      "id": "sep-v2-update",
+      "group": "SEP",
+      "method": "PUT",
+      "title": "Update SEP 2.0",
+      "pathTemplate": "/SEP/2.0/update",
+      "contentType": "Application/x-www-form-urlencoded"
+    },
+    {
+      "id": "sep-v2-delete",
+      "group": "SEP",
+      "method": "DELETE",
+      "title": "Delete SEP 2.0",
+      "pathTemplate": "/SEP/2.0/delete",
+      "contentType": "Application/x-www-form-urlencoded"
+    },
+    {
+      "id": "sep-suplesi-jr",
+      "group": "SEP",
+      "method": "GET",
+      "title": "Potensi Suplesi Jasa Raharja",
+      "pathTemplate": "/sep/JasaRaharja/Suplesi/{noKartu}/tglPelayanan/{tglPelayanan}",
+      "contentType": "application/json; charset=utf-8"
+    },
+    {
+      "id": "sep-kll-induk",
+      "group": "SEP",
+      "method": "GET",
+      "title": "Data Induk Kecelakaan",
+      "pathTemplate": "/sep/KllInduk/List/{noKartu}",
+      "contentType": "application/json; charset=utf-8"
+    },
+    {
+      "id": "sep-pengajuan",
+      "group": "SEP",
+      "method": "POST",
+      "title": "Pengajuan SEP (Backdate / Finger Print)",
+      "pathTemplate": "/Sep/pengajuanSEP",
+      "contentType": "Application/x-www-form-urlencoded"
+    },
+    {
+      "id": "sep-approval",
+      "group": "SEP",
+      "method": "POST",
+      "title": "Approval Pengajuan SEP",
+      "pathTemplate": "/Sep/aprovalSEP",
+      "contentType": "Application/x-www-form-urlencoded"
+    },
+    {
+      "id": "sep-persetujuan-list",
+      "group": "SEP",
+      "method": "GET",
+      "title": "List Data Persetujuan SEP",
+      "pathTemplate": "/Sep/persetujuanSEP/list/bulan/{bulan}/tahun/{tahun}",
+      "contentType": "application/json; charset=utf-8"
+    },
+    {
+      "id": "sep-updtglplg-v1",
+      "group": "SEP",
+      "method": "PUT",
+      "title": "Update Tanggal Pulang v1",
+      "pathTemplate": "/Sep/updtglplg",
+      "contentType": "Application/x-www-form-urlencoded"
+    },
+    {
+      "id": "sep-updtglplg-v2",
+      "group": "SEP",
+      "method": "PUT",
+      "title": "Update Tanggal Pulang 2.0",
+      "pathTemplate": "/SEP/2.0/updtglplg",
+      "contentType": "Application/x-www-form-urlencoded"
+    },
+    {
+      "id": "sep-updtglplg-list",
+      "group": "SEP",
+      "method": "GET",
+      "title": "List Data Update Tanggal Pulang",
+      "pathTemplate": "/Sep/updtglplg/list/bulan/{bulan}/tahun/{tahun}/{filter}",
+      "contentType": "application/json; charset=utf-8"
+    },
+    {
+      "id": "sep-inacbg",
+      "group": "SEP",
+      "method": "GET",
+      "title": "Integrasi SEP dengan INA-CBG",
+      "pathTemplate": "/sep/cbg/{noSep}",
+      "contentType": "application/json; charset=utf-8"
+    },
+    {
+      "id": "sep-internal-list",
+      "group": "SEP",
+      "method": "GET",
+      "title": "Data SEP Internal",
+      "pathTemplate": "/SEP/Internal/{noSep}",
+      "contentType": "application/json; charset=utf-8"
+    },
+    {
+      "id": "sep-internal-delete",
+      "group": "SEP",
+      "method": "DELETE",
+      "title": "Hapus SEP Internal",
+      "pathTemplate": "/SEP/Internal/delete",
+      "contentType": "Application/x-www-form-urlencoded"
+    },
+    {
+      "id": "sep-fp-peserta",
+      "group": "SEP",
+      "method": "GET",
+      "title": "Get Finger Print Peserta",
+      "pathTemplate": "/SEP/FingerPrint/Peserta/{noKartu}/TglPelayanan/{tglPelayanan}",
+      "contentType": "application/json; charset=utf-8"
+    },
+    {
+      "id": "sep-fp-list",
+      "group": "SEP",
+      "method": "GET",
+      "title": "Get List Finger Print",
+      "pathTemplate": "/SEP/FingerPrint/List/Peserta/TglPelayanan/{tglPelayanan}",
+      "contentType": "application/json; charset=utf-8"
+    },
+    {
+      "id": "sep-fp-random-q",
+      "group": "SEP",
+      "method": "GET",
+      "title": "Get Random Question",
+      "pathTemplate": "/SEP/FingerPrint/randomquestion/faskesterdaftar/nokapst/{noKartu}/tglsep/{tglSep}",
+      "contentType": "application/json; charset=utf-8"
+    },
+    {
+      "id": "sep-fp-random-a",
+      "group": "SEP",
+      "method": "POST",
+      "title": "Post Random Answer",
+      "pathTemplate": "/SEP/FingerPrint/randomanswer",
+      "contentType": "Application/x-www-form-urlencoded"
+    },
+    {
+      "id": "ruj-pcare-nomor",
+      "group": "Rujukan",
+      "method": "GET",
+      "title": "Rujukan by No. Rujukan (PCare)",
+      "pathTemplate": "/Rujukan/{noRujukan}",
+      "contentType": "application/json; charset=utf-8"
+    },
+    {
+      "id": "ruj-rs-nomor",
+      "group": "Rujukan",
+      "method": "GET",
+      "title": "Rujukan by No. Rujukan (RS)",
+      "pathTemplate": "/Rujukan/RS/{noRujukan}",
+      "contentType": "application/json; charset=utf-8"
+    },
+    {
+      "id": "ruj-pcare-peserta",
+      "group": "Rujukan",
+      "method": "GET",
+      "title": "Rujukan by No. Kartu - 1 Record (PCare)",
+      "pathTemplate": "/Rujukan/Peserta/{noKartu}",
+      "contentType": "application/json; charset=utf-8"
+    },
+    {
+      "id": "ruj-rs-peserta",
+      "group": "Rujukan",
+      "method": "GET",
+      "title": "Rujukan by No. Kartu - 1 Record (RS)",
+      "pathTemplate": "/Rujukan/RS/Peserta/{noKartu}",
+      "contentType": "application/json; charset=utf-8"
+    },
+    {
+      "id": "ruj-pcare-list",
+      "group": "Rujukan",
+      "method": "GET",
+      "title": "Rujukan by No. Kartu - Multi Record (PCare)",
+      "pathTemplate": "/Rujukan/List/Peserta/{noKartu}",
+      "contentType": "application/json; charset=utf-8"
+    },
+    {
+      "id": "ruj-rs-list",
+      "group": "Rujukan",
+      "method": "GET",
+      "title": "Rujukan by No. Kartu - Multi Record (RS)",
+      "pathTemplate": "/Rujukan/RS/List/Peserta/{noKartu}",
+      "contentType": "application/json; charset=utf-8"
+    },
+    {
+      "id": "ruj-v1-insert",
+      "group": "Rujukan",
+      "method": "POST",
+      "title": "Insert Rujukan v1",
+      "pathTemplate": "/Rujukan/insert",
+      "contentType": "Application/x-www-form-urlencoded"
+    },
+    {
+      "id": "ruj-v1-update",
+      "group": "Rujukan",
+      "method": "PUT",
+      "title": "Update Rujukan v1",
+      "pathTemplate": "/Rujukan/update",
+      "contentType": "Application/x-www-form-urlencoded"
+    },
+    {
+      "id": "ruj-v1-delete",
+      "group": "Rujukan",
+      "method": "DELETE",
+      "title": "Delete Rujukan",
+      "pathTemplate": "/Rujukan/delete",
+      "contentType": "Application/x-www-form-urlencoded"
+    },
+    {
+      "id": "ruj-khusus-insert",
+      "group": "Rujukan",
+      "method": "POST",
+      "title": "Insert Rujukan Khusus",
+      "pathTemplate": "/Rujukan/Khusus/insert",
+      "contentType": "Application/x-www-form-urlencoded"
+    },
+    {
+      "id": "ruj-khusus-delete",
+      "group": "Rujukan",
+      "method": "POST",
+      "title": "Delete Rujukan Khusus",
+      "pathTemplate": "/Rujukan/Khusus/delete",
+      "contentType": "Application/x-www-form-urlencoded"
+    },
+    {
+      "id": "ruj-khusus-list",
+      "group": "Rujukan",
+      "method": "GET",
+      "title": "List Rujukan Khusus",
+      "pathTemplate": "/Rujukan/Khusus/List/Bulan/{bulan}/Tahun/{tahun}",
+      "contentType": "application/json; charset=utf-8"
+    },
+    {
+      "id": "ruj-v2-insert",
+      "group": "Rujukan",
+      "method": "POST",
+      "title": "Insert Rujukan 2.0",
+      "pathTemplate": "/Rujukan/2.0/insert",
+      "contentType": "Application/x-www-form-urlencoded"
+    },
+    {
+      "id": "ruj-v2-update",
+      "group": "Rujukan",
+      "method": "PUT",
+      "title": "Update Rujukan 2.0",
+      "pathTemplate": "/Rujukan/2.0/Update",
+      "contentType": "Application/x-www-form-urlencoded"
+    },
+    {
+      "id": "ruj-spesialistik",
+      "group": "Rujukan",
+      "method": "GET",
+      "title": "List Spesialistik Rujukan",
+      "pathTemplate": "/Rujukan/ListSpesialistik/PPKRujukan/{ppkRujukan}/TglRujukan/{tglRujukan}",
+      "contentType": "application/json; charset=utf-8"
+    },
+    {
+      "id": "ruj-sarana",
+      "group": "Rujukan",
+      "method": "GET",
+      "title": "List Sarana Rujukan",
+      "pathTemplate": "/Rujukan/ListSarana/PPKRujukan/{ppkRujukan}",
+      "contentType": "application/json; charset=utf-8"
+    },
+    {
+      "id": "ruj-keluar-list",
+      "group": "Rujukan",
+      "method": "GET",
+      "title": "List Rujukan Keluar RS",
+      "pathTemplate": "/Rujukan/Keluar/List/tglMulai/{tglMulai}/tglAkhir/{tglAkhir}",
+      "contentType": "application/json; charset=utf-8"
+    },
+    {
+      "id": "ruj-keluar-detail",
+      "group": "Rujukan",
+      "method": "GET",
+      "title": "Detail Rujukan Keluar RS by No. Rujukan",
+      "pathTemplate": "/Rujukan/Keluar/{noRujukan}",
+      "contentType": "application/json; charset=utf-8"
+    },
+    {
+      "id": "ruj-jumlah-sep",
+      "group": "Rujukan",
+      "method": "GET",
+      "title": "Data Jumlah SEP Rujukan",
+      "pathTemplate": "/Rujukan/JumlahSEP/{jnsRujukan}/{noRujukan}",
+      "contentType": "application/json; charset=utf-8"
+    },
+    {
+      "id": "rk-v1-insert",
+      "group": "Rencana Kontrol / SPRI",
+      "method": "POST",
+      "title": "Insert Rencana Kontrol v1",
+      "pathTemplate": "/RencanaKontrol/insert",
+      "contentType": "Application/x-www-form-urlencoded"
+    },
+    {
+      "id": "rk-v1-update",
+      "group": "Rencana Kontrol / SPRI",
+      "method": "PUT",
+      "title": "Update Rencana Kontrol v1",
+      "pathTemplate": "/RencanaKontrol/Update",
+      "contentType": "Application/x-www-form-urlencoded"
+    },
+    {
+      "id": "rk-v2-insert",
+      "group": "Rencana Kontrol / SPRI",
+      "method": "POST",
+      "title": "Insert Rencana Kontrol v2 (dengan formPRB)",
+      "pathTemplate": "/RencanaKontrol/v2/Insert",
+      "contentType": "Application/x-www-form-urlencoded"
+    },
+    {
+      "id": "rk-v2-update",
+      "group": "Rencana Kontrol / SPRI",
+      "method": "PUT",
+      "title": "Update Rencana Kontrol v2 (dengan formPRB)",
+      "pathTemplate": "/RencanaKontrol/v2/Update",
+      "contentType": "Application/x-www-form-urlencoded"
+    },
+    {
+      "id": "rk-delete",
+      "group": "Rencana Kontrol / SPRI",
+      "method": "DELETE",
+      "title": "Hapus Rencana Kontrol",
+      "pathTemplate": "/RencanaKontrol/Delete",
+      "contentType": "Application/x-www-form-urlencoded"
+    },
+    {
+      "id": "rk-spri-insert",
+      "group": "Rencana Kontrol / SPRI",
+      "method": "POST",
+      "title": "Insert SPRI",
+      "pathTemplate": "/RencanaKontrol/InsertSPRI",
+      "contentType": "Application/x-www-form-urlencoded"
+    },
+    {
+      "id": "rk-spri-update",
+      "group": "Rencana Kontrol / SPRI",
+      "method": "PUT",
+      "title": "Update SPRI",
+      "pathTemplate": "/RencanaKontrol/UpdateSPRI",
+      "contentType": "Application/x-www-form-urlencoded"
+    },
+    {
+      "id": "rk-cari-sep",
+      "group": "Rencana Kontrol / SPRI",
+      "method": "GET",
+      "title": "Cari SEP untuk Rencana Kontrol",
+      "pathTemplate": "/RencanaKontrol/nosep/{noSep}",
+      "contentType": "application/json; charset=utf-8"
+    },
+    {
+      "id": "rk-cari-nosurat",
+      "group": "Rencana Kontrol / SPRI",
+      "method": "GET",
+      "title": "Cari Nomor Surat Kontrol",
+      "pathTemplate": "/RencanaKontrol/noSuratKontrol/{noSuratKontrol}",
+      "contentType": "application/json; charset=utf-8"
+    },
+    {
+      "id": "rk-list-nokartu",
+      "group": "Rencana Kontrol / SPRI",
+      "method": "GET",
+      "title": "List Surat Kontrol by No. Kartu",
+      "pathTemplate": "/RencanaKontrol/ListRencanaKontrol/Bulan/{bulan}/Tahun/{tahun}/Nokartu/{noKartu}/filter/{filter}",
+      "contentType": "application/json; charset=utf-8"
+    },
+    {
+      "id": "rk-list-tgl",
+      "group": "Rencana Kontrol / SPRI",
+      "method": "GET",
+      "title": "List Data Nomor Surat Kontrol",
+      "pathTemplate": "/RencanaKontrol/ListRencanaKontrol/tglAwal/{tglAwal}/tglAkhir/{tglAkhir}/filter/{filter}",
+      "contentType": "application/json; charset=utf-8"
+    },
+    {
+      "id": "rk-poli",
+      "group": "Rencana Kontrol / SPRI",
+      "method": "GET",
+      "title": "Data Poli / Spesialistik Rencana Kontrol",
+      "pathTemplate": "/RencanaKontrol/ListSpesialistik/JnsKontrol/{jnsKontrol}/nomor/{nomor}/TglRencanaKontrol/{tglRencanaKontrol}",
+      "contentType": "application/json; charset=utf-8"
+    },
+    {
+      "id": "rk-dokter",
+      "group": "Rencana Kontrol / SPRI",
+      "method": "GET",
+      "title": "Jadwal Praktek Dokter",
+      "pathTemplate": "/RencanaKontrol/JadwalPraktekDokter/JnsKontrol/{jnsKontrol}/KdPoli/{kdPoli}/TglRencanaKontrol/{tglRencanaKontrol}",
+      "contentType": "application/json; charset=utf-8"
+    },
+    {
+      "id": "mon-kunjungan",
+      "group": "Monitoring",
+      "method": "GET",
+      "title": "Data Kunjungan",
+      "pathTemplate": "/Monitoring/Kunjungan/Tanggal/{tglSep}/JnsPelayanan/{jnsPelayanan}",
+      "contentType": "application/json; charset=utf-8"
+    },
+    {
+      "id": "mon-klaim",
+      "group": "Monitoring",
+      "method": "GET",
+      "title": "Data Klaim",
+      "pathTemplate": "/Monitoring/Klaim/Tanggal/{tglPulang}/JnsPelayanan/{jnsPelayanan}/Status/{status}",
+      "contentType": "application/json; charset=utf-8"
+    },
+    {
+      "id": "mon-histori",
+      "group": "Monitoring",
+      "method": "GET",
+      "title": "Histori Pelayanan Peserta",
+      "pathTemplate": "/monitoring/HistoriPelayanan/NoKartu/{noKartu}/tglMulai/{tglMulai}/tglAkhir/{tglAkhir}",
+      "contentType": "application/json; charset=utf-8"
+    },
+    {
+      "id": "mon-jasaraharja",
+      "group": "Monitoring",
+      "method": "GET",
+      "title": "Klaim Jaminan Jasa Raharja",
+      "pathTemplate": "/monitoring/JasaRaharja/JnsPelayanan/{jnsPelayanan}/tglMulai/{tglMulai}/tglAkhir/{tglAkhir}",
+      "contentType": "application/json; charset=utf-8"
+    },
+    {
+      "id": "lpk-insert",
+      "group": "LPK",
+      "method": "POST",
+      "title": "Insert LPK",
+      "pathTemplate": "/LPK/insert",
+      "contentType": "Application/x-www-form-urlencoded"
+    },
+    {
+      "id": "lpk-update",
+      "group": "LPK",
+      "method": "PUT",
+      "title": "Update LPK",
+      "pathTemplate": "/LPK/update",
+      "contentType": "Application/x-www-form-urlencoded"
+    },
+    {
+      "id": "lpk-delete",
+      "group": "LPK",
+      "method": "DELETE",
+      "title": "Delete LPK",
+      "pathTemplate": "/LPK/delete",
+      "contentType": "Application/x-www-form-urlencoded"
+    },
+    {
+      "id": "lpk-data",
+      "group": "LPK",
+      "method": "GET",
+      "title": "Data Lembar Pengajuan Klaim",
+      "pathTemplate": "/LPK/TglMasuk/{tglMasuk}/JnsPelayanan/{jnsPelayanan}",
+      "contentType": "application/json; charset=utf-8"
+    },
+    {
+      "id": "prb-insert",
+      "group": "PRB",
+      "method": "POST",
+      "title": "Insert PRB",
+      "pathTemplate": "/PRB/insert",
+      "contentType": "Application/x-www-form-urlencoded"
+    },
+    {
+      "id": "prb-update",
+      "group": "PRB",
+      "method": "PUT",
+      "title": "Update PRB",
+      "pathTemplate": "/PRB/Update",
+      "contentType": "Application/x-www-form-urlencoded"
+    },
+    {
+      "id": "prb-delete",
+      "group": "PRB",
+      "method": "DELETE",
+      "title": "Hapus PRB",
+      "pathTemplate": "/PRB/Delete",
+      "contentType": "Application/x-www-form-urlencoded"
+    },
+    {
+      "id": "prb-cari-srb",
+      "group": "PRB",
+      "method": "GET",
+      "title": "Pencarian PRB by No. SRB",
+      "pathTemplate": "/prb/{noSrb}/nosep/{noSep}",
+      "contentType": "application/json; charset=utf-8"
+    },
+    {
+      "id": "prb-cari-tgl",
+      "group": "PRB",
+      "method": "GET",
+      "title": "Pencarian PRB by Tanggal SRB",
+      "pathTemplate": "/prb/tglMulai/{tglMulai}/tglAkhir/{tglAkhir}",
+      "contentType": "application/json; charset=utf-8"
+    },
+    {
+      "id": "prb-potensi",
+      "group": "PRB",
+      "method": "GET",
+      "title": "Rekap Potensi PRB",
+      "pathTemplate": "/prbpotensi/tahun/{tahun}/bulan/{bulan}",
+      "contentType": "application/json; charset=utf-8"
+    },
+    {
+      "id": "ref-diagnosa",
+      "group": "Referensi",
+      "method": "GET",
+      "title": "Diagnosa (ICD-10)",
+      "pathTemplate": "/referensi/diagnosa/{kodeNama}",
+      "contentType": "application/json; charset=utf-8"
+    },
+    {
+      "id": "ref-poli",
+      "group": "Referensi",
+      "method": "GET",
+      "title": "Poli",
+      "pathTemplate": "/referensi/poli/{kodeNama}",
+      "contentType": "application/json; charset=utf-8"
+    },
+    {
+      "id": "ref-faskes",
+      "group": "Referensi",
+      "method": "GET",
+      "title": "Fasilitas Kesehatan",
+      "pathTemplate": "/referensi/faskes/{kodeNama}/{jenisFaskes}",
+      "contentType": "application/json; charset=utf-8"
+    },
+    {
+      "id": "ref-dpjp",
+      "group": "Referensi",
+      "method": "GET",
+      "title": "Dokter DPJP",
+      "pathTemplate": "/referensi/dokter/pelayanan/{jnsPelayanan}/tglPelayanan/{tglPelayanan}/Spesialis/{kodeSpesialis}",
+      "contentType": "application/json; charset=utf-8"
+    },
+    {
+      "id": "ref-propinsi",
+      "group": "Referensi",
+      "method": "GET",
+      "title": "Propinsi",
+      "pathTemplate": "/referensi/propinsi",
+      "contentType": "application/json; charset=utf-8"
+    },
+    {
+      "id": "ref-kabupaten",
+      "group": "Referensi",
+      "method": "GET",
+      "title": "Kabupaten",
+      "pathTemplate": "/referensi/kabupaten/propinsi/{kdPropinsi}",
+      "contentType": "application/json; charset=utf-8"
+    },
+    {
+      "id": "ref-kecamatan",
+      "group": "Referensi",
+      "method": "GET",
+      "title": "Kecamatan",
+      "pathTemplate": "/referensi/kecamatan/kabupaten/{kdKabupaten}",
+      "contentType": "application/json; charset=utf-8"
+    },
+    {
+      "id": "ref-diagnosaprb",
+      "group": "Referensi",
+      "method": "GET",
+      "title": "Diagnosa Program PRB",
+      "pathTemplate": "/referensi/diagnosaprb",
+      "contentType": "application/json; charset=utf-8"
+    },
+    {
+      "id": "ref-obatprb",
+      "group": "Referensi",
+      "method": "GET",
+      "title": "Obat Generik Program PRB",
+      "pathTemplate": "/referensi/obatprb/{namaObat}",
+      "contentType": "application/json; charset=utf-8"
+    },
+    {
+      "id": "ref-procedure",
+      "group": "Referensi",
+      "method": "GET",
+      "title": "Procedure / Tindakan (LPK)",
+      "pathTemplate": "/referensi/procedure/{kodeNama}",
+      "contentType": "application/json; charset=utf-8"
+    },
+    {
+      "id": "ref-kelasrawat",
+      "group": "Referensi",
+      "method": "GET",
+      "title": "Kelas Rawat (LPK)",
+      "pathTemplate": "/referensi/kelasrawat",
+      "contentType": "application/json; charset=utf-8"
+    },
+    {
+      "id": "ref-dokter",
+      "group": "Referensi",
+      "method": "GET",
+      "title": "Dokter Faskes (LPK)",
+      "pathTemplate": "/referensi/dokter/{namaDokter}",
+      "contentType": "application/json; charset=utf-8"
+    },
+    {
+      "id": "ref-spesialistik",
+      "group": "Referensi",
+      "method": "GET",
+      "title": "Spesialistik (LPK)",
+      "pathTemplate": "/referensi/spesialistik",
+      "contentType": "application/json; charset=utf-8"
+    },
+    {
+      "id": "ref-ruangrawat",
+      "group": "Referensi",
+      "method": "GET",
+      "title": "Ruang Rawat (LPK)",
+      "pathTemplate": "/referensi/ruangrawat",
+      "contentType": "application/json; charset=utf-8"
+    },
+    {
+      "id": "ref-carakeluar",
+      "group": "Referensi",
+      "method": "GET",
+      "title": "Cara Keluar (LPK)",
+      "pathTemplate": "/referensi/carakeluar",
+      "contentType": "application/json; charset=utf-8"
+    },
+    {
+      "id": "ref-pascapulang",
+      "group": "Referensi",
+      "method": "GET",
+      "title": "Pasca Pulang (LPK)",
+      "pathTemplate": "/referensi/pascapulang",
+      "contentType": "application/json; charset=utf-8"
+    }
+  ]
+}
