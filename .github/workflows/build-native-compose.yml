@@ -92,18 +92,26 @@ jobs:
             echo "USE_CUSTOM_KEYSTORE=false" >> "$GITHUB_ENV"
             echo "Restored persistent debug keystore from .github/signing/debug.keystore."
           else
-            keytool -genkeypair -v \
-              -keystore ~/.android/debug.keystore \
-              -storepass android \
-              -alias androiddebugkey \
-              -keypass android \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -dname "CN=WorkBench Debug,OU=Mobile,O=WorkKit,C=ID"
-            cp ~/.android/debug.keystore .github/signing/debug.keystore
-            echo "USE_CUSTOM_KEYSTORE=false" >> "$GITHUB_ENV"
-            echo "Generated new persistent debug keystore at .github/signing/debug.keystore."
+            PREV_COMMIT=$(git log -n 1 --diff-filter=AM --format=%H -- .github/signing/debug.keystore || true)
+            if [ -n "$PREV_COMMIT" ] && git show "${PREV_COMMIT}:.github/signing/debug.keystore" > .github/signing/debug.keystore 2>/dev/null && [ -s .github/signing/debug.keystore ]; then
+              cp .github/signing/debug.keystore ~/.android/debug.keystore
+              echo "USE_CUSTOM_KEYSTORE=false" >> "$GITHUB_ENV"
+              echo "::notice::Recovered original debug.keystore from git history commit ${PREV_COMMIT}."
+            else
+              rm -f .github/signing/debug.keystore
+              keytool -genkeypair -v \
+                -keystore ~/.android/debug.keystore \
+                -storepass android \
+                -alias androiddebugkey \
+                -keypass android \
+                -keyalg RSA \
+                -keysize 2048 \
+                -validity 10000 \
+                -dname "CN=WorkBench Debug,OU=Mobile,O=WorkKit,C=ID"
+              cp ~/.android/debug.keystore .github/signing/debug.keystore
+              echo "USE_CUSTOM_KEYSTORE=false" >> "$GITHUB_ENV"
+              echo "Generated new persistent debug keystore at .github/signing/debug.keystore."
+            fi
           fi
 
       - name: Run Unit Tests
