@@ -39,3 +39,6 @@
 -dontwarn org.conscrypt.**
 -dontwarn org.bouncycastle.**
 -dontwarn org.openjsse.**
+
+# SnakeYAML (transitive via GeckoView) references desktop JVM java.beans.*
+-dontwarn java.beans.**
