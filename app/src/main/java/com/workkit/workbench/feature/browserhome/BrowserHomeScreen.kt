@@ -1,6 +1,11 @@
 package com.workkit.workbench.feature.browserhome
 
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -12,9 +17,11 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -30,7 +37,10 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
+import androidx.compose.material.icons.automirrored.outlined.PlaylistPlay
+import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Compress
 import androidx.compose.material.icons.outlined.Delete
@@ -38,9 +48,8 @@ import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FolderCopy
 import androidx.compose.material.icons.outlined.HealthAndSafety
-import androidx.compose.material.icons.outlined.PlaylistPlay
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Public
-import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.RemoveModerator
 import androidx.compose.material.icons.outlined.Shield
@@ -72,6 +81,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -80,10 +90,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.workkit.workbench.core.designsystem.theme.WorkBenchColors
-import com.workkit.workbench.domain.model.QuickAccessShortcut
+import com.workkit.workbench.domain.model.BrowserHistoryItem
 import com.workkit.workbench.domain.model.ToolId
 import com.workkit.workbench.feature.main.WorkBenchUiState
 import java.net.URI
+import java.util.Locale
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -119,198 +130,54 @@ fun BrowserHomeScreen(
     val workspaceHasIssue = errorLogCount > 0
     val workspaceRunning = runningQueueCount > 0
     val domainDisplay = remember(lastBrowserUrl) { extractDomainDisplay(lastBrowserUrl) }
+    val recentHistory = remember(uiState.history) { uiState.history.take(6) }
 
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+            .background(MaterialTheme.colorScheme.surface),
+        contentPadding = PaddingValues(top = 12.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
-        // 1. Pill Search / Address Bar matching BrowserHomeView.tsx (NO microphone / voice search)
-        item {
-            Surface(
-                shape = RoundedCornerShape(999.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                shadowElevation = if (semantic.isDark) 0.dp else 2.dp,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
+        // 1. Anchor Element: Tonal Omnibox & AdBlock Toggle (NO microphone / voice search)
+        item(key = "omnibox") {
+            OmniboxSearchBar(
+                query = addressInput,
+                onQueryChange = { addressInput = it },
+                onSubmit = {
+                    val trimmed = addressInput.trim()
+                    if (trimmed.isNotEmpty()) {
+                        onSubmitUrl(trimmed)
+                        addressInput = ""
+                    }
+                },
+                adShieldEnabled = uiState.preferences.adShieldEnabled,
+                onToggleAdShield = onToggleAdShield,
+                hasBrowserSession = hasBrowserSession,
+                onRefresh = onRefreshBrowser,
+                modifier = Modifier.padding(horizontal = 16.dp),
+            )
+        }
+
+        // 2. Akses Cepat — tonal circular tiles (no heavy borders)
+        item(key = "quick_access") {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                SectionHeader(
+                    title = "Akses Cepat",
+                    actionLabel = "Kelola",
+                    onActionClick = {
+                        editingShortcutId = null
+                        draftLabel = ""
+                        draftUrl = ""
+                        formError = null
+                        manageShortcutsOpen = true
+                    },
+                )
+
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(46.dp)
-                        .padding(start = 12.dp, end = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Public,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(21.dp),
-                    )
-                    Box(
-                        modifier = Modifier.weight(1f),
-                        contentAlignment = Alignment.CenterStart,
-                    ) {
-                        if (addressInput.isEmpty()) {
-                            Text(
-                                text = "Cari atau ketik URL...",
-                                style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.82f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        BasicTextField(
-                            value = addressInput,
-                            onValueChange = { addressInput = it },
-                            singleLine = true,
-                            textStyle = MaterialTheme.typography.bodyLarge.copy(
-                                fontSize = 15.sp,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            ),
-                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-                            keyboardActions = KeyboardActions(
-                                onGo = {
-                                    val trimmed = addressInput.trim()
-                                    if (trimmed.isNotEmpty()) {
-                                        onSubmitUrl(trimmed)
-                                        addressInput = ""
-                                    }
-                                }
-                            ),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                    if (addressInput.isNotEmpty()) {
-                        IconButton(
-                            onClick = { addressInput = "" },
-                            modifier = Modifier.size(34.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Close,
-                                contentDescription = "Bersihkan kolom pencarian",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                    }
-
-                    // Clickable AdBlock / Mati pill button
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = if (uiState.preferences.adShieldEnabled) {
-                            MaterialTheme.colorScheme.surfaceContainer
-                        } else {
-                            MaterialTheme.colorScheme.errorContainer
-                        },
-                        border = BorderStroke(
-                            1.dp,
-                            if (uiState.preferences.adShieldEnabled) {
-                                MaterialTheme.colorScheme.outlineVariant
-                            } else {
-                                Color.Transparent
-                            },
-                        ),
-                        modifier = Modifier
-                            .height(34.dp)
-                            .clip(RoundedCornerShape(999.dp))
-                            .clickable(onClick = onToggleAdShield),
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            modifier = Modifier.padding(horizontal = 10.dp),
-                        ) {
-                            Icon(
-                                imageVector = if (uiState.preferences.adShieldEnabled) {
-                                    Icons.Outlined.Shield
-                                } else {
-                                    Icons.Outlined.RemoveModerator
-                                },
-                                contentDescription = null,
-                                tint = if (uiState.preferences.adShieldEnabled) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onErrorContainer
-                                },
-                                modifier = Modifier.size(15.dp),
-                            )
-                            Text(
-                                text = if (uiState.preferences.adShieldEnabled) "AdBlock" else "Mati",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                ),
-                                color = if (uiState.preferences.adShieldEnabled) {
-                                    MaterialTheme.colorScheme.onSurface
-                                } else {
-                                    MaterialTheme.colorScheme.onErrorContainer
-                                },
-                                maxLines = 1,
-                            )
-                        }
-                    }
-
-                    // Refresh active browser session
-                    IconButton(
-                        onClick = onRefreshBrowser,
-                        enabled = hasBrowserSession,
-                        modifier = Modifier.size(38.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Refresh,
-                            contentDescription = "Muat ulang halaman aktif",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(
-                                alpha = if (hasBrowserSession) 1f else 0.35f,
-                            ),
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                }
-            }
-        }
-
-        // 2. Akses Cepat — 5-column circular tiles with brand marks + Tambah + Kelola
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "Akses Cepat",
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold,
-                        ),
-                    )
-                    TextButton(
-                        onClick = {
-                            editingShortcutId = null
-                            draftLabel = ""
-                            draftUrl = ""
-                            formError = null
-                            manageShortcutsOpen = true
-                        },
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                    ) {
-                        Text(
-                            text = "Kelola",
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium,
-                            ),
-                        )
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
+                        .padding(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.Top,
                 ) {
@@ -318,19 +185,17 @@ fun BrowserHomeScreen(
                     primaryShortcuts.forEach { shortcut ->
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(7.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
                             modifier = Modifier
                                 .weight(1f)
                                 .clip(RoundedCornerShape(12.dp))
                                 .clickable { onSubmitUrl(shortcut.url) }
-                                .padding(vertical = 2.dp),
+                                .padding(vertical = 4.dp),
                         ) {
                             Surface(
                                 shape = CircleShape,
                                 color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                shadowElevation = if (semantic.isDark) 0.dp else 1.5.dp,
-                                modifier = Modifier.size(54.dp),
+                                modifier = Modifier.size(52.dp),
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     ShortcutBrandIcon(shortcut.brandKey)
@@ -347,15 +212,13 @@ fun BrowserHomeScreen(
                         }
                     }
 
-                    // Fill empty slots if user deleted defaults
                     repeat((4 - primaryShortcuts.size).coerceAtLeast(0)) {
                         Spacer(modifier = Modifier.weight(1f))
                     }
 
-                    // Circular Tambah (+) button
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(7.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(12.dp))
@@ -366,21 +229,19 @@ fun BrowserHomeScreen(
                                 formError = null
                                 manageShortcutsOpen = true
                             }
-                            .padding(vertical = 2.dp),
+                            .padding(vertical = 4.dp),
                     ) {
                         Surface(
                             shape = CircleShape,
                             color = MaterialTheme.colorScheme.surfaceContainerLow,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            shadowElevation = if (semantic.isDark) 0.dp else 1.5.dp,
-                            modifier = Modifier.size(54.dp),
+                            modifier = Modifier.size(52.dp),
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = Icons.Outlined.Add,
                                     contentDescription = "Tambah pintasan",
                                     tint = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.size(25.dp),
+                                    modifier = Modifier.size(24.dp),
                                 )
                             }
                         }
@@ -393,22 +254,25 @@ fun BrowserHomeScreen(
                     }
                 }
 
-                // Overflow shortcuts (> 4)
                 if (uiState.shortcuts.size > 4) {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(top = 4.dp),
+                    ) {
                         items(uiState.shortcuts.drop(4), key = { it.id }) { extra ->
                             Surface(
-                                shape = RoundedCornerShape(999.dp),
+                                shape = CircleShape,
                                 color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(999.dp))
+                                    .heightIn(min = 36.dp)
+                                    .clip(CircleShape)
                                     .clickable { onSubmitUrl(extra.url) },
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                                 ) {
                                     Icon(
                                         imageVector = Icons.Outlined.Public,
@@ -429,37 +293,19 @@ fun BrowserHomeScreen(
             }
         }
 
-        // 3. Alat Cepat — Exact 4 pastel-tinted quick tool tiles
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "Alat Cepat",
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold,
-                        ),
-                    )
-                    TextButton(
-                        onClick = onSeeAllTools,
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                    ) {
-                        Text(
-                            text = "Lihat Semua (${ToolId.entries.size})",
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium,
-                            ),
-                        )
-                    }
-                }
+        // 3. Alat Cepat — 4 clean tonal tiles without border clutter
+        item(key = "quick_tools") {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                SectionHeader(
+                    title = "Alat Cepat",
+                    actionLabel = "Lihat Semua (${ToolId.entries.size})",
+                    onActionClick = onSeeAllTools,
+                )
 
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     QuickToolTile(
@@ -498,104 +344,132 @@ fun BrowserHomeScreen(
             }
         }
 
-        // 4. Ringkasan Workspace — Bordered card with semantic status
-        item {
+        // 4. Ringkasan Workspace — single tonal surface with hairline divider
+        item(key = "workspace_summary") {
             val statusLabel = when {
-                workspaceHasIssue -> "Periksa Status"
+                workspaceHasIssue -> "Periksa Log"
                 workspaceRunning -> "Sedang Aktif"
-                else -> "Status WorkBench"
+                else -> "Siap"
             }
             val statusColor = when {
                 workspaceHasIssue -> MaterialTheme.colorScheme.error
                 workspaceRunning -> semantic.warning
-                else -> MaterialTheme.colorScheme.onSurfaceVariant
-            }
-            val statusNote = when {
-                workspaceHasIssue -> "Terdapat catatan error terbaru. Ketuk Log untuk memeriksa."
-                workspaceRunning -> "$runningQueueCount tugas sedang diproses di latar belakang."
-                else -> "Modul lokal tersedia dan layanan terintegrasi siap digunakan."
+                else -> MaterialTheme.colorScheme.primary
             }
 
             Surface(
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(18.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                shadowElevation = if (semantic.isDark) 0.dp else 1.5.dp,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
             ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
                             text = "Ringkasan Workspace",
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.titleSmall.copy(
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
                             ),
+                            color = MaterialTheme.colorScheme.onSurface,
                         )
-                        Text(
-                            text = statusLabel,
-                            style = MaterialTheme.typography.bodySmall.copy(
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium,
-                            ),
-                            color = statusColor,
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(statusColor),
+                            )
+                            Text(
+                                text = statusLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = statusColor,
+                            )
+                        }
                     }
 
+                    HorizontalDivider(
+                        thickness = 1.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    )
+
                     FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .clickable(onClick = onOpenQueue),
+                                    .defaultMinSize(minHeight = 36.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable(onClick = onOpenQueue)
+                                    .padding(horizontal = 6.dp, vertical = 4.dp),
                             ) {
                                 Icon(
-                                    imageVector = Icons.Outlined.PlaylistPlay,
+                                    imageVector = Icons.AutoMirrored.Outlined.PlaylistPlay,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(18.dp),
                                 )
                                 Text(
-                                    text = "Antrean Aktif: $runningQueueCount",
-                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
+                                    text = "Antrean: $runningQueueCount",
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium,
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSurface,
                                 )
                             }
+
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .clickable(onClick = onOpenLogs),
+                                    .defaultMinSize(minHeight = 36.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable(onClick = onOpenLogs)
+                                    .padding(horizontal = 6.dp, vertical = 4.dp),
                             ) {
                                 Icon(
-                                    imageVector = Icons.Outlined.ReceiptLong,
+                                    imageVector = Icons.AutoMirrored.Outlined.ReceiptLong,
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    tint = if (errorLogCount > 0) {
+                                        MaterialTheme.colorScheme.error
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
                                     modifier = Modifier.size(17.dp),
                                 )
                                 Text(
                                     text = if (errorLogCount > 0) {
-                                        "Log Terbaru: ${uiState.logs.size} ($errorLogCount!)"
+                                        "Log: ${uiState.logs.size} ($errorLogCount!)"
                                     } else {
-                                        "Log Terbaru: ${uiState.logs.size}"
+                                        "Log: ${uiState.logs.size}"
                                     },
-                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium,
+                                    ),
                                     color = if (errorLogCount > 0) {
                                         MaterialTheme.colorScheme.error
                                     } else {
@@ -609,11 +483,13 @@ fun BrowserHomeScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                             modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .clickable(onClick = onSeeAllTools),
+                                .defaultMinSize(minHeight = 36.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(onClick = onSeeAllTools)
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
                         ) {
                             Text(
-                                text = "Lihat Semua Modul",
+                                text = "Semua Modul",
                                 style = MaterialTheme.typography.labelMedium.copy(
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.SemiBold,
@@ -628,182 +504,21 @@ fun BrowserHomeScreen(
                             )
                         }
                     }
-
-                    Text(
-                        text = statusNote,
-                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
                 }
             }
         }
 
-        // 5. Terakhir Dikunjungi — Hero Smart Browser Card matching React UI
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "Terakhir Dikunjungi",
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold,
-                        ),
-                    )
-                    TextButton(
-                        onClick = onOpenActiveBrowser,
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                    ) {
-                        Text(
-                            text = "Fitur Browser",
-                            style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    shadowElevation = if (semantic.isDark) 0.dp else 1.5.dp,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Text(
-                                    text = "Smart Browser",
-                                    style = MaterialTheme.typography.titleMedium.copy(
-                                        fontSize = 15.sp,
-                                        fontWeight = FontWeight.Bold,
-                                    ),
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .size(6.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            if (hasBrowserSession) semantic.success else MaterialTheme.colorScheme.primary,
-                                        ),
-                                )
-                                Text(
-                                    text = if (hasBrowserSession) "Aktif" else "Siap",
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                    ),
-                                    color = if (hasBrowserSession) semantic.success else MaterialTheme.colorScheme.primary,
-                                )
-                            }
-
-                            if (hasBrowserSession && (!lastBrowserTitle.isNullOrBlank() || domainDisplay.isNotBlank())) {
-                                val subtitle = buildString {
-                                    if (!lastBrowserTitle.isNullOrBlank()) append(lastBrowserTitle)
-                                    if (!lastBrowserTitle.isNullOrBlank() && domainDisplay.isNotBlank()) append(" · ")
-                                    if (domainDisplay.isNotBlank()) append(domainDisplay)
-                                }
-                                Text(
-                                    text = subtitle,
-                                    style = MaterialTheme.typography.bodySmall.copy(
-                                        fontSize = 12.5.sp,
-                                        fontWeight = FontWeight.Medium,
-                                    ),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-
-                            Text(
-                                text = "Peramban bebas iklan, video sniffer otomatis, YT PiP, dan pengunduh media.",
-                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-
-                        Button(
-                            onClick = onOpenActiveBrowser,
-                            shape = RoundedCornerShape(12.dp),
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primary,
-                                contentColor = MaterialTheme.colorScheme.onPrimary,
-                            ),
-                        ) {
-                            Text(
-                                text = "Buka Peramban",
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                ),
-                                maxLines = 1,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // Optional compact history rows when available
-        if (uiState.history.isNotEmpty()) {
-            items(uiState.history.take(4), key = { it.id }) { entry ->
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .clickable { onSubmitUrl(entry.url) },
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 11.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Public,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = entry.title,
-                                style = MaterialTheme.typography.bodyMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = entry.domain,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                }
-            }
+        // 5. Terakhir Dikunjungi — ONE unified tonal container with hairline dividers (no nested cards!)
+        item(key = "recent_history") {
+            RecentVisitedSection(
+                hasBrowserSession = hasBrowserSession,
+                lastBrowserTitle = lastBrowserTitle,
+                domainDisplay = domainDisplay,
+                history = recentHistory,
+                onOpenBrowser = onOpenActiveBrowser,
+                onHistoryClick = { onSubmitUrl(it.url) },
+                modifier = Modifier.padding(horizontal = 16.dp),
+            )
         }
     }
 
@@ -929,6 +644,441 @@ fun BrowserHomeScreen(
 }
 
 @Composable
+private fun OmniboxSearchBar(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    onSubmit: () -> Unit,
+    adShieldEnabled: Boolean,
+    onToggleAdShield: () -> Unit,
+    hasBrowserSession: Boolean,
+    onRefresh: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val shieldBgColor by animateColorAsState(
+        targetValue = if (adShieldEnabled) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHighest
+        },
+        animationSpec = tween(200),
+        label = "AdBlockBg",
+    )
+    val shieldContentColor by animateColorAsState(
+        targetValue = if (adShieldEnabled) {
+            MaterialTheme.colorScheme.onPrimaryContainer
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        },
+        animationSpec = tween(200),
+        label = "AdBlockContent",
+    )
+
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            modifier = Modifier
+                .weight(1f)
+                .heightIn(min = 48.dp),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 14.dp, end = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Public,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
+                )
+                Box(
+                    modifier = Modifier.weight(1f),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    if (query.isEmpty()) {
+                        Text(
+                            text = "Cari atau ketik URL...",
+                            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.5.sp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    BasicTextField(
+                        value = query,
+                        onValueChange = onQueryChange,
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(
+                            fontSize = 14.5.sp,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        ),
+                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                        keyboardActions = KeyboardActions(onGo = { onSubmit() }),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+
+                if (query.isNotEmpty()) {
+                    IconButton(
+                        onClick = { onQueryChange("") },
+                        modifier = Modifier.size(34.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Close,
+                            contentDescription = "Bersihkan",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = CircleShape,
+                    color = shieldBgColor,
+                    modifier = Modifier
+                        .heightIn(min = 34.dp)
+                        .clip(CircleShape)
+                        .clickable(role = Role.Switch, onClick = onToggleAdShield),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(
+                            imageVector = if (adShieldEnabled) Icons.Outlined.Shield else Icons.Outlined.RemoveModerator,
+                            contentDescription = null,
+                            tint = shieldContentColor,
+                            modifier = Modifier.size(15.dp),
+                        )
+                        Text(
+                            text = if (adShieldEnabled) "Blokir" else "Nonaktif",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = shieldContentColor,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+        }
+
+        IconButton(
+            onClick = onRefresh,
+            enabled = hasBrowserSession,
+            modifier = Modifier.size(44.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Refresh,
+                contentDescription = "Muat ulang halaman aktif",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(
+                    alpha = if (hasBrowserSession) 1f else 0.35f,
+                ),
+                modifier = Modifier.size(22.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun SectionHeader(
+    title: String,
+    actionLabel: String,
+    onActionClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium.copy(
+                fontSize = 15.5.sp,
+                fontWeight = FontWeight.SemiBold,
+            ),
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        TextButton(
+            onClick = onActionClick,
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+            modifier = Modifier.defaultMinSize(minHeight = 40.dp),
+        ) {
+            Text(
+                text = actionLabel,
+                style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp),
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+    }
+}
+
+@Composable
+private fun RecentVisitedSection(
+    hasBrowserSession: Boolean,
+    lastBrowserTitle: String?,
+    domainDisplay: String,
+    history: List<BrowserHistoryItem>,
+    onOpenBrowser: () -> Unit,
+    onHistoryClick: (BrowserHistoryItem) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        SectionHeader(
+            title = "Terakhir Dikunjungi",
+            actionLabel = "Buka Peramban",
+            onActionClick = onOpenBrowser,
+        )
+
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            modifier = modifier.fillMaxWidth(),
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                // Active session row (clean single row, no marketing filler)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 58.dp)
+                        .clickable(onClick = onOpenBrowser)
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(RoundedCornerShape(11.dp))
+                            .background(MaterialTheme.colorScheme.primaryContainer),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Public,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(1.dp),
+                    ) {
+                        Text(
+                            text = if (hasBrowserSession && !lastBrowserTitle.isNullOrBlank()) {
+                                lastBrowserTitle
+                            } else {
+                                "Sesi Peramban"
+                            },
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontWeight = FontWeight.SemiBold,
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = when {
+                                hasBrowserSession && domainDisplay.isNotBlank() -> domainDisplay
+                                hasBrowserSession -> "Tab aktif siap dilanjutkan"
+                                else -> "Belum ada tab aktif"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Button(
+                        onClick = onOpenBrowser,
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                        ),
+                        modifier = Modifier.height(34.dp),
+                    ) {
+                        Text(
+                            text = if (hasBrowserSession) "Lanjutkan" else "Buka",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            maxLines = 1,
+                        )
+                    }
+                }
+
+                HorizontalDivider(
+                    thickness = 1.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                )
+
+                // Grouped history rows with calm fade transition (no nested boxes, hairline dividers)
+                AnimatedContent(
+                    targetState = history.isEmpty(),
+                    transitionSpec = {
+                        fadeIn(animationSpec = tween(220)) togetherWith
+                            fadeOut(animationSpec = tween(180))
+                    },
+                    label = "RecentHistoryTransition",
+                ) { isEmpty ->
+                    if (isEmpty) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 18.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.History,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = "Belum ada riwayat halaman",
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                Text(
+                                    text = "Situs yang dibuka di Peramban akan tersusun rapi di sini.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    } else {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            history.forEachIndexed { index, entry ->
+                                RecentHistoryRow(
+                                    entry = entry,
+                                    onClick = { onHistoryClick(entry) },
+                                )
+                                if (index < history.lastIndex) {
+                                    HorizontalDivider(
+                                        thickness = 1.dp,
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                                        modifier = Modifier.padding(start = 62.dp, end = 14.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecentHistoryRow(
+    entry: BrowserHistoryItem,
+    onClick: () -> Unit,
+) {
+    val host = remember(entry.domain, entry.url) {
+        entry.domain.ifBlank { extractDomainDisplay(entry.url) }
+    }
+    val initial = remember(host, entry.title) {
+        val seed = host.ifBlank { entry.title }.trim()
+        seed.firstOrNull()?.uppercaseChar()?.toString() ?: ""
+    }
+    val timeLabel = remember(entry.visitedAt) { formatRelativeVisitTime(entry.visitedAt) }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(36.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+        ) {
+            if (initial.isNotEmpty() && initial.first().isLetterOrDigit()) {
+                Text(
+                    text = initial,
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Outlined.Public,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(1.dp),
+        ) {
+            Text(
+                text = entry.title.ifBlank { host.ifBlank { entry.url } },
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = host.ifBlank { entry.url },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            if (timeLabel.isNotEmpty()) {
+                Text(
+                    text = timeLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
+            }
+            Icon(
+                imageVector = Icons.Outlined.ChevronRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                modifier = Modifier.size(16.dp),
+            )
+        }
+    }
+}
+
+@Composable
 private fun QuickToolTile(
     label: String,
     icon: ImageVector,
@@ -938,13 +1088,11 @@ private fun QuickToolTile(
     modifier: Modifier = Modifier,
 ) {
     Surface(
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        shadowElevation = if (WorkBenchColors.isDark) 0.dp else 1.5.dp,
         modifier = modifier
-            .height(96.dp)
-            .clip(RoundedCornerShape(18.dp))
+            .height(90.dp)
+            .clip(RoundedCornerShape(16.dp))
             .clickable(onClick = onClick),
     ) {
         Column(
@@ -952,23 +1100,23 @@ private fun QuickToolTile(
             verticalArrangement = Arrangement.Center,
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 4.dp, vertical = 10.dp),
+                .padding(horizontal = 4.dp, vertical = 8.dp),
         ) {
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .size(44.dp)
-                    .clip(RoundedCornerShape(14.dp))
+                    .size(42.dp)
+                    .clip(RoundedCornerShape(13.dp))
                     .background(tileBg),
             ) {
                 Icon(
                     imageVector = icon,
                     contentDescription = label,
                     tint = iconFg,
-                    modifier = Modifier.size(22.dp),
+                    modifier = Modifier.size(21.dp),
                 )
             }
-            Spacer(modifier = Modifier.height(7.dp))
+            Spacer(modifier = Modifier.height(6.dp))
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall.copy(
@@ -986,9 +1134,9 @@ private fun QuickToolTile(
 
 @Composable
 private fun ShortcutBrandIcon(brandKey: String) {
-    when (brandKey.lowercase()) {
+    when (brandKey.lowercase(Locale.ROOT)) {
         "google" -> {
-            Canvas(modifier = Modifier.size(26.dp)) {
+            Canvas(modifier = Modifier.size(25.dp)) {
                 val strokeWidth = size.minDimension * 0.20f
                 val inset = strokeWidth / 2f
                 val arcSize = Size(size.width - strokeWidth, size.height - strokeWidth)
@@ -1007,7 +1155,7 @@ private fun ShortcutBrandIcon(brandKey: String) {
             }
         }
         "youtube" -> {
-            Canvas(modifier = Modifier.size(width = 30.dp, height = 22.dp)) {
+            Canvas(modifier = Modifier.size(width = 28.dp, height = 20.dp)) {
                 drawRoundRect(
                     color = Color(0xFFFF0000),
                     cornerRadius = CornerRadius(size.height * 0.28f, size.height * 0.28f),
@@ -1022,7 +1170,7 @@ private fun ShortcutBrandIcon(brandKey: String) {
             }
         }
         "youtube_music" -> {
-            Canvas(modifier = Modifier.size(28.dp)) {
+            Canvas(modifier = Modifier.size(26.dp)) {
                 val radius = size.minDimension / 2f
                 val center = Offset(size.width / 2f, size.height / 2f)
                 drawCircle(color = Color(0xFFFF0000), radius = radius, center = center)
@@ -1042,7 +1190,7 @@ private fun ShortcutBrandIcon(brandKey: String) {
             }
         }
         "spotify" -> {
-            Canvas(modifier = Modifier.size(28.dp)) {
+            Canvas(modifier = Modifier.size(26.dp)) {
                 val radius = size.minDimension / 2f
                 val center = Offset(size.width / 2f, size.height / 2f)
                 drawCircle(color = Color(0xFF1DB954), radius = radius, center = center)
@@ -1058,9 +1206,9 @@ private fun ShortcutBrandIcon(brandKey: String) {
                     moveTo(size.width * 0.32f, size.height * 0.66f)
                     quadraticTo(size.width * 0.49f, size.height * 0.59f, size.width * 0.68f, size.height * 0.69f)
                 }
-                drawPath(wave1, color = Color(0xFF121212), style = Stroke(width = 2.6.dp.toPx(), cap = StrokeCap.Round))
-                drawPath(wave2, color = Color(0xFF121212), style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round))
-                drawPath(wave3, color = Color(0xFF121212), style = Stroke(width = 1.9.dp.toPx(), cap = StrokeCap.Round))
+                drawPath(wave1, color = Color(0xFF121212), style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round))
+                drawPath(wave2, color = Color(0xFF121212), style = Stroke(width = 2.1.dp.toPx(), cap = StrokeCap.Round))
+                drawPath(wave3, color = Color(0xFF121212), style = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round))
             }
         }
         "wikipedia" -> {
@@ -1068,7 +1216,7 @@ private fun ShortcutBrandIcon(brandKey: String) {
                 text = "W",
                 fontFamily = FontFamily.Serif,
                 fontWeight = FontWeight.Bold,
-                fontSize = 24.sp,
+                fontSize = 23.sp,
                 color = MaterialTheme.colorScheme.onSurface,
             )
         }
@@ -1077,7 +1225,7 @@ private fun ShortcutBrandIcon(brandKey: String) {
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {
-                Canvas(modifier = Modifier.size(width = 30.dp, height = 10.dp)) {
+                Canvas(modifier = Modifier.size(width = 28.dp, height = 10.dp)) {
                     val blueArc = Path().apply {
                         moveTo(size.width * 0.08f, size.height * 0.85f)
                         quadraticTo(size.width * 0.50f, -size.height * 0.30f, size.width * 0.92f, size.height * 0.80f)
@@ -1086,12 +1234,12 @@ private fun ShortcutBrandIcon(brandKey: String) {
                         moveTo(size.width * 0.18f, size.height * 0.95f)
                         quadraticTo(size.width * 0.50f, size.height * 0.10f, size.width * 0.82f, size.height * 0.92f)
                     }
-                    drawPath(blueArc, color = Color(0xFF1976B9), style = Stroke(2.2.dp.toPx(), cap = StrokeCap.Round))
-                    drawPath(greenArc, color = Color(0xFF239B62), style = Stroke(2.0.dp.toPx(), cap = StrokeCap.Round))
+                    drawPath(blueArc, color = Color(0xFF1976B9), style = Stroke(2.1.dp.toPx(), cap = StrokeCap.Round))
+                    drawPath(greenArc, color = Color(0xFF239B62), style = Stroke(1.9.dp.toPx(), cap = StrokeCap.Round))
                 }
                 Text(
                     text = "Jkn",
-                    fontSize = 11.5.sp,
+                    fontSize = 11.sp,
                     fontWeight = FontWeight.ExtraBold,
                     color = Color(0xFF239B62),
                     lineHeight = 12.sp,
@@ -1104,7 +1252,7 @@ private fun ShortcutBrandIcon(brandKey: String) {
                 imageVector = Icons.Outlined.Public,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(24.dp),
+                modifier = Modifier.size(22.dp),
             )
         }
     }
@@ -1113,4 +1261,19 @@ private fun ShortcutBrandIcon(brandKey: String) {
 private fun extractDomainDisplay(rawUrl: String?): String {
     if (rawUrl.isNullOrBlank()) return ""
     return runCatching { URI(rawUrl).host?.removePrefix("www.") ?: "" }.getOrDefault("")
+}
+
+private fun formatRelativeVisitTime(visitedAtMs: Long): String {
+    if (visitedAtMs <= 0L) return ""
+    val diffMs = (System.currentTimeMillis() - visitedAtMs).coerceAtLeast(0L)
+    val minutes = diffMs / 60_000L
+    val hours = minutes / 60L
+    val days = hours / 24L
+    return when {
+        minutes < 1L -> "Baru saja"
+        minutes < 60L -> "$minutes mnt"
+        hours < 24L -> "$hours jam"
+        days < 7L -> "$days hr"
+        else -> "${days / 7L} mgg"
+    }
 }

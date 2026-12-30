@@ -17,12 +17,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.FormatListBulleted
+import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.DarkMode
-import androidx.compose.material.icons.outlined.FormatListBulleted
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.Public
-import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -287,14 +287,14 @@ fun WorkBenchAppRoot(
                                 )
                                 CompactNavTabItem(
                                     selected = currentRoute == WorkBenchDestination.Queue.route,
-                                    icon = Icons.Outlined.FormatListBulleted,
+                                    icon = Icons.AutoMirrored.Outlined.FormatListBulleted,
                                     label = HomeTab.QUEUE.label,
                                     onClick = { navigatePrimaryTab(WorkBenchDestination.Queue.route) },
                                     modifier = Modifier.weight(1f),
                                 )
                                 CompactNavTabItem(
                                     selected = currentRoute == WorkBenchDestination.Logs.route,
-                                    icon = Icons.Outlined.ReceiptLong,
+                                    icon = Icons.AutoMirrored.Outlined.ReceiptLong,
                                     label = HomeTab.LOGS.label,
                                     onClick = { navigatePrimaryTab(WorkBenchDestination.Logs.route) },
                                     modifier = Modifier.weight(1f),

@@ -13,10 +13,10 @@ enum class ToolId(val routeKey: String, val displayName: String) {
 }
 
 enum class HomeTab(val label: String) {
-    BROWSER("Browser"),
-    TOOLS("Tools"),
-    QUEUE("Queue"),
-    LOGS("Logs"),
+    BROWSER("Peramban"),
+    TOOLS("Alat"),
+    QUEUE("Antrean"),
+    LOGS("Log"),
 }
 
 enum class LogLevel(val label: String) {
