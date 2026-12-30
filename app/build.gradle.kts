@@ -60,6 +60,11 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+            if (useCustomKeystore && customKeystoreFile.exists()) {
+                signingConfig = signingConfigs.getByName("ciSigning")
+            } else if (repoDebugKeystoreFile.exists()) {
+                signingConfig = signingConfigs.getByName("debug")
+            }
         }
         debug {
             isMinifyEnabled = false

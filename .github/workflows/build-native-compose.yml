@@ -117,53 +117,73 @@ jobs:
       - name: Run Unit Tests
         run: gradle testDebugUnitTest --no-daemon
 
-      - name: Build Debug APK
+      - name: Build Debug & Release APKs
         env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: gradle assembleDebug --no-daemon
+        run: gradle assembleDebug assembleRelease --no-daemon
 
-      - name: Prepare APK output & verify signature
+      - name: Prepare APK outputs & verify signatures
         run: |
           mkdir -p releases
           cp app/build/outputs/apk/debug/app-debug.apk releases/WorkBench-debug.apk
+          cp app/build/outputs/apk/release/app-release.apk releases/WorkBench-release.apk
           rm -f android_ci_release.keystore
-          APK_BYTES=$(wc -c < releases/WorkBench-debug.apk | tr -d ' ')
-          APK_MB=$(( APK_BYTES / 1024 / 1024 ))
-          echo "APK_SIZE_MB=$APK_MB" >> "$GITHUB_ENV"
-          echo "APK Size: ${APK_MB} MB (${APK_BYTES} bytes)"
-          CERT_SHA256=$(keytool -printcert -jarfile releases/WorkBench-debug.apk | grep -m1 "SHA256:" | xargs || true)
-          echo "APK_CERT_SHA256=$CERT_SHA256" >> "$GITHUB_ENV"
-          echo "APK Signature: $CERT_SHA256"
-          keytool -printcert -jarfile releases/WorkBench-debug.apk | head -n 15 || true
+
+          DEBUG_BYTES=$(wc -c < releases/WorkBench-debug.apk | tr -d ' ')
+          DEBUG_MB=$(( DEBUG_BYTES / 1024 / 1024 ))
+          RELEASE_BYTES=$(wc -c < releases/WorkBench-release.apk | tr -d ' ')
+          RELEASE_MB=$(( RELEASE_BYTES / 1024 / 1024 ))
+
+          DEBUG_SHA256=$(keytool -printcert -jarfile releases/WorkBench-debug.apk | grep -m1 "SHA256:" | xargs || true)
+          RELEASE_SHA256=$(keytool -printcert -jarfile releases/WorkBench-release.apk | grep -m1 "SHA256:" | xargs || true)
+
+          echo "DEBUG_APK_MB=$DEBUG_MB" >> "$GITHUB_ENV"
+          echo "RELEASE_APK_MB=$RELEASE_MB" >> "$GITHUB_ENV"
+          echo "DEBUG_CERT_SHA256=$DEBUG_SHA256" >> "$GITHUB_ENV"
+          echo "RELEASE_CERT_SHA256=$RELEASE_SHA256" >> "$GITHUB_ENV"
+
+          echo "Debug APK: ${DEBUG_MB} MB (${DEBUG_BYTES} bytes) | $DEBUG_SHA256"
+          echo "Release APK: ${RELEASE_MB} MB (${RELEASE_BYTES} bytes) | $RELEASE_SHA256"
+          keytool -printcert -jarfile releases/WorkBench-release.apk | head -n 15 || true
 
       - name: Write APK build summary
         run: |
+          SIGN_NOTE="Persistent repo debug keystore (sideload-ready; configure ANDROID_KEYSTORE_BASE64 for Play Store release key)"
+          if [ "${USE_CUSTOM_KEYSTORE:-false}" = "true" ]; then
+            SIGN_NOTE="Custom release keystore (ANDROID_KEYSTORE_BASE64)"
+          fi
           {
-            echo "### WorkBench Native Compose APK (GeckoView)"
+            echo "### WorkBench Native Compose APKs (GeckoView)"
             echo "- **Version Name**: \`${{ env.APP_VERSION_NAME }}\`"
             echo "- **Version Code**: \`${{ env.APP_VERSION_CODE }}\`"
-            echo "- **APK Size**: \`${{ env.APK_SIZE_MB }} MB\`"
-            echo "- **Signing SHA-256**: \`${{ env.APK_CERT_SHA256 }}\`"
+            echo "- **Signing**: $SIGN_NOTE"
+            echo "- **Release APK (R8 minified)**: \`${{ env.RELEASE_APK_MB }} MB\` (\`${{ env.RELEASE_CERT_SHA256 }}\`)"
+            echo "- **Debug APK**: \`${{ env.DEBUG_APK_MB }} MB\` (\`${{ env.DEBUG_CERT_SHA256 }}\`)"
             echo "- **Download**: Available under **GitHub Releases** (\`latest\` / version tag) — no GitHub Actions artifact uploaded to preserve free-tier storage."
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Commit persistent keystore (and APK if under 95 MB) into repo
+      - name: Commit persistent keystore (and APKs if under 95 MB) into repo
         if: github.event_name != 'pull_request' && !startsWith(github.ref, 'refs/tags/')
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          if [ "${APK_SIZE_MB:-0}" -lt 95 ]; then
+          if [ "${DEBUG_APK_MB:-0}" -lt 95 ]; then
             git add -f releases/WorkBench-debug.apk
           else
-            echo "::notice::WorkBench-debug.apk is ${APK_SIZE_MB} MB (>= 95 MB git limit); skipping git commit. Download it from GitHub Releases ('latest')."
+            echo "::notice::WorkBench-debug.apk is ${DEBUG_APK_MB} MB (>= 95 MB git limit); skipping git commit."
+          fi
+          if [ "${RELEASE_APK_MB:-0}" -lt 95 ]; then
+            git add -f releases/WorkBench-release.apk
+          else
+            echo "::notice::WorkBench-release.apk is ${RELEASE_APK_MB} MB (>= 95 MB git limit); skipping git commit."
           fi
           if [ -f ".github/signing/debug.keystore" ]; then
             git add -f .github/signing/debug.keystore
           fi
           if ! git diff --cached --quiet; then
-            git commit -m "chore(release): update WorkBench native signing/APK v${{ env.APP_VERSION_NAME }} [skip ci]"
+            git commit -m "chore(release): update WorkBench native signing/APKs v${{ env.APP_VERSION_NAME }} [skip ci]"
             PUSHED=false
             for attempt in 1 2 3; do
               if git push origin HEAD:"${{ github.ref_name }}"; then
@@ -189,20 +209,23 @@ jobs:
           git push -f origin latest
         continue-on-error: true
 
-      - name: Upload Latest Release APK
+      - name: Upload Latest Release APKs
         if: github.event_name != 'pull_request' && !startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v3
         with:
           tag_name: latest
           name: WorkBench v${{ env.APP_VERSION_NAME }} (Native Compose)
-          files: releases/WorkBench-debug.apk
+          files: |
+            releases/WorkBench-release.apk
+            releases/WorkBench-debug.apk
           make_latest: true
           overwrite_files: true
           body: |
-            Automated WorkBench Native Compose (Kotlin + Jetpack Compose + GeckoView) APK build from `${{ github.ref_name }}` (commit `${{ github.sha }}`).
+            Automated WorkBench Native Compose (Kotlin + Jetpack Compose + GeckoView) APK builds from `${{ github.ref_name }}` (commit `${{ github.sha }}`).
             - **Version Name**: `${{ env.APP_VERSION_NAME }}`
             - **Version Code**: `${{ env.APP_VERSION_CODE }}`
-            - **Signing SHA-256**: `${{ env.APK_CERT_SHA256 }}`
+            - **Release APK (R8 minified)**: `${{ env.RELEASE_APK_MB }} MB` (`${{ env.RELEASE_CERT_SHA256 }}`)
+            - **Debug APK**: `${{ env.DEBUG_APK_MB }} MB` (`${{ env.DEBUG_CERT_SHA256 }}`)
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -210,7 +233,9 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v3
         with:
-          files: releases/WorkBench-debug.apk
+          files: |
+            releases/WorkBench-release.apk
+            releases/WorkBench-debug.apk
           overwrite_files: true
           generate_release_notes: true
         env:

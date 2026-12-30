@@ -7,6 +7,7 @@ captures/
 .cxx/
 *.apk
 !releases/WorkBench-debug.apk
+!releases/WorkBench-release.apk
 *.aab
 *.ap_
 *.dex
