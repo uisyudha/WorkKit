@@ -40,4 +40,65 @@ class TorrentParserTest {
         assertFalse(TorrentParser.isDirectHttpUrl("ftp://example.com/file.bin"))
         assertFalse(TorrentParser.isDirectHttpUrl("magnet:?xt=urn:btih:abc"))
     }
+
+    @Test
+    fun parseTorrentBytes_singleFileExtractsMetadataAndSha1Hash() {
+        val infoDict = linkedMapOf<String, Any>(
+            "length" to 4096L,
+            "name" to "ubuntu-sample.iso",
+            "piece length" to 16384L,
+            "pieces" to ByteArray(20) { 0x11 },
+        )
+        val root = linkedMapOf<String, Any>(
+            "announce" to "https://tracker.one/announce",
+            "announce-list" to listOf(
+                listOf("https://tracker.one/announce", "udp://tracker.two:6969")
+            ),
+            "url-list" to listOf("https://mirror.example.com/ubuntu-sample.iso"),
+            "info" to infoDict,
+        )
+        val bytes = TorrentParser.bencodeEncode(root)
+        val infoBytes = TorrentParser.bencodeEncode(infoDict)
+        val expectedHash = java.security.MessageDigest.getInstance("SHA-1")
+            .digest(infoBytes)
+            .joinToString("") { "%02x".format(it) }
+
+        val parsed = TorrentParser.parseTorrentBytes(bytes, "fallback.torrent")
+        assertNotNull(parsed)
+        assertEquals(expectedHash, parsed!!.infoHash)
+        assertEquals("ubuntu-sample.iso", parsed.name)
+        assertEquals(4096L, parsed.totalBytes)
+        assertEquals(16384L, parsed.pieceLength)
+        assertEquals(1, parsed.files.size)
+        assertEquals(listOf("https://tracker.one/announce", "udp://tracker.two:6969"), parsed.trackers)
+        assertEquals(listOf("https://mirror.example.com/ubuntu-sample.iso"), parsed.webSeeds)
+    }
+
+    @Test
+    fun parseTorrentBytes_multiFileSumsTotalSize() {
+        val infoDict = linkedMapOf<String, Any>(
+            "name" to "bundle",
+            "piece length" to 32768L,
+            "pieces" to ByteArray(20) { 0x22 },
+            "files" to listOf(
+                linkedMapOf("length" to 1000L, "path" to listOf("docs", "readme.txt")),
+                linkedMapOf("length" to 2500L, "path" to listOf("video.mp4")),
+            ),
+        )
+        val bytes = TorrentParser.bencodeEncode(linkedMapOf("info" to infoDict))
+        val parsed = TorrentParser.parseTorrentBytes(bytes)
+        assertNotNull(parsed)
+        assertEquals("bundle", parsed!!.name)
+        assertEquals(3500L, parsed.totalBytes)
+        assertEquals(2, parsed.files.size)
+        assertEquals("docs/readme.txt", parsed.files[0].path)
+        assertEquals("video.mp4", parsed.files[1].path)
+    }
+
+    @Test
+    fun parseTorrentBytes_rejectsCorruptInput() {
+        assertNull(TorrentParser.parseTorrentBytes(ByteArray(0)))
+        assertNull(TorrentParser.parseTorrentBytes("not bencode".toByteArray()))
+        assertNull(TorrentParser.parseTorrentBytes("d3:fooi1ee".toByteArray()))
+    }
 }

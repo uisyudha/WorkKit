@@ -2,6 +2,27 @@
 
 All notable changes to **WorkKit / WorkBench** are documented in this file.
 
+## [2.0.0-native] - 2026-12-30
+
+### Added & Ported (`native-android-compose/`)
+- **Porting Native Android (Kotlin + Jetpack Compose + Material 3)**:
+  - **Shell 4 Tab & Browser Home**: Navigasi `Browser | Tools | Queue | Logs`, tema Light/Dark, Akses Cepat default (`Google`, `YouTube`, `YouTube Music`, `Spotify`), dan `LegacyStorageMigrator`.
+  - **Smart Browser (GeckoView)**: Multi-tab bergaya Chrome, Mode Privasi DuckDuckGo, Desktop Mode, DoH RFC 8484 (`GeckoDohConfigWriter` + diagnostik live), dan `AdBlockEngine` atomik + mutex.
+  - **Video Grab**: Integrasi Chaquopy Python 3.11 + `yt-dlp`, pemilihan kualitas Video & Audio Only (M4A/WEBM berkualitas tinggi atau ekstraksi M4A via Media3), serta simpan ke `MediaStore` publik.
+  - **Video Compressor & Video Editor**: UI Material 3 dengan Media3 Transformer, editor timeline multi-klip (`ExoPlayer` + `TextureView`, Split/Urutkan/Duplikat/Hapus, Undo/Redo), serta simpan publik & share.
+  - **Image Converter**: Dukungan HEIC/HEIF/HEIFZ/AVIF, output `JPG`/`PNG`/`WEBP`/`PDF` (satuan & gabung), simpan langsung ke `MediaStore` publik (`Pictures/WorkKit`, `Documents/WorkKit`, `Download/WorkKit`), dan share via `FileProvider`.
+  - **SATUSEHAT & BPJS VClaim Explorer**: 193 operasi SATUSEHAT & 8 modul / 87 endpoint BPJS VClaim, bottom sheet picker, form parameter pintar, **Form Cepat | JSON Body**, auto-refresh OAuth2 + **Pakai ID**, signing HMAC-SHA256 + dekripsi AES-256-CBC & LZ-String, serta viewer JSON dengan **syntax highlighting**, pencarian baris, toggle *word wrap*, ekspor `.json` (`Download/WorkKit/`), dan berbagi via `FileProvider`.
+  - **Smart Browser Lanjutan**: Bundled GeckoView built-in WebExtension **WorkKit DOM Shield** (cosmetic ad-hiding & overlay cleanup dengan Turnstile safe mode dan allowlist), menu tekan-tahan tautan/media (`onContextMenu`), dialog **Diagnostik & Cookie** (TLS/DoH test/statistik AdBlock/pembersih storage), serta **YouTube/Media Mini Player** in-app.
+  - **Download Manager Lanjutan**: Unduhan **multi-thread segmented HTTP Range** (1–6 koneksi paralel dengan fallback otomatis ke single-stream) serta pemilih berkas **`.torrent` & parser Bencode** (SHA-1 `infoHash`, daftar berkas, tracker, dan webSeed).
+
+### Fixed
+- Memperbaiki error kompilasi Kotlin pada pemanggilan `suspend fun AppLogger.log(...)` di `VideoCompressorScreen`, `VideoEditorScreen`, `ImageConverterScreen`, dan `VideoGrabExtractorEngine`.
+- Menyelaraskan urutan parameter dan `LogLevel.WARNING` di `HealthApiScreen`, serta mengganti `Icons.Outlined.Monitoring` menjadi `Icons.Outlined.Analytics` di `HealthExplorerSheets`.
+
+### Removed & Documentation
+- Menghapus artefak build Capacitor lama yang sudah tidak direferensikan (`capacitor.config.json`, `.github/scripts/patch-android-gradle.mjs`, `.github/scripts/compute-version.mjs`). Berkas `src/`, `server.ts`, `package.json`, dan `native-android/` dipertahankan sementara untuk preview AI Studio (port `3000`) dan referensi fitur parsial yang belum selesai diporting.
+- Memperbarui `README.md` dan `NATIVE_MIGRATION_AUDIT.md` sesuai arsitektur `native-android-compose/` dan workflow `.github/workflows/build-native-compose.yml`.
+
 ## [1.3.1] - 2026-12-28
 
 ### Fixed

@@ -1,0 +1,27 @@
+{
+  "manifest_version": 2,
+  "name": "WorkKit DOM Shield",
+  "version": "1.0.0",
+  "description": "Cosmetic ad-hiding, overlay cleanup, and Turnstile-safe DOM shield for WorkKit Smart Browser.",
+  "permissions": [
+    "nativeMessaging",
+    "geckoViewAddons",
+    "<all_urls>"
+  ],
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "workbench-shield@workkit.local"
+    }
+  },
+  "background": {
+    "scripts": ["background.js"]
+  },
+  "content_scripts": [
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["content.js"],
+      "run_at": "document_start",
+      "all_frames": true
+    }
+  ]
+}

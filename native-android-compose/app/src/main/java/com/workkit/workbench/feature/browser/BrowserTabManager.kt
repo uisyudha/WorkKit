@@ -51,6 +51,27 @@ data class BrowserTabUiState(
     val detectedMedia: List<DetectedMediaItem> = emptyList(),
 )
 
+data class ContextMenuItemState(
+    val linkUri: String? = null,
+    val srcUri: String? = null,
+    val title: String? = null,
+    val altText: String? = null,
+    val elementType: Int = 0,
+) {
+    val primaryUrl: String?
+        get() = linkUri?.takeIf { it.isNotBlank() } ?: srcUri?.takeIf { it.isNotBlank() }
+}
+
+data class MiniPlayerState(
+    val isVisible: Boolean = false,
+    val isPlaying: Boolean = false,
+    val queue: List<DetectedMediaItem> = emptyList(),
+    val activeIndex: Int = 0,
+) {
+    val currentItem: DetectedMediaItem?
+        get() = queue.getOrNull(activeIndex)
+}
+
 data class BrowserTabsSnapshot(
     val tabs: List<BrowserTabUiState> = emptyList(),
     val activeTabId: String? = null,
@@ -58,6 +79,9 @@ data class BrowserTabsSnapshot(
     val filterRuleCount: Int = AdBlockEngine.BUNDLED_DOMAINS.size,
     val updatingFilters: Boolean = false,
     val statusNotice: String? = null,
+    val contextMenuItem: ContextMenuItemState? = null,
+    val miniPlayer: MiniPlayerState = MiniPlayerState(),
+    val domShieldInstalled: Boolean = false,
 ) {
     val activeTab: BrowserTabUiState?
         get() = tabs.firstOrNull { it.id == activeTabId } ?: tabs.firstOrNull()
@@ -135,6 +159,8 @@ class BrowserTabManager @Inject constructor(
                 adShieldEnabled = prefs.adShieldEnabled
                 enabledFilterLists = prefs.enabledFilterLists
                 adBlockExceptions = prefs.adBlockExceptions
+                runtimeHolder.pushShieldConfig(prefs.adShieldEnabled, prefs.adBlockExceptions)
+                _state.update { it.copy(domShieldInstalled = runtimeHolder.isDomShieldInstalled()) }
             }
         }
     }
@@ -470,6 +496,91 @@ class BrowserTabManager @Inject constructor(
         _state.update { it.copy(statusNotice = "Unduhan dimulai: $filename") }
     }
 
+    fun dismissContextMenu() {
+        _state.update { it.copy(contextMenuItem = null) }
+    }
+
+    fun openMiniPlayerFromMedia(items: List<DetectedMediaItem>, startItemId: String? = null) {
+        if (items.isEmpty()) return
+        val startIndex = if (startItemId != null) {
+            items.indexOfFirst { it.id == startItemId }.coerceAtLeast(0)
+        } else {
+            0
+        }
+        _state.update { snap ->
+            snap.copy(
+                miniPlayer = MiniPlayerState(
+                    isVisible = true,
+                    isPlaying = true,
+                    queue = items,
+                    activeIndex = startIndex,
+                ),
+            )
+        }
+    }
+
+    fun openMiniPlayerFromActiveTab() {
+        val tab = _state.value.activeTab ?: return
+        val ytMeta = DomShieldHelper.extractYouTubeMeta(tab.url)
+        val queue = buildList {
+            if (ytMeta != null) {
+                add(
+                    DetectedMediaItem(
+                        id = "yt_${ytMeta.videoId}",
+                        url = ytMeta.canonicalUrl,
+                        pageUrl = tab.url,
+                        title = tab.title.ifBlank { "YouTube Video" },
+                        kind = "youtube",
+                        detectedAt = System.currentTimeMillis(),
+                    )
+                )
+            }
+            tab.detectedMedia.forEach { media ->
+                if (none { it.url == media.url }) add(media)
+            }
+        }
+        if (queue.isNotEmpty()) {
+            openMiniPlayerFromMedia(queue)
+        } else {
+            _state.update { it.copy(statusNotice = "Belum ada media/YouTube aktif untuk mini player") }
+        }
+    }
+
+    fun toggleMiniPlayerPlayPause() {
+        _state.update { snap ->
+            if (!snap.miniPlayer.isVisible) snap
+            else snap.copy(miniPlayer = snap.miniPlayer.copy(isPlaying = !snap.miniPlayer.isPlaying))
+        }
+    }
+
+    fun nextMiniPlayerTrack() {
+        _state.update { snap ->
+            val mp = snap.miniPlayer
+            if (mp.queue.isEmpty()) return@update snap
+            val nextIdx = (mp.activeIndex + 1) % mp.queue.size
+            snap.copy(miniPlayer = mp.copy(activeIndex = nextIdx, isPlaying = true))
+        }
+    }
+
+    fun prevMiniPlayerTrack() {
+        _state.update { snap ->
+            val mp = snap.miniPlayer
+            if (mp.queue.isEmpty()) return@update snap
+            val prevIdx = if (mp.activeIndex - 1 < 0) mp.queue.lastIndex else mp.activeIndex - 1
+            snap.copy(miniPlayer = mp.copy(activeIndex = prevIdx, isPlaying = true))
+        }
+    }
+
+    fun dismissMiniPlayer() {
+        _state.update { snap ->
+            snap.copy(miniPlayer = MiniPlayerState())
+        }
+    }
+
+    fun refreshDomShieldStatus() {
+        _state.update { it.copy(domShieldInstalled = runtimeHolder.isDomShieldInstalled()) }
+    }
+
     private fun attachDelegates(tabId: String, session: GeckoSession, isPrivate: Boolean) {
         session.navigationDelegate = object : GeckoSession.NavigationDelegate {
             override fun onCanGoBack(session: GeckoSession, canGoBack: Boolean) {
@@ -575,6 +686,28 @@ class BrowserTabManager @Inject constructor(
                 val uri = response.uri
                 if (uri.startsWith("http://") || uri.startsWith("https://")) {
                     queueDownloadFromBrowser(uri, source = "browser")
+                }
+            }
+
+            override fun onContextMenu(
+                session: GeckoSession,
+                screenX: Int,
+                screenY: Int,
+                element: GeckoSession.ContentDelegate.ContextElement,
+            ) {
+                val link = element.linkUri?.takeIf { it.isNotBlank() }
+                val src = element.srcUri?.takeIf { it.isNotBlank() }
+                if (link == null && src == null) return
+                _state.update { snap ->
+                    snap.copy(
+                        contextMenuItem = ContextMenuItemState(
+                            linkUri = link,
+                            srcUri = src,
+                            title = element.title?.takeIf { it.isNotBlank() },
+                            altText = element.altText?.takeIf { it.isNotBlank() },
+                            elementType = element.type,
+                        )
+                    )
                 }
             }
         }

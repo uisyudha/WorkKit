@@ -6,10 +6,13 @@ import com.workkit.workbench.domain.model.DohConfig
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import org.json.JSONArray
+import org.json.JSONObject
 import org.mozilla.geckoview.ContentBlocking
 import org.mozilla.geckoview.GeckoRuntime
 import org.mozilla.geckoview.GeckoRuntimeSettings
 import org.mozilla.geckoview.StorageController
+import org.mozilla.geckoview.WebExtension
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -31,7 +34,21 @@ class GeckoRuntimeHolder @Inject constructor(
     @Volatile
     private var appliedDohConfig: DohConfig? = null
 
+    @Volatile
+    private var shieldPort: WebExtension.Port? = null
+
+    @Volatile
+    private var domShieldInstalled: Boolean = false
+
+    @Volatile
+    private var lastShieldEnabled: Boolean = true
+
+    @Volatile
+    private var lastShieldExceptions: Set<String> = emptySet()
+
     fun getAppliedDohConfig(): DohConfig? = appliedDohConfig
+
+    fun isDomShieldInstalled(): Boolean = domShieldInstalled
 
     fun isDohRestartRequired(currentConfig: DohConfig): Boolean {
         val applied = appliedDohConfig ?: return false
@@ -45,6 +62,8 @@ class GeckoRuntimeHolder @Inject constructor(
                     runBlocking { preferencesDataStore.preferences.first() }
                 }.getOrNull()
                 val dohConfig = prefs?.dohConfig ?: DohConfig()
+                lastShieldEnabled = prefs?.adShieldEnabled ?: true
+                lastShieldExceptions = prefs?.adBlockExceptions ?: emptySet()
                 val configFile = runCatching {
                     GeckoDohConfigWriter.writeRuntimeConfig(context, dohConfig)
                 }.getOrNull()
@@ -71,8 +90,62 @@ class GeckoRuntimeHolder @Inject constructor(
                 }
 
                 appliedDohConfig = dohConfig
-                GeckoRuntime.create(context, builder.build()).also { runtime = it }
+                GeckoRuntime.create(context, builder.build()).also { created ->
+                    runtime = created
+                    installDomShieldExtension(created)
+                }
             }
+        }
+    }
+
+    fun pushShieldConfig(enabled: Boolean, exceptions: Set<String>) {
+        lastShieldEnabled = enabled
+        lastShieldExceptions = exceptions
+        val port = shieldPort ?: return
+        runCatching {
+            val payload = JSONObject()
+                .put("type", "SHIELD_CONFIG")
+                .put("enabled", enabled)
+                .put("exceptions", JSONArray(exceptions.toList()))
+            port.postMessage(payload)
+        }
+    }
+
+    private fun installDomShieldExtension(geckoRuntime: GeckoRuntime) {
+        runCatching {
+            val portDelegate = object : WebExtension.PortDelegate {
+                override fun onPortMessage(message: Any, port: WebExtension.Port) {
+                    if (message is JSONObject && message.optString("type") == "READY") {
+                        pushShieldConfig(lastShieldEnabled, lastShieldExceptions)
+                    }
+                }
+
+                override fun onDisconnect(port: WebExtension.Port) {
+                    if (shieldPort == port) {
+                        shieldPort = null
+                    }
+                }
+            }
+
+            val messageDelegate = object : WebExtension.MessageDelegate {
+                override fun onConnect(port: WebExtension.Port) {
+                    shieldPort = port
+                    port.setDelegate(portDelegate)
+                    pushShieldConfig(lastShieldEnabled, lastShieldExceptions)
+                }
+            }
+
+            geckoRuntime.webExtensionController
+                .ensureBuiltIn(SHIELD_EXTENSION_URI, SHIELD_EXTENSION_ID)
+                .accept(
+                    { extension ->
+                        domShieldInstalled = true
+                        extension?.setMessageDelegate(messageDelegate, SHIELD_NATIVE_APP_ID)
+                    },
+                    {
+                        domShieldInstalled = false
+                    },
+                )
         }
     }
 
@@ -104,5 +177,11 @@ class GeckoRuntimeHolder @Inject constructor(
             { onComplete(true, null) },
             { err -> onComplete(false, err?.message) },
         )
+    }
+
+    companion object {
+        const val SHIELD_EXTENSION_URI = "resource://android/assets/extensions/workbench-shield/"
+        const val SHIELD_EXTENSION_ID = "workbench-shield@workkit.local"
+        const val SHIELD_NATIVE_APP_ID = "workkit_shield"
     }
 }

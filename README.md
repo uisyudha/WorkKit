@@ -1,87 +1,53 @@
 # WorkKit / WorkBench
 
-WorkKit (ditampilkan sebagai **WorkBench** di antarmuka aplikasi) adalah aplikasi utilitas modular berbasis **React + TypeScript + Vite + Express + Capacitor Android** yang menggabungkan pengolah media lokal dan klien API layanan kesehatan Indonesia.
+WorkKit (ditampilkan sebagai **WorkBench** di antarmuka aplikasi) adalah suite utilitas Android modular yang kini memiliki aplikasi utama **Native Android (Kotlin + Jetpack Compose + Material 3 + GeckoView + Media3 + Chaquopy)** di `native-android-compose/`.
 
-## Modul Utama
+> **Catatan Repository**: Kode web React/Vite (`src/`, `server.ts`, `package.json`) dan referensi Java lama (`native-android/`) masih dipertahankan sementara untuk mendukung preview web AI Studio (port `3000`) serta sebagai acuan penyelesaian beberapa fitur parsial yang tercatat di [NATIVE_MIGRATION_AUDIT.md](./NATIVE_MIGRATION_AUDIT.md). Artefak build Capacitor lama (`capacitor.config.json`, `.github/scripts/*`, dan workflow `build-apk.yml`) sudah dihapus.
 
-1. **VideoGrab** — Inspeksi tautan media, pemilihan resolusi/format (`MP4` / `MP3`), antrean unduhan paralel, dan dukungan ekstraksi on-device (`yt-dlp` via Chaquopy pada Android APK).
-2. **Video Compressor** — Kompresi video lokal dengan pilihan resolusi (`Original`, `720p`, `480p`, `360p`), preset target ukuran berbasis durasi (`Balanced ~50%`, `Small ~33%`, `Max ~20%`, `Custom MB`), pilihan codec `H.265 (HEVC)` / `H.264`, serta estimasi ukuran output.
-3. **Video Editor** — Timeline horizontal multi-klip terpadu untuk melakukan trim per klip (dengan *Precision Frame Scrubber*), duplikasi segmen, pengurutan ulang, kontrol resolusi (`Original` tertinggi / preset / `Custom`), target ukuran/bitrate, dan export MP4.
-4. **Smart Browser** — Peramban pintar tersemat (`WorkKitSmartBrowser` WebView di Android) bergaya Google Chrome dengan **Multi-Layer AdShield** (`@ghostery/adblocker`, pembaruan filter atomik `.tmp` via Web Worker + *mutex lock* + pemulihan cache rusak otomatis, snapshot *immutable* di native Java, EasyList/EasyPrivacy/AdGuard/Peter Lowe, `RedirectGuard`, *Smart Scoring*, per-site allowlist, & *Cosmetic/MutationObserver Shield*), **DNS over HTTPS (DoH)** bawaan (default **Cloudflare**, IP bootstrap + tunnel proxy loopback lokal via `ProxyController` tanpa VPN / Private DNS, preset Google/AdGuard/URL Kustom, & uji koneksi live), **Mode Privasi** (otomatis memakai **DuckDuckGo** & menjaga Back/Forward tab tetap aktif), **Menu Tautan Tekan-Tahan**, pemutaran audio latar belakang & PiP, dan **Video Sniffer** yang terhubung ke Download Manager.
-5. **Download Manager** — Manajer unduhan multi-thread HTTP Range (`IndexedDB` pause/resume), dukungan Magnet URI & file `.torrent`, serta antrean terpadu dengan VideoGrab dan Smart Browser.
-6. **Image Converter** — Konversi & kompresi gambar batch 100% offline (`JPG`, `PNG`, `WEBP`, `PDF` multi-halaman via `jsPDF`) termasuk dukungan **HEIC/HEIF/HEIFZ** (`heic-to`), kontrol kualitas `10%–100%`, resize rasio aspek, dan penyimpanan native Android.
-7. **SATUSEHAT & BPJS API Explorer** — Eksplorasi penuh **193 endpoint SATUSEHAT FHIR R4** (35 resource/grup) dari Postman Collection resmi, **87 endpoint BPJS Kesehatan VClaim (FKRTL)** dalam 8 modul dengan auto-signature `HMAC-SHA256` & dekripsi `AES-256-CBC + LZString`, serta **Custom Endpoint**.
+## Modul Utama (Native Compose)
 
-## Antarmuka & Fitur Unggulan
+1. **Smart Browser (GeckoView)** — Multi-tab dengan tab switcher bergaya Chrome, Mode Privasi otomatis **DuckDuckGo**, Desktop Mode, pembersihan cookie/cache/data situs, **DNS over HTTPS (DoH)** (`Cloudflare`, `Google`, `AdGuard`, `Custom` + uji koneksi RFC 8484), **AdBlockEngine** atomik dengan mutex (5 daftar filter remote + allowlist per-situs & Cloudflare Turnstile), serta media URL sniffer dasar.
+2. **Video Grab** — Inspeksi tautan media via **Chaquopy Python 3.11 + `yt-dlp`**, pemilihan kualitas untuk **Video** maupun **Audio Only** (simpan langsung M4A/WEBM berkualitas tinggi atau ekstraksi trek audio ke M4A via Media3), penyimpanan publik ke `MediaStore` (`Movies/WorkKit`, `Music/WorkKit`), dan sinkronisasi antrean ke Room.
+3. **Video Compressor** — Kompresi video lokal Material 3 dengan Media3 Transformer, pilihan resolusi (`Original`, `720p`, `480p`, `360p`), preset ukuran (`Balanced`, `Compact`, `Ultra`, `Custom MB`), codec `H.265 (HEVC)` / `H.264`, mode kecepatan (`Fast` / `Balanced` / `Quality`), simpan ke `MediaStore` publik & share.
+4. **Video Editor** — Editor timeline multi-klip Material 3 (`ExoPlayer` + `TextureView`), trimmer zoomable, Split / Urutkan / Duplikat / Hapus, Undo/Redo, kontrol resolusi/bitrate/codec/speed (termasuk `Copy`), ekspor Media3 Transformer, simpan publik & share.
+5. **Image Converter** — Konversi batch offline (`JPG`, `PNG`, `WEBP`, `PDF` satuan & gabung), dukungan **HEIC/HEIF/HEIFZ/AVIF**, kontrol kualitas `10%–100%`, resize dengan kunci rasio aspek, simpan ke `MediaStore` publik (`Pictures/WorkKit`, `Documents/WorkKit`, `Download/WorkKit`), dan share instan via `FileProvider`.
+6. **SATUSEHAT & BPJS VClaim Explorer** — Katalog penuh **193 operasi SATUSEHAT FHIR R4** & **8 modul / 87 endpoint BPJS VClaim**, bottom sheet picker berfilter, form parameter pintar (prefix `NIK|`/`NIK Ibu|`/`Passport|`/`IHS|`, `Male`/`Female`, dropdown opsi BPJS, `DatePickerDialog`), **Form Cepat | JSON Body**, auto-refresh OAuth2 + **Pakai ID**, signing HMAC-SHA256 + dekripsi otomatis **AES-256-CBC + LZ-String**, dan Custom Endpoint.
+7. **Download Manager** — Unduhan resumable HTTP Range via `WorkManager`, pause/resume/cancel/delete, kecepatan/ETA, opsi Wi-Fi-only, serta parser metadata URI `magnet:?`.
+8. **Queue, Logs & Settings** — Shell 4 tab (`Browser | Tools | Queue | Logs`), tema Terang/Gelap, penyimpanan kredensial terenkripsi (`EncryptedSharedPreferences`), dan migrasi data lama (`LegacyStorageMigrator`).
 
-- **Hybrid Browser-Centric + Tools Hub Workspace (v1.3.0)**: Mode Terang (*default*) dengan toggle Mode Gelap konsisten, **4 tab navigasi bawah (`Browser | Tools | Queue | Logs`)**, beranda **Smart Browser (`BrowserHomeView`)** lengkap dengan omnibox AdBlock, pengelola pintasan `Akses Cepat`, grid `Alat Cepat`, `Ringkasan Workspace`, serta preservasi sesi `SmartBrowserView` / WebView saat berpindah tab.
-- **Katalog Postman SATUSEHAT & VClaim Lengkap**: Data diekstrak ke `src/data/satusehatCatalog.json` (~306 KB), `src/data/bpjsVclaimCatalog.ts` (8 modul / 87 endpoint), dan contoh respon resmi ke `public/data/satusehatExamples.json` (dimuat secara *lazy*).
-- **Input Parameter & Workspace 4 Tab Mobile**: Pemisahan otomatis prefix sistem `identifier` (`NIK`, `NIK Ibu`, `Passport`, `IHS`), toggle `Female | Male` untuk `gender`, date picker untuk tanggal, variabel sesi persisten (`{{Org_id}}`, `{{Patient_id}}`, `{{Encounter_uuid}}`, dll.), **Form Cepat** untuk payload `POST`/`PUT`/`PATCH`, serta workspace 4 tab ponsel (`Params | Headers | Body | Response`).
-- **Dual/Tri-Mode Response Viewer**:
-  - **Friendly View**: Ringkasan visual FHIR R4 (`Bundle`, Resource tunggal, `OperationOutcome`, `OAuth2 Token`) lengkap dengan tombol **Pakai ID**, serta kartu ringkasan peserta/SEP/rujukan/list untuk BPJS VClaim.
-  - **Decrypted / Pretty JSON / Raw Response**: Penampil JSON terformat dengan *syntax highlighting*, nomor baris, pencarian baris, *word wrap*, salin ke clipboard, dan unduh `.json`.
-- **Production & Staging/Dev Terpisah (`Prod` Default)**: Konfigurasi `Base URL`, `Auth URL`, `Organization ID`, `Client ID`, `Client Secret`, serta kredensial VClaim per environment dengan **Production** sebagai bawaan dan eksekusi bebas CORS di Android APK via `WorkKitNativePlugin.httpRequest`.
+Lihat daftar rinci fitur yang sudah lengkap vs yang masih parsial (seperti YouTube Mini Player, Cosmetic DOM Shield, `.torrent` file bencode parser, unduhan multi-thread segmented, dan `satusehatExamples.json`) pada **[NATIVE_MIGRATION_AUDIT.md](./NATIVE_MIGRATION_AUDIT.md)**.
 
 ## Build Android APK (CI/CD)
 
-Workflow `.github/workflows/build-apk.yml` membangun APK secara otomatis dengan:
-- `versionCode` monotonik & `versionName` (`<package.json version>+<run_number>`) via `.github/scripts/patch-android-gradle.mjs`.
-- Keystore penandatangan persisten (disimpan/dipulihkan via `actions/cache@v4` atau secret `ANDROID_KEYSTORE_BASE64`) serta *rebase retry* saat commit agar pembaruan APK di perangkat Android selalu berhasil tanpa konflik tanda tangan.
-- Tag rilis `latest` yang selalu dipindahkan ke commit rilis terbaru.
-- Tanpa unggahan *GitHub Actions Artifact* agar tidak menghabiskan kuota penyimpanan *artifact* pada paket GitHub Free (APK diunduh langsung dari halaman **Releases**).
+APK native dibangun otomatis melalui **`.github/workflows/build-native-compose.yml`**:
+- Menjalankan unit test JVM (`gradle testDebugUnitTest`) dan kompilasi APK (`gradle assembleDebug`) menggunakan Java 17, Android SDK, Gradle 8.10.2, dan Python 3.11 (Chaquopy).
+- Menggunakan penandatangan persisten (`.github/signing/debug.keystore` atau secret `ANDROID_KEYSTORE_BASE64`).
+- Mempublikasikan APK langsung ke **GitHub Releases** (tag `latest` atau tag `v*`) tanpa mengunggah GitHub Actions Artifact.
+
+## Preview Web & Verifikasi Lokal (AI Studio / Node.js)
+
+Container AI Studio hanya menjalankan **preview web (port `3000`)** dan tidak memiliki JDK, Android SDK, Gradle, maupun emulator Android (`/dev/kvm`). Untuk menjalankan aplikasi native APK, gunakan HP Android fisik (dari **GitHub Releases**) atau buka `native-android-compose/` di **Android Studio** lokal.
+
+```bash
+npm install
+npm run dev     # Menjalankan preview web & server Express di http://localhost:3000
+npm run lint    # Pemeriksaan tipe TypeScript (tsc --noEmit)
+npm run build   # Build bundle web produksi ke dist/
+```
 
 ## Struktur Proyek
 
 ```text
-├── server.ts                          # Express server + Vite middleware + /api/videograb/*, /api/downloads/*, /api/browser/* & /api/health/* proxy
-├── PRD.md / DESIGN.md / CHANGELOG.md  # Dokumentasi produk, sistem desain Stitch, dan riwayat perubahan
-├── tests/
-│   └── adblock-engine.test.ts         # 19 skenario uji otomatis AdBlock, pembaruan atomik/mutex, DuckDuckGo Privasi, & validasi DoH
-├── native-android/java/com/workkit/   # Native Android plugin, Chromium WebView AdShield, WorkKitDohResolver (RFC 8484) & ForegroundService
-├── src/
-│   ├── App.tsx                        # Root state, navigasi history/back/swipe, preservasi sesi Smart Browser, tema & log
-│   ├── index.css                      # Token warna Light/Dark Material 3, tipografi, & utilitas no-scrollbar
-│   ├── types.ts & src/types/          # Definisi tipe WorkKit, AdBlock, DoH, QuickAccess, katalog SATUSEHAT, & BPJS VClaim
-│   ├── data/                          # Katalog Postman SATUSEHAT (193) & BPJS VClaim (87)
-│   ├── utils/                         # quickAccess, FilterListManager, filterWorker, dohSettings, smartAdScoring, domShieldScriptBuilder, builtinFilterRules, adShield, popupClassifier, media, downloadEngine, torrentParser, imageConverter, nativeBridge, & storage
-│   └── components/
-│       ├── TopBar.tsx                 # Header sticky seragam dengan navigasi kembali & toggle tema Terang/Gelap
-│       ├── BrowserHomeView.tsx        # Beranda Browser-Centric (omnibox, Akses Cepat + manager, Alat Cepat, Ringkasan Workspace, Terakhir Dikunjungi)
-│       ├── DashboardGrid.tsx          # Shell 4-tab (Browser, Tools, Queue, Logs) & daftar modul dinamis WORKBENCH_MODULES
-│       ├── HealthApiView.tsx          # Shell API Explorer (SATUSEHAT, BPJS, Custom) & eksekusi OAuth2/Proxy
-│       ├── SatuSehatExplorer.tsx      # Explorer Postman SATUSEHAT + 4-tab mobile workspace + quick form
-│       ├── FhirResourceSheet.tsx      # Bottom sheet pencari 35 resource FHIR R4
-│       ├── FhirFriendlyViewer.tsx     # Parser ringkasan user-friendly FHIR R4
-│       ├── BpjsVclaimExplorer.tsx     # Explorer BPJS VClaim FKRTL (8 modul, 87 endpoint, HMAC & AES+LZ)
-│       ├── BpjsVclaimSheet.tsx        # Bottom sheet pencari modul & endpoint BPJS VClaim
-│       ├── BpjsFriendlyViewer.tsx     # Parser ringkasan user-friendly response BPJS VClaim
-│       ├── JsonPrettyViewer.tsx       # Syntax-highlighted Pretty JSON viewer
-│       ├── SmartBrowserView.tsx       # Smart Browser bergaya Chrome, Top Toolbar full-screen, Multi-Layer AdShield & Video Sniffer
-│       ├── YouTubeMiniPlayer.tsx      # Mini player PiP pemutar latar belakang
-│       ├── DownloadManagerView.tsx    # Manajer unduhan HTTP multi-thread & Torrent
-│       ├── ImageConverterView.tsx     # Modul konversi & kompresi gambar batch (+ HEIC/HEIFZ & PDF)
-│       ├── SettingsModal.tsx          # Pengaturan direktori output & kredensial BPJS/SATUSEHAT
-│       ├── VideoGrabView.tsx          # Modul VideoGrab
-│       ├── CompressorView.tsx         # Modul Video Compressor
-│       └── EditorView.tsx             # Modul Video Editor
-└── public/
-    └── data/satusehatExamples.json    # Contoh respon resmi dari Postman Collection
-```
-
-## Menjalankan Secara Lokal
-
-```bash
-npm install
-npm run dev
-```
-
-Aplikasi berjalan di `http://localhost:3000`.
-
-### Build, Pengujian & Validasi
-
-```bash
-npx tsx tests/adblock-engine.test.ts  # Uji 19 skenario AdBlock, mutex atomik, DuckDuckGo Privasi, & DoH
-npm run lint                          # Pemeriksaan tipe TypeScript (tsc --noEmit)
-npm run build                         # Build bundle produksi ke dist/
-npm run start                         # Menjalankan server produksi (NODE_ENV=production tsx server.ts)
+├── native-android-compose/            # Aplikasi utama Native Android (Kotlin + Jetpack Compose + GeckoView + Chaquopy)
+│   ├── app/src/main/java/             # Fitur: browser, browserhome, compressor, downloads, editor, health, imageconverter, logs, main, queue, settings, tools, videograb
+│   ├── app/src/main/python/           # Ekstraktor yt-dlp on-device (Chaquopy Python 3.11)
+│   ├── app/src/main/assets/           # satusehatCatalog.json (193 op) & bpjsVclaimCatalog.json (87 endpoint)
+│   └── app/src/test/                  # 12 suite unit test JVM
+├── .github/workflows/
+│   └── build-native-compose.yml       # Pipeline CI/CD test, build APK, dan publikasi GitHub Releases
+├── NATIVE_MIGRATION_AUDIT.md          # Audit paritas fitur React/Capacitor vs Kotlin Native
+├── PRD.md / DESIGN.md / CHANGELOG.md  # Dokumentasi produk, desain, dan riwayat perubahan
+├── src/ & server.ts & public/         # Preview web AI Studio & referensi implementasi fitur tersisa
+├── native-android/                    # Referensi kode plugin Java Capacitor lama
+└── tests/adblock-engine.test.ts       # Uji otomatis engine AdBlock versi web
 ```

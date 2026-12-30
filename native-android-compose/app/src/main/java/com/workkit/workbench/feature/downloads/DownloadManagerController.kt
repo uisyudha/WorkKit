@@ -36,11 +36,13 @@ class DownloadManagerController @Inject constructor(
         filenameHint: String? = null,
         source: String = "direct",
         wifiOnly: Boolean = false,
+        threadCount: Int = 3,
     ) {
         val trimmedUrl = url.trim()
         val id = "dl_${UUID.randomUUID().toString().take(8)}"
         val filename = filenameHint?.takeIf { it.isNotBlank() } ?: guessFilename(trimmedUrl)
         val createdAt = System.currentTimeMillis()
+        val clampedThreads = DownloadSegmentPlanner.clampThreads(threadCount)
 
         scope.launch {
             downloadDao.upsert(
@@ -60,8 +62,13 @@ class DownloadManagerController @Inject constructor(
                     createdAt = createdAt,
                 )
             )
-            scheduleWorker(id, trimmedUrl, filename, source, createdAt, wifiOnly)
-            appLogger.log("Download Manager", "ENQUEUE", "Unduhan dijadwalkan: $filename", LogLevel.INFO)
+            scheduleWorker(id, trimmedUrl, filename, source, createdAt, wifiOnly, clampedThreads)
+            appLogger.log(
+                "Download Manager",
+                "ENQUEUE",
+                "Unduhan dijadwalkan ($clampedThreads koneksi): $filename",
+                LogLevel.INFO,
+            )
         }
     }
 
@@ -91,6 +98,36 @@ class DownloadManagerController @Inject constructor(
         return info
     }
 
+    fun registerTorrentFileInspection(bytes: ByteArray, fallbackName: String = "torrent"): ParsedTorrentFile? {
+        val parsed = TorrentParser.parseTorrentBytes(bytes, fallbackName) ?: return null
+        val id = "tor_${parsed.infoHash.take(8)}"
+        scope.launch {
+            downloadDao.upsert(
+                DownloadEntity(
+                    id = id,
+                    title = parsed.name,
+                    filename = "${parsed.name} (${parsed.files.size} berkas · ${parsed.trackers.size} tracker)",
+                    url = "urn:btih:${parsed.infoHash}",
+                    source = "torrent",
+                    status = DownloadStatus.PAUSED.name,
+                    progress = 0,
+                    downloadedBytes = 0L,
+                    totalBytes = parsed.totalBytes,
+                    supportsRange = false,
+                    targetDir = "Torrent Metadata",
+                    errorMessage = "Inspeksi berkas .torrent berhasil (SHA-1: ${parsed.infoHash.take(12)}...). Mesin peer P2P tidak dibundel.",
+                    createdAt = System.currentTimeMillis(),
+                )
+            )
+            appLogger.log(
+                "Download Manager",
+                "TORRENT_FILE_INSPECT",
+                "Berkas .torrent diparse: ${parsed.name} (${parsed.files.size} berkas)",
+            )
+        }
+        return parsed
+    }
+
     fun pauseDownload(id: String) {
         workManager.cancelUniqueWork(uniqueName(id))
         scope.launch {
@@ -99,12 +136,13 @@ class DownloadManagerController @Inject constructor(
         }
     }
 
-    fun resumeDownload(item: DownloadItem, wifiOnly: Boolean) {
+    fun resumeDownload(item: DownloadItem, wifiOnly: Boolean, threadCount: Int = 3) {
         if (item.source == "torrent") return
+        val clampedThreads = DownloadSegmentPlanner.clampThreads(threadCount)
         scope.launch {
             downloadDao.updateStatus(item.id, DownloadStatus.QUEUED.name)
-            scheduleWorker(item.id, item.url, item.filename, item.source, item.createdAt, wifiOnly)
-            appLogger.log("Download Manager", "RESUME", "Melanjutkan unduhan: ${item.filename}")
+            scheduleWorker(item.id, item.url, item.filename, item.source, item.createdAt, wifiOnly, clampedThreads)
+            appLogger.log("Download Manager", "RESUME", "Melanjutkan unduhan ($clampedThreads koneksi): ${item.filename}")
         }
     }
 
@@ -130,6 +168,7 @@ class DownloadManagerController @Inject constructor(
         source: String,
         createdAt: Long,
         wifiOnly: Boolean,
+        threadCount: Int,
     ) {
         val constraints = Constraints.Builder()
             .setRequiredNetworkType(if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED)
@@ -144,6 +183,7 @@ class DownloadManagerController @Inject constructor(
                     DownloadWorker.KEY_FILENAME to filename,
                     DownloadWorker.KEY_SOURCE to source,
                     DownloadWorker.KEY_CREATED_AT to createdAt,
+                    DownloadWorker.KEY_THREADS to DownloadSegmentPlanner.clampThreads(threadCount),
                 )
             )
             .addTag(id)

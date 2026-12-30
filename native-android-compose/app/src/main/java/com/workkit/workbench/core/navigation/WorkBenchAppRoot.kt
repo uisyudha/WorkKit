@@ -389,7 +389,22 @@ fun WorkBenchAppRoot(
                             }
                         },
                         onRefreshFilters = browserTabManager::refreshAdBlockFilters,
+                        onClearCookies = browserTabManager::clearCookies,
+                        onClearCaches = browserTabManager::clearCaches,
                         onClearAllSiteData = browserTabManager::clearAllSiteData,
+                        dohConfig = uiState.preferences.dohConfig,
+                        dohTesting = uiState.dohTesting,
+                        dohTestOutcome = uiState.dohTestOutcome,
+                        onRunDohTest = viewModel::runDohTest,
+                        onOpenNewTabWithUrl = { url, isPriv ->
+                            browserTabManager.openNewTab(url, isPriv)
+                        },
+                        onOpenMiniPlayer = browserTabManager::openMiniPlayerFromActiveTab,
+                        onToggleMiniPlayerPlayPause = browserTabManager::toggleMiniPlayerPlayPause,
+                        onPrevMiniPlayer = browserTabManager::prevMiniPlayerTrack,
+                        onNextMiniPlayer = browserTabManager::nextMiniPlayerTrack,
+                        onDismissMiniPlayer = browserTabManager::dismissMiniPlayer,
+                        onDismissContextMenu = browserTabManager::dismissContextMenu,
                         onOpenSettings = {
                             navController.navigate(WorkBenchDestination.Settings.route) { launchSingleTop = true }
                         },
@@ -469,14 +484,22 @@ fun WorkBenchAppRoot(
                                 filenameHint = name,
                                 source = "direct",
                                 wifiOnly = uiState.preferences.wifiOnlyDownloads,
+                                threadCount = uiState.preferences.maxConcurrentDownloads,
                             )
                         },
                         onInspectMagnet = { magnet ->
                             downloadManagerController.registerMagnetInspection(magnet)
                         },
+                        onInspectTorrentFile = { bytes, name ->
+                            downloadManagerController.registerTorrentFileInspection(bytes, name)
+                        },
                         onPause = downloadManagerController::pauseDownload,
                         onResume = { item ->
-                            downloadManagerController.resumeDownload(item, uiState.preferences.wifiOnlyDownloads)
+                            downloadManagerController.resumeDownload(
+                                item = item,
+                                wifiOnly = uiState.preferences.wifiOnlyDownloads,
+                                threadCount = uiState.preferences.maxConcurrentDownloads,
+                            )
                         },
                         onCancel = downloadManagerController::cancelDownload,
                         onDelete = downloadManagerController::deleteDownload,

@@ -1,5 +1,9 @@
 package com.workkit.workbench.feature.downloads
 
+import android.provider.OpenableColumns
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -14,11 +18,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material3.AlertDialog
@@ -47,6 +54,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -63,17 +72,45 @@ fun DownloadManagerScreen(
     onToggleWifiOnly: (Boolean) -> Unit,
     onEnqueueUrl: (String, String?) -> Unit,
     onInspectMagnet: (String) -> Unit,
+    onInspectTorrentFile: (ByteArray, String) -> ParsedTorrentFile? = { _, _ -> null },
     onPause: (String) -> Unit,
     onResume: (DownloadItem) -> Unit,
     onCancel: (String) -> Unit,
     onDelete: (String) -> Unit,
     onBack: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val threadCount = DownloadSegmentPlanner.clampThreads(maxConcurrentDownloads)
     var category by remember { mutableStateOf("ALL") }
     var showAddDialog by remember { mutableStateOf(false) }
     var urlInput by remember { mutableStateOf("") }
     var nameInput by remember { mutableStateOf("") }
     var addError by remember { mutableStateOf<String?>(null) }
+    var inspectedTorrent by remember { mutableStateOf<ParsedTorrentFile?>(null) }
+
+    val torrentPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        runCatching {
+            val displayName = context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (idx >= 0 && cursor.moveToFirst()) cursor.getString(idx) else null
+            } ?: "torrent"
+            val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                ?: error("Tidak dapat membaca berkas")
+            val parsed = onInspectTorrentFile(bytes, displayName)
+                ?: TorrentParser.parseTorrentBytes(bytes, displayName)
+            if (parsed != null) {
+                inspectedTorrent = parsed
+                category = "TORRENT"
+            } else {
+                Toast.makeText(context, "Berkas .torrent tidak valid atau rusak", Toast.LENGTH_SHORT).show()
+            }
+        }.onFailure { err ->
+            Toast.makeText(context, "Gagal membaca .torrent: ${err.message}", Toast.LENGTH_SHORT).show()
+        }
+    }
 
     val transferSamples = remember { mutableStateMapOf<String, TransferSample>() }
 
@@ -147,6 +184,11 @@ fun DownloadManagerScreen(
                             Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Kembali")
                         }
                     },
+                    actions = {
+                        IconButton(onClick = { torrentPicker.launch(arrayOf("application/x-bittorrent", "*/*")) }) {
+                            Icon(Icons.Outlined.FolderOpen, contentDescription = "Buka berkas .torrent")
+                        }
+                    },
                 )
                 HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
             }
@@ -178,8 +220,9 @@ fun DownloadManagerScreen(
                                 .padding(horizontal = 14.dp, vertical = 12.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
-                            MetricItem("Aktif", "$activeCount / $maxConcurrentDownloads")
+                            MetricItem("Aktif", "$activeCount / $threadCount")
                             MetricItem("Selesai", completedCount.toString())
+                            MetricItem("Koneksi", "$threadCount segmen")
                             MetricItem("Kecepatan", DownloadFormatters.formatSpeed(totalSpeedBps))
                         }
                     }
@@ -304,6 +347,101 @@ fun DownloadManagerScreen(
                     showAddDialog = false
                     addError = null
                 }) { Text("Batal") }
+            },
+        )
+    }
+
+    val torrentDetails = inspectedTorrent
+    if (torrentDetails != null) {
+        AlertDialog(
+            onDismissRequest = { inspectedTorrent = null },
+            title = { Text("Metadata .torrent") },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = torrentDetails.name,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = "InfoHash (SHA-1): ${torrentDetails.infoHash}",
+                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = "Total: ${DownloadFormatters.formatBytes(torrentDetails.totalBytes)} · Piece: ${DownloadFormatters.formatBytes(torrentDetails.pieceLength)}",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    if (torrentDetails.files.isNotEmpty()) {
+                        HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                        Text(
+                            text = "Berkas (${torrentDetails.files.size})",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        torrentDetails.files.take(25).forEach { file ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = file.path,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Text(
+                                    text = DownloadFormatters.formatBytes(file.lengthBytes),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                    if (torrentDetails.trackers.isNotEmpty()) {
+                        HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                        Text(
+                            text = "Tracker (${torrentDetails.trackers.size})",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        torrentDetails.trackers.take(10).forEach { tr ->
+                            Text(
+                                text = tr,
+                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    if (torrentDetails.webSeeds.isNotEmpty()) {
+                        HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                        Text(
+                            text = "WebSeeds (${torrentDetails.webSeeds.size})",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        torrentDetails.webSeeds.take(6).forEach { ws ->
+                            Text(
+                                text = ws,
+                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { inspectedTorrent = null }) { Text("Tutup") }
             },
         )
     }

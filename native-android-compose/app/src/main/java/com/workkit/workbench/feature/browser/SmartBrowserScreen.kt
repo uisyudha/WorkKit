@@ -43,6 +43,7 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.DesktopWindows
+import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Home
@@ -52,6 +53,7 @@ import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.PictureInPictureAlt
+import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Settings
@@ -98,6 +100,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.workkit.workbench.core.designsystem.theme.WorkBenchColors
 import com.workkit.workbench.domain.model.BookmarkItem
 import com.workkit.workbench.domain.model.BrowserHistoryItem
+import com.workkit.workbench.domain.model.DohConfig
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoView
 import java.net.URI
@@ -136,7 +139,20 @@ fun SmartBrowserScreen(
     onToggleTheme: () -> Unit = {},
     onToggleSiteException: (String) -> Unit = {},
     onRefreshFilters: () -> Unit,
+    onClearCookies: () -> Unit = {},
+    onClearCaches: () -> Unit = {},
     onClearAllSiteData: () -> Unit = {},
+    dohConfig: DohConfig = DohConfig(),
+    dohTesting: Boolean = false,
+    dohTestOutcome: DohTestOutcome? = null,
+    onRunDohTest: () -> Unit = {},
+    onOpenNewTabWithUrl: (String, Boolean) -> Unit = { _, _ -> },
+    onOpenMiniPlayer: () -> Unit = {},
+    onToggleMiniPlayerPlayPause: () -> Unit = {},
+    onPrevMiniPlayer: () -> Unit = {},
+    onNextMiniPlayer: () -> Unit = {},
+    onDismissMiniPlayer: () -> Unit = {},
+    onDismissContextMenu: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
     onToggleBookmark: (String, String) -> Unit,
     onQueueMediaDownload: (String, String) -> Unit,
@@ -166,6 +182,7 @@ fun SmartBrowserScreen(
     var menuExpanded by remember { mutableStateOf(false) }
     var showTabsSwitcher by remember { mutableStateOf(false) }
     var showShieldDialog by remember { mutableStateOf(false) }
+    var showDiagnosticsDialog by remember { mutableStateOf(false) }
     var showMediaDialog by remember { mutableStateOf(false) }
     var showBookmarksDialog by remember { mutableStateOf(false) }
     var showHistoryDialog by remember { mutableStateOf(false) }
@@ -583,6 +600,22 @@ fun SmartBrowserScreen(
                                 },
                             )
                             ChromeMenuRow(
+                                icon = Icons.Outlined.Dns,
+                                label = "Diagnostik & Cookie",
+                                onClick = {
+                                    menuExpanded = false
+                                    showDiagnosticsDialog = true
+                                },
+                            )
+                            ChromeMenuRow(
+                                icon = Icons.Outlined.PlayCircle,
+                                label = "Mini Player Media",
+                                onClick = {
+                                    menuExpanded = false
+                                    onOpenMiniPlayer()
+                                },
+                            )
+                            ChromeMenuRow(
                                 icon = Icons.Outlined.PictureInPictureAlt,
                                 label = "Picture-in-Picture",
                                 onClick = {
@@ -702,6 +735,19 @@ fun SmartBrowserScreen(
                     Text("Buka Tab Baru")
                 }
             }
+        }
+
+        // Floating in-app YouTube / Media Mini Player bar (only when active)
+        if (tabsSnapshot.miniPlayer.isVisible) {
+            YouTubeMiniPlayerBar(
+                state = tabsSnapshot.miniPlayer,
+                onTogglePlayPause = onToggleMiniPlayerPlayPause,
+                onPrev = onPrevMiniPlayer,
+                onNext = onNextMiniPlayer,
+                onOpenTab = { url -> onOpenUrlFromSheet(url) },
+                onEnterPip = onEnterPip,
+                onDismiss = onDismissMiniPlayer,
+            )
         }
     }
 
@@ -954,6 +1000,49 @@ fun SmartBrowserScreen(
             dismissButton = {
                 TextButton(onClick = { showClearSiteDataDialog = false }) { Text("Batal") }
             },
+        )
+    }
+
+    // Long-press link/media context menu bottom sheet
+    val ctxItem = tabsSnapshot.contextMenuItem
+    if (ctxItem != null && ctxItem.primaryUrl != null) {
+        LinkContextMenuSheet(
+            item = ctxItem,
+            onOpenInNewTab = { url -> onOpenNewTabWithUrl(url, false) },
+            onOpenInPrivateTab = { url -> onOpenNewTabWithUrl(url, true) },
+            onDownloadUrl = { url, title -> onQueueMediaDownload(url, title ?: "download") },
+            onDismiss = onDismissContextMenu,
+        )
+    }
+
+    // Website Compatibility Diagnostics + Cookie Manager Dialog
+    if (showDiagnosticsDialog) {
+        val diagSummary = remember(
+            activeTab,
+            adShieldEnabled,
+            adBlockExceptions,
+            tabsSnapshot.domShieldInstalled,
+            tabsSnapshot.filterRuleCount,
+        ) {
+            DomShieldHelper.buildDiagnostics(
+                tab = activeTab,
+                adShieldEnabled = adShieldEnabled,
+                exceptions = adBlockExceptions,
+                domShieldInstalled = tabsSnapshot.domShieldInstalled,
+                filterRuleCount = tabsSnapshot.filterRuleCount,
+            )
+        }
+        BrowserDiagnosticsDialog(
+            summary = diagSummary,
+            dohConfig = dohConfig,
+            dohTesting = dohTesting,
+            dohTestOutcome = dohTestOutcome,
+            onRunDohTest = onRunDohTest,
+            onToggleSiteException = onToggleSiteException,
+            onClearCookies = onClearCookies,
+            onClearCaches = onClearCaches,
+            onClearAllSiteData = onClearAllSiteData,
+            onDismiss = { showDiagnosticsDialog = false },
         )
     }
 }

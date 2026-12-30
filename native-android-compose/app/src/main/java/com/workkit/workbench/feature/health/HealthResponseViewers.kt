@@ -17,13 +17,20 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.BookmarkAdd
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.LockOpen
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.WarningAmber
+import androidx.compose.material.icons.outlined.WrapText
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -309,6 +316,10 @@ fun HealthResponseViewer(
             }
         }
 
+        val exportFilename = remember(platform, response.method, response.statusCode) {
+            "${platform.lowercase()}_${response.method.lowercase()}_${response.statusCode}_${System.currentTimeMillis() / 1000}.json"
+        }
+
         when (mode) {
             ResponseViewMode.SUMMARY -> {
                 when {
@@ -318,17 +329,24 @@ fun HealthResponseViewer(
                     )
                     bpjsSummary != null -> BpjsSummaryView(bpjsSummary)
                     else -> CodeBlock(
-                        text = prettyText.take(16_000).ifBlank { "(body kosong)" },
+                        text = prettyText.take(24_000).ifBlank { "(body kosong)" },
+                        exportFilename = exportFilename,
+                        exportFullPayload = prettyText.ifBlank { response.body },
                     )
                 }
             }
             ResponseViewMode.PRETTY -> CodeBlock(
-                text = prettyText.take(16_000).ifBlank { "(body kosong)" },
+                text = prettyText.take(24_000).ifBlank { "(body kosong)" },
+                exportFilename = exportFilename,
+                exportFullPayload = prettyText.ifBlank { response.body },
             )
             ResponseViewMode.RAW -> CodeBlock(
                 text = (if (rawPrettyText.isNotBlank()) rawPrettyText else response.rawBody)
-                    .take(16_000)
-                    .ifBlank { response.body.take(16_000).ifBlank { "(body kosong)" } },
+                    .take(24_000)
+                    .ifBlank { response.body.take(24_000).ifBlank { "(body kosong)" } },
+                exportFilename = "raw_$exportFilename",
+                exportFullPayload = (if (rawPrettyText.isNotBlank()) rawPrettyText else response.rawBody)
+                    .ifBlank { response.body },
             )
         }
     }
@@ -556,19 +574,134 @@ private fun FieldList(fields: List<SummaryField>) {
 }
 
 @Composable
-private fun CodeBlock(text: String) {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainer)
-            .horizontalScroll(rememberScrollState())
-            .padding(12.dp),
-    ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-            color = MaterialTheme.colorScheme.onSurface,
+private fun CodeBlock(
+    text: String,
+    exportFilename: String = "response.json",
+    exportFullPayload: String = text,
+) {
+    val context = LocalContext.current
+    val isDark = WorkBenchColors.isDark
+    var searchVisible by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+    var wordWrap by remember { mutableStateOf(false) }
+
+    val searchResult = remember(text, searchQuery) {
+        JsonViewerHelper.filterMatchingLines(text, searchQuery)
+    }
+    val highlighted = remember(searchResult.displayText, isDark, searchQuery) {
+        JsonViewerHelper.highlightJson(
+            text = searchResult.displayText,
+            isDark = isDark,
+            highlightQuery = searchQuery,
         )
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        // Toolbar: Search, Word Wrap, Export .json, Share
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = if (searchQuery.isNotBlank()) {
+                    "${searchResult.matchCount} baris cocok / ${searchResult.totalLines}"
+                } else {
+                    "${searchResult.totalLines} baris"
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(
+                    onClick = {
+                        searchVisible = !searchVisible
+                        if (!searchVisible) searchQuery = ""
+                    },
+                    modifier = Modifier.size(34.dp),
+                ) {
+                    Icon(
+                        imageVector = if (searchVisible) Icons.Outlined.Close else Icons.Outlined.Search,
+                        contentDescription = "Cari dalam JSON",
+                        tint = if (searchVisible) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                IconButton(
+                    onClick = { wordWrap = !wordWrap },
+                    modifier = Modifier.size(34.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.WrapText,
+                        contentDescription = "Word wrap",
+                        tint = if (wordWrap) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                IconButton(
+                    enabled = exportFullPayload.isNotBlank(),
+                    onClick = {
+                        JsonViewerHelper.exportJsonToDownloads(context, exportFilename, exportFullPayload)
+                            .onSuccess { path ->
+                                Toast.makeText(context, "Disimpan ke $path", Toast.LENGTH_SHORT).show()
+                            }
+                            .onFailure { err ->
+                                Toast.makeText(context, "Gagal ekspor: ${err.message}", Toast.LENGTH_SHORT).show()
+                            }
+                    },
+                    modifier = Modifier.size(34.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Download,
+                        contentDescription = "Ekspor .json",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                IconButton(
+                    enabled = exportFullPayload.isNotBlank(),
+                    onClick = {
+                        JsonViewerHelper.shareJsonFile(context, exportFilename, exportFullPayload)
+                            .onFailure { err ->
+                                Toast.makeText(context, "Gagal berbagi: ${err.message}", Toast.LENGTH_SHORT).show()
+                            }
+                    },
+                    modifier = Modifier.size(34.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Share,
+                        contentDescription = "Bagikan JSON",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        }
+
+        if (searchVisible) {
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                placeholder = { Text("Cari kunci atau nilai di JSON...") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainer)
+                .then(if (wordWrap) Modifier else Modifier.horizontalScroll(rememberScrollState()))
+                .padding(12.dp),
+        ) {
+            Text(
+                text = highlighted,
+                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                color = MaterialTheme.colorScheme.onSurface,
+                softWrap = wordWrap,
+            )
+        }
     }
 }
