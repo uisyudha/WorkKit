@@ -1,702 +1,2345 @@
 {
-  "modules": 8,
-  "count": 87,
+  "modules": [
+    {
+      "id": "peserta",
+      "name": "Peserta",
+      "shortDesc": "Cek kepesertaan JKN berdasarkan No. Kartu BPJS atau NIK",
+      "icon": "badge",
+      "endpointCount": 2
+    },
+    {
+      "id": "sep",
+      "name": "SEP",
+      "shortDesc": "Pembuatan, update, hapus SEP v1.1/v2.0, approval, pulang, INA-CBG, fingerprint",
+      "icon": "receipt_long",
+      "endpointCount": 23
+    },
+    {
+      "id": "rujukan",
+      "name": "Rujukan",
+      "shortDesc": "Cari rujukan PCare/RS, insert/update/delete v1 & 2.0, khusus, keluar RS",
+      "icon": "swap_horiz",
+      "endpointCount": 19
+    },
+    {
+      "id": "rencana-kontrol",
+      "name": "Rencana Kontrol / SPRI",
+      "shortDesc": "Surat Kontrol v1/v2 (dengan formPRB), SPRI, poli spesialistik, jadwal dokter",
+      "icon": "event_repeat",
+      "endpointCount": 13
+    },
+    {
+      "id": "monitoring",
+      "name": "Monitoring",
+      "shortDesc": "Data kunjungan SEP, status klaim, histori pelayanan, & Jasa Raharja",
+      "icon": "monitoring",
+      "endpointCount": 4
+    },
+    {
+      "id": "lpk",
+      "name": "LPK",
+      "shortDesc": "Lembar Pengajuan Klaim (Insert, Update, Delete, Pencarian by Tgl Masuk)",
+      "icon": "assignment",
+      "endpointCount": 4
+    },
+    {
+      "id": "prb",
+      "name": "PRB",
+      "shortDesc": "Pembuatan Rujuk Balik (SRB), pencarian, & rekap potensi klaim PRB",
+      "icon": "medication",
+      "endpointCount": 6
+    },
+    {
+      "id": "referensi",
+      "name": "Referensi",
+      "shortDesc": "Master ICD-10, Poli, Faskes, Dokter DPJP, Wilayah, PRB, & referensi LPK",
+      "icon": "menu_book",
+      "endpointCount": 16
+    }
+  ],
   "endpoints": [
     {
       "id": "peserta-nokartu",
+      "moduleId": "peserta",
       "group": "Peserta",
       "method": "GET",
       "title": "Pencarian Peserta by No. Kartu BPJS",
       "pathTemplate": "/Peserta/nokartu/{noKartu}/tglSEP/{tglSEP}",
-      "contentType": "application/json; charset=utf-8"
+      "description": "Mengambil profil kepesertaan JKN aktif, hak kelas, faskes tingkat 1, dan umur berdasarkan 13 digit No. Kartu BPJS.",
+      "contentType": "application/json; charset=utf-8",
+      "params": [
+        {
+          "key": "noKartu",
+          "label": "No. Kartu BPJS (13 digit)",
+          "placeholder": "00011336526592",
+          "defaultValue": "0001482910421",
+          "required": true,
+          "kind": "text",
+          "options": []
+        },
+        {
+          "key": "tglSEP",
+          "label": "Tanggal Pelayanan / SEP (yyyy-MM-dd)",
+          "placeholder": "2026-12-15",
+          "defaultValue": "2026-12-15",
+          "required": true,
+          "kind": "date",
+          "options": []
+        }
+      ],
+      "bodyTemplate": "",
+      "bodyNotes": ""
     },
     {
       "id": "peserta-nik",
+      "moduleId": "peserta",
       "group": "Peserta",
       "method": "GET",
       "title": "Pencarian Peserta by NIK",
       "pathTemplate": "/Peserta/nik/{nik}/tglSEP/{tglSEP}",
-      "contentType": "application/json; charset=utf-8"
+      "description": "Mengambil profil kepesertaan JKN berdasarkan 16 digit NIK Kependudukan.",
+      "contentType": "application/json; charset=utf-8",
+      "params": [
+        {
+          "key": "nik",
+          "label": "NIK Kependudukan (16 digit)",
+          "placeholder": "3201012405900001",
+          "defaultValue": "3201012405900001",
+          "required": true,
+          "kind": "text",
+          "options": []
+        },
+        {
+          "key": "tglSEP",
+          "label": "Tanggal Pelayanan / SEP (yyyy-MM-dd)",
+          "placeholder": "2026-12-15",
+          "defaultValue": "2026-12-15",
+          "required": true,
+          "kind": "date",
+          "options": []
+        }
+      ],
+      "bodyTemplate": "",
+      "bodyNotes": ""
     },
     {
       "id": "sep-v1-insert",
+      "moduleId": "sep",
       "group": "SEP",
       "method": "POST",
       "title": "Insert SEP v1.1",
       "pathTemplate": "/SEP/1.1/insert",
-      "contentType": "Application/x-www-form-urlencoded"
+      "description": "Pembuatan Surat Eligibilitas Peserta (SEP) versi 1.1.",
+      "contentType": "Application/x-www-form-urlencoded",
+      "params": [],
+      "bodyTemplate": "{\n  \"request\": {\n    \"t_sep\": {\n      \"noKartu\": \"0001112230666\",\n      \"tglSep\": \"2026-12-15\",\n      \"ppkPelayanan\": \"0301R001\",\n      \"jnsPelayanan\": \"2\",\n      \"klsRawat\": \"3\",\n      \"noMR\": \"123456\",\n      \"rujukan\": {\n        \"asalRujukan\": \"1\",\n        \"tglRujukan\": \"2026-12-15\",\n        \"noRujukan\": \"1234567\",\n        \"ppkRujukan\": \"00010001\"\n      },\n      \"catatan\": \"test\",\n      \"diagAwal\": \"A00.1\",\n      \"poli\": {\n        \"tujuan\": \"INT\",\n        \"eksekutif\": \"0\"\n      },\n      \"cob\": {\n        \"cob\": \"0\"\n      },\n      \"katarak\": {\n        \"katarak\": \"0\"\n      },\n      \"jaminan\": {\n        \"lakaLantas\": \"0\",\n        \"penjamin\": {\n          \"penjamin\": \"1\",\n          \"tglKejadian\": \"\",\n          \"keterangan\": \"\",\n          \"suplesi\": {\n            \"suplesi\": \"0\",\n            \"noSepSuplesi\": \"\",\n            \"lokasiLaka\": {\n              \"kdPropinsi\": \"\",\n              \"kdKabupaten\": \"\",\n              \"kdKecamatan\": \"\"\n            }\n          }\n        }\n      },\n      \"skdp\": {\n        \"noSurat\": \"000002\",\n        \"kodeDPJP\": \"31661\"\n      },\n      \"noTelp\": \"081919999\",\n      \"user\": \"Coba Ws\"\n    }\n  }\n}",
+      "bodyNotes": "lakaLantas: 0 Tidak / 1 Ya. jnsPelayanan: 1 Rawat Inap / 2 Rawat Jalan."
     },
     {
       "id": "sep-v1-update",
+      "moduleId": "sep",
       "group": "SEP",
       "method": "PUT",
       "title": "Update SEP v1.1",
       "pathTemplate": "/SEP/1.1/Update",
-      "contentType": "Application/x-www-form-urlencoded"
+      "description": "Pembaruan data SEP versi 1.1.",
+      "contentType": "Application/x-www-form-urlencoded",
+      "params": [],
+      "bodyTemplate": "{\n  \"request\": {\n    \"t_sep\": {\n      \"noSep\": \"0301R0011117V000008\",\n      \"klsRawat\": \"1\",\n      \"noMR\": \"123456\",\n      \"rujukan\": {\n        \"asalRujukan\": \"1\",\n        \"tglRujukan\": \"2026-12-15\",\n        \"noRujukan\": \"1234567\",\n        \"ppkRujukan\": \"00010001\"\n      },\n      \"catatan\": \"test\",\n      \"diagAwal\": \"B00.1\",\n      \"poli\": {\n        \"eksekutif\": \"0\"\n      },\n      \"cob\": {\n        \"cob\": \"0\"\n      },\n      \"katarak\": {\n        \"katarak\": \"0\"\n      },\n      \"skdp\": {\n        \"noSurat\": \"12313123\",\n        \"kodeDPJP\": \"39508\"\n      },\n      \"jaminan\": {\n        \"lakaLantas\": \"0\",\n        \"penjamin\": {\n          \"penjamin\": \"1\",\n          \"tglKejadian\": \"\",\n          \"keterangan\": \"\",\n          \"suplesi\": {\n            \"suplesi\": \"0\",\n            \"noSepSuplesi\": \"\",\n            \"lokasiLaka\": {\n              \"kdPropinsi\": \"\",\n              \"kdKabupaten\": \"\",\n              \"kdKecamatan\": \"\"\n            }\n          }\n        }\n      },\n      \"noTelp\": \"081919999\",\n      \"user\": \"Coba Ws\"\n    }\n  }\n}",
+      "bodyNotes": ""
     },
     {
       "id": "sep-v1-delete",
+      "moduleId": "sep",
       "group": "SEP",
       "method": "DELETE",
       "title": "Hapus SEP",
       "pathTemplate": "/SEP/Delete",
-      "contentType": "Application/x-www-form-urlencoded"
+      "description": "Menghapus SEP versi 1.1 berdasarkan Nomor SEP.",
+      "contentType": "Application/x-www-form-urlencoded",
+      "params": [],
+      "bodyTemplate": "{\n  \"request\": {\n    \"t_sep\": {\n      \"noSep\": \"0301R0011017V000007\",\n      \"user\": \"Coba Ws\"\n    }\n  }\n}",
+      "bodyNotes": ""
     },
     {
       "id": "sep-cari",
+      "moduleId": "sep",
       "group": "SEP",
       "method": "GET",
       "title": "Cari SEP",
       "pathTemplate": "/SEP/{noSep}",
-      "contentType": "application/json; charset=utf-8"
+      "description": "Melihat data detail SEP peserta berdasarkan Nomor SEP (19 digit).",
+      "contentType": "application/json; charset=utf-8",
+      "params": [
+        {
+          "key": "noSep",
+          "label": "No. SEP (19 digit)",
+          "placeholder": "0301R0111125V000011",
+          "defaultValue": "0301R0111125V000011",
+          "required": true,
+          "kind": "text",
+          "options": []
+        }
+      ],
+      "bodyTemplate": "",
+      "bodyNotes": ""
     },
     {
       "id": "sep-last-rujukan",
+      "moduleId": "sep",
       "group": "SEP",
       "method": "GET",
       "title": "Cari SEP Terakhir by No. Rujukan",
       "pathTemplate": "/Rujukan/lastsep/norujukan/{noRujukan}",
-      "contentType": "application/json; charset=utf-8"
+      "description": "Melihat data detail SEP terakhir peserta berdasarkan Nomor Rujukan.",
+      "contentType": "application/json; charset=utf-8",
+      "params": [
+        {
+          "key": "noRujukan",
+          "label": "No. Rujukan (19 digit)",
+          "placeholder": "0050B1070223P000004",
+          "defaultValue": "0050B1070223P000004",
+          "required": true,
+          "kind": "text",
+          "options": []
+        }
+      ],
+      "bodyTemplate": "",
+      "bodyNotes": ""
     },
     {
       "id": "sep-v2-insert",
+      "moduleId": "sep",
       "group": "SEP",
       "method": "POST",
       "title": "Insert SEP 2.0",
       "pathTemplate": "/SEP/2.0/insert",
-      "contentType": "Application/x-www-form-urlencoded"
+      "description": "Pembuatan SEP versi 2.0 dengan objek klsRawat, tujuanKunj, flagProcedure, kdPenunjang, assesmentPel, dan dpjpLayan.",
+      "contentType": "Application/x-www-form-urlencoded",
+      "params": [],
+      "bodyTemplate": "{\n  \"request\": {\n    \"t_sep\": {\n      \"noKartu\": \"0001105689835\",\n      \"tglSep\": \"2026-12-15\",\n      \"ppkPelayanan\": \"0301R011\",\n      \"jnsPelayanan\": \"2\",\n      \"klsRawat\": {\n        \"klsRawatHak\": \"2\",\n        \"klsRawatNaik\": \"\",\n        \"pembiayaan\": \"\",\n        \"penanggungJawab\": \"\"\n      },\n      \"noMR\": \"MR9835\",\n      \"rujukan\": {\n        \"asalRujukan\": \"1\",\n        \"tglRujukan\": \"2026-12-15\",\n        \"noRujukan\": \"RJKMR9835001\",\n        \"ppkRujukan\": \"03010001\"\n      },\n      \"catatan\": \"testinsert SEP 2.0\",\n      \"diagAwal\": \"E10\",\n      \"poli\": {\n        \"tujuan\": \"INT\",\n        \"eksekutif\": \"0\"\n      },\n      \"cob\": {\n        \"cob\": \"0\"\n      },\n      \"katarak\": {\n        \"katarak\": \"0\"\n      },\n      \"jaminan\": {\n        \"lakaLantas\": \"0\",\n        \"noLP\": \"\",\n        \"penjamin\": {\n          \"tglKejadian\": \"\",\n          \"keterangan\": \"\",\n          \"suplesi\": {\n            \"suplesi\": \"0\",\n            \"noSepSuplesi\": \"\",\n            \"lokasiLaka\": {\n              \"kdPropinsi\": \"\",\n              \"kdKabupaten\": \"\",\n              \"kdKecamatan\": \"\"\n            }\n          }\n        }\n      },\n      \"tujuanKunj\": \"0\",\n      \"flagProcedure\": \"\",\n      \"kdPenunjang\": \"\",\n      \"assesmentPel\": \"\",\n      \"skdp\": {\n        \"noSurat\": \"0301R0110721K000021\",\n        \"kodeDPJP\": \"31574\"\n      },\n      \"dpjpLayan\": \"31574\",\n      \"noTelp\": \"081111111101\",\n      \"user\": \"Coba Ws\"\n    }\n  }\n}",
+      "bodyNotes": "tujuanKunj: 0 Normal, 1 Prosedur, 2 Konsul Dokter. Kosongkan dpjpLayan jika jnsPelayanan=1 (Ranap)."
     },
     {
       "id": "sep-v2-update",
+      "moduleId": "sep",
       "group": "SEP",
       "method": "PUT",
       "title": "Update SEP 2.0",
       "pathTemplate": "/SEP/2.0/update",
-      "contentType": "Application/x-www-form-urlencoded"
+      "description": "Pembaruan data SEP versi 2.0.",
+      "contentType": "Application/x-www-form-urlencoded",
+      "params": [],
+      "bodyTemplate": "{\n  \"request\": {\n    \"t_sep\": {\n      \"noSep\": \"0301R0110521V000037\",\n      \"klsRawat\": {\n        \"klsRawatHak\": \"3\",\n        \"klsRawatNaik\": \"\",\n        \"pembiayaan\": \"\",\n        \"penanggungJawab\": \"\"\n      },\n      \"noMR\": \"00469120\",\n      \"catatan\": \"\",\n      \"diagAwal\": \"E10\",\n      \"poli\": {\n        \"tujuan\": \"IGD\",\n        \"eksekutif\": \"0\"\n      },\n      \"cob\": {\n        \"cob\": \"0\"\n      },\n      \"katarak\": {\n        \"katarak\": \"0\"\n      },\n      \"jaminan\": {\n        \"lakaLantas\": \"0\",\n        \"penjamin\": {\n          \"tglKejadian\": \"\",\n          \"keterangan\": \"\",\n          \"suplesi\": {\n            \"suplesi\": \"0\",\n            \"noSepSuplesi\": \"\",\n            \"lokasiLaka\": {\n              \"kdPropinsi\": \"\",\n              \"kdKabupaten\": \"\",\n              \"kdKecamatan\": \"\"\n            }\n          }\n        }\n      },\n      \"dpjpLayan\": \"46\",\n      \"noTelp\": \"08522038363\",\n      \"user\": \"Cobaws\"\n    }\n  }\n}",
+      "bodyNotes": ""
     },
     {
       "id": "sep-v2-delete",
+      "moduleId": "sep",
       "group": "SEP",
       "method": "DELETE",
       "title": "Delete SEP 2.0",
       "pathTemplate": "/SEP/2.0/delete",
-      "contentType": "Application/x-www-form-urlencoded"
+      "description": "Menghapus data SEP versi 2.0.",
+      "contentType": "Application/x-www-form-urlencoded",
+      "params": [],
+      "bodyTemplate": "{\n  \"request\": {\n    \"t_sep\": {\n      \"noSep\": \"0301R0011017V000007\",\n      \"user\": \"Coba Ws\"\n    }\n  }\n}",
+      "bodyNotes": ""
     },
     {
       "id": "sep-suplesi-jr",
+      "moduleId": "sep",
       "group": "SEP",
       "method": "GET",
       "title": "Potensi Suplesi Jasa Raharja",
       "pathTemplate": "/sep/JasaRaharja/Suplesi/{noKartu}/tglPelayanan/{tglPelayanan}",
-      "contentType": "application/json; charset=utf-8"
+      "description": "Pencarian data potensi SEP sebagai Suplesi Jasa Raharja.",
+      "contentType": "application/json; charset=utf-8",
+      "params": [
+        {
+          "key": "noKartu",
+          "label": "No. Kartu Peserta",
+          "placeholder": "0001482910421",
+          "defaultValue": "0001482910421",
+          "required": true,
+          "kind": "text",
+          "options": []
+        },
+        {
+          "key": "tglPelayanan",
+          "label": "Tgl. Pelayanan / SEP (yyyy-MM-dd)",
+          "placeholder": "2026-12-15",
+          "defaultValue": "2026-12-15",
+          "required": true,
+          "kind": "date",
+          "options": []
+        }
+      ],
+      "bodyTemplate": "",
+      "bodyNotes": ""
     },
     {
       "id": "sep-kll-induk",
+      "moduleId": "sep",
       "group": "SEP",
       "method": "GET",
       "title": "Data Induk Kecelakaan",
       "pathTemplate": "/sep/KllInduk/List/{noKartu}",
-      "contentType": "application/json; charset=utf-8"
+      "description": "Pencarian data SEP Induk Kecelakaan Lalu Lintas berdasarkan No. Kartu.",
+      "contentType": "application/json; charset=utf-8",
+      "params": [
+        {
+          "key": "noKartu",
+          "label": "No. Kartu Peserta",
+          "placeholder": "0001482910421",
+          "defaultValue": "0001482910421",
+          "required": true,
+          "kind": "text",
+          "options": []
+        }
+      ],
+      "bodyTemplate": "",
+      "bodyNotes": ""
     },
     {
       "id": "sep-pengajuan",
+      "moduleId": "sep",
       "group": "SEP",
       "method": "POST",
       "title": "Pengajuan SEP (Backdate / Finger Print)",
       "pathTemplate": "/Sep/pengajuanSEP",
-      "contentType": "Application/x-www-form-urlencoded"
+      "description": "Mengajukan persetujuan SEP backdate (1) atau bypass finger print (2).",
+      "contentType": "Application/x-www-form-urlencoded",
+      "params": [],
+      "bodyTemplate": "{\n  \"request\": {\n    \"t_sep\": {\n      \"noKartu\": \"0001300759569\",\n      \"tglSep\": \"2026-12-15\",\n      \"jnsPelayanan\": \"1\",\n      \"jnsPengajuan\": \"2\",\n      \"keterangan\": \"Hari libur\",\n      \"user\": \"Coba Ws\"\n    }\n  }\n}",
+      "bodyNotes": "jnsPelayanan: 1 Rawat Inap, 2 Rawat Jalan. jnsPengajuan: 1 Backdate, 2 Finger Print."
     },
     {
       "id": "sep-approval",
+      "moduleId": "sep",
       "group": "SEP",
       "method": "POST",
       "title": "Approval Pengajuan SEP",
       "pathTemplate": "/Sep/aprovalSEP",
-      "contentType": "Application/x-www-form-urlencoded"
+      "description": "Menyetujui pengajuan SEP backdate / finger print.",
+      "contentType": "Application/x-www-form-urlencoded",
+      "params": [],
+      "bodyTemplate": "{\n  \"request\": {\n    \"t_sep\": {\n      \"noKartu\": \"0003814312013\",\n      \"tglSep\": \"2026-12-15\",\n      \"jnsPelayanan\": \"1\",\n      \"jnsPengajuan\": \"1\",\n      \"keterangan\": \"Hari libur\",\n      \"user\": \"Coba Ws\"\n    }\n  }\n}",
+      "bodyNotes": "jnsPengajuan: 1 Backdate (default jika dihilangkan), 2 Finger Print."
     },
     {
       "id": "sep-persetujuan-list",
+      "moduleId": "sep",
       "group": "SEP",
       "method": "GET",
       "title": "List Data Persetujuan SEP",
       "pathTemplate": "/Sep/persetujuanSEP/list/bulan/{bulan}/tahun/{tahun}",
-      "contentType": "application/json; charset=utf-8"
+      "description": "Mengambil daftar pengajuan dan approval SEP per bulan & tahun.",
+      "contentType": "application/json; charset=utf-8",
+      "params": [
+        {
+          "key": "bulan",
+          "label": "Bulan (1-12)",
+          "placeholder": "",
+          "defaultValue": "12",
+          "required": true,
+          "kind": "select",
+          "options": [
+            {
+              "value": "01",
+              "label": "01 — Januari"
+            },
+            {
+              "value": "02",
+              "label": "02 — Februari"
+            },
+            {
+              "value": "03",
+              "label": "03 — Maret"
+            },
+            {
+              "value": "04",
+              "label": "04 — April"
+            },
+            {
+              "value": "05",
+              "label": "05 — Mei"
+            },
+            {
+              "value": "06",
+              "label": "06 — Juni"
+            },
+            {
+              "value": "07",
+              "label": "07 — Juli"
+            },
+            {
+              "value": "08",
+              "label": "08 — Agustus"
+            },
+            {
+              "value": "09",
+              "label": "09 — September"
+            },
+            {
+              "value": "10",
+              "label": "10 — Oktober"
+            },
+            {
+              "value": "11",
+              "label": "11 — November"
+            },
+            {
+              "value": "12",
+              "label": "12 — Desember"
+            }
+          ]
+        },
+        {
+          "key": "tahun",
+          "label": "Tahun (4 digit)",
+          "placeholder": "2026",
+          "defaultValue": "2026",
+          "required": true,
+          "kind": "text",
+          "options": []
+        }
+      ],
+      "bodyTemplate": "",
+      "bodyNotes": ""
     },
     {
       "id": "sep-updtglplg-v1",
+      "moduleId": "sep",
       "group": "SEP",
       "method": "PUT",
       "title": "Update Tanggal Pulang v1",
       "pathTemplate": "/Sep/updtglplg",
-      "contentType": "Application/x-www-form-urlencoded"
+      "description": "Memperbarui tanggal pulang pasien Rawat Inap (v1).",
+      "contentType": "Application/x-www-form-urlencoded",
+      "params": [],
+      "bodyTemplate": "{\n  \"request\": {\n    \"t_sep\": {\n      \"noSep\": \"0301R00105160000569\",\n      \"tglPlg\": \"2026-12-15 09:00:00\",\n      \"ppkPelayanan\": \"0301R001\"\n    }\n  }\n}",
+      "bodyNotes": ""
     },
     {
       "id": "sep-updtglplg-v2",
+      "moduleId": "sep",
       "group": "SEP",
       "method": "PUT",
       "title": "Update Tanggal Pulang 2.0",
       "pathTemplate": "/SEP/2.0/updtglplg",
-      "contentType": "Application/x-www-form-urlencoded"
+      "description": "Memperbarui tanggal dan status pulang SEP versi 2.0.",
+      "contentType": "Application/x-www-form-urlencoded",
+      "params": [],
+      "bodyTemplate": "{\n  \"request\": {\n    \"t_sep\": {\n      \"noSep\": \"0301R0110121V000829\",\n      \"statusPulang\": \"1\",\n      \"noSuratMeninggal\": \"\",\n      \"tglMeninggal\": \"\",\n      \"tglPulang\": \"2026-12-15\",\n      \"noLPManual\": \"\",\n      \"user\": \"Coba Ws\"\n    }\n  }\n}",
+      "bodyNotes": "statusPulang: 1 Atas Persetujuan Dokter, 3 APS, 4 Meninggal, 5 Lain-lain."
     },
     {
       "id": "sep-updtglplg-list",
+      "moduleId": "sep",
       "group": "SEP",
       "method": "GET",
       "title": "List Data Update Tanggal Pulang",
       "pathTemplate": "/Sep/updtglplg/list/bulan/{bulan}/tahun/{tahun}/{filter}",
-      "contentType": "application/json; charset=utf-8"
+      "description": "Daftar SEP update tanggal pulang. Kosongkan Filter untuk semua data bulan & tahun.",
+      "contentType": "application/json; charset=utf-8",
+      "params": [
+        {
+          "key": "bulan",
+          "label": "Bulan (1-12)",
+          "placeholder": "",
+          "defaultValue": "12",
+          "required": true,
+          "kind": "select",
+          "options": [
+            {
+              "value": "01",
+              "label": "01 — Januari"
+            },
+            {
+              "value": "02",
+              "label": "02 — Februari"
+            },
+            {
+              "value": "03",
+              "label": "03 — Maret"
+            },
+            {
+              "value": "04",
+              "label": "04 — April"
+            },
+            {
+              "value": "05",
+              "label": "05 — Mei"
+            },
+            {
+              "value": "06",
+              "label": "06 — Juni"
+            },
+            {
+              "value": "07",
+              "label": "07 — Juli"
+            },
+            {
+              "value": "08",
+              "label": "08 — Agustus"
+            },
+            {
+              "value": "09",
+              "label": "09 — September"
+            },
+            {
+              "value": "10",
+              "label": "10 — Oktober"
+            },
+            {
+              "value": "11",
+              "label": "11 — November"
+            },
+            {
+              "value": "12",
+              "label": "12 — Desember"
+            }
+          ]
+        },
+        {
+          "key": "tahun",
+          "label": "Tahun (4 digit)",
+          "placeholder": "2026",
+          "defaultValue": "2026",
+          "required": true,
+          "kind": "text",
+          "options": []
+        },
+        {
+          "key": "filter",
+          "label": "Filter (Opsional: No. SEP / kosongkan)",
+          "placeholder": "Kosongkan untuk semua data",
+          "defaultValue": "",
+          "required": false,
+          "kind": "text",
+          "options": []
+        }
+      ],
+      "bodyTemplate": "",
+      "bodyNotes": ""
     },
     {
       "id": "sep-inacbg",
+      "moduleId": "sep",
       "group": "SEP",
       "method": "GET",
       "title": "Integrasi SEP dengan INA-CBG",
       "pathTemplate": "/sep/cbg/{noSep}",
-      "contentType": "application/json; charset=utf-8"
+      "description": "Pencarian No. SEP untuk integrasi Aplikasi INA-CBG 4.1.",
+      "contentType": "application/json; charset=utf-8",
+      "params": [
+        {
+          "key": "noSep",
+          "label": "No. SEP",
+          "placeholder": "0301R0111125V000011",
+          "defaultValue": "0301R0111125V000011",
+          "required": true,
+          "kind": "text",
+          "options": []
+        }
+      ],
+      "bodyTemplate": "",
+      "bodyNotes": ""
     },
     {
       "id": "sep-internal-list",
+      "moduleId": "sep",
       "group": "SEP",
       "method": "GET",
       "title": "Data SEP Internal",
       "pathTemplate": "/SEP/Internal/{noSep}",
-      "contentType": "application/json; charset=utf-8"
+      "description": "Melihat daftar rujukan internal / konsul antar poli pada satu SEP.",
+      "contentType": "application/json; charset=utf-8",
+      "params": [
+        {
+          "key": "noSep",
+          "label": "No. SEP (19 digit)",
+          "placeholder": "0905R0031020V000397",
+          "defaultValue": "0905R0031020V000397",
+          "required": true,
+          "kind": "text",
+          "options": []
+        }
+      ],
+      "bodyTemplate": "",
+      "bodyNotes": ""
     },
     {
       "id": "sep-internal-delete",
+      "moduleId": "sep",
       "group": "SEP",
       "method": "DELETE",
       "title": "Hapus SEP Internal",
       "pathTemplate": "/SEP/Internal/delete",
-      "contentType": "Application/x-www-form-urlencoded"
+      "description": "Menghapus SEP Internal / rujukan internal poli.",
+      "contentType": "Application/x-www-form-urlencoded",
+      "params": [],
+      "bodyTemplate": "{\n  \"request\": {\n    \"t_sep\": {\n      \"noSep\": \"0301R0110421V000385\",\n      \"noSurat\": \"0301R0110421N000088\",\n      \"tglRujukanInternal\": \"2026-12-15\",\n      \"kdPoliTuj\": \"PAR\",\n      \"user\": \"Coba Ws\"\n    }\n  }\n}",
+      "bodyNotes": ""
     },
     {
       "id": "sep-fp-peserta",
+      "moduleId": "sep",
       "group": "SEP",
       "method": "GET",
       "title": "Get Finger Print Peserta",
       "pathTemplate": "/SEP/FingerPrint/Peserta/{noKartu}/TglPelayanan/{tglPelayanan}",
-      "contentType": "application/json; charset=utf-8"
+      "description": "Cek apakah peserta sudah melakukan validasi fingerprint pada tanggal pelayanan.",
+      "contentType": "application/json; charset=utf-8",
+      "params": [
+        {
+          "key": "noKartu",
+          "label": "No. Kartu Peserta",
+          "placeholder": "0001482910421",
+          "defaultValue": "0001482910421",
+          "required": true,
+          "kind": "text",
+          "options": []
+        },
+        {
+          "key": "tglPelayanan",
+          "label": "Tanggal Pelayanan (yyyy-MM-dd)",
+          "placeholder": "2026-12-15",
+          "defaultValue": "2026-12-15",
+          "required": true,
+          "kind": "date",
+          "options": []
+        }
+      ],
+      "bodyTemplate": "",
+      "bodyNotes": ""
     },
     {
       "id": "sep-fp-list",
+      "moduleId": "sep",
       "group": "SEP",
       "method": "GET",
       "title": "Get List Finger Print",
       "pathTemplate": "/SEP/FingerPrint/List/Peserta/TglPelayanan/{tglPelayanan}",
-      "contentType": "application/json; charset=utf-8"
+      "description": "Daftar peserta yang telah melakukan validasi fingerprint pada tanggal tertentu.",
+      "contentType": "application/json; charset=utf-8",
+      "params": [
+        {
+          "key": "tglPelayanan",
+          "label": "Tanggal Pelayanan (yyyy-MM-dd)",
+          "placeholder": "2026-12-15",
+          "defaultValue": "2026-12-15",
+          "required": true,
+          "kind": "date",
+          "options": []
+        }
+      ],
+      "bodyTemplate": "",
+      "bodyNotes": ""
     },
     {
       "id": "sep-fp-random-q",
+      "moduleId": "sep",
       "group": "SEP",
       "method": "GET",
       "title": "Get Random Question",
       "pathTemplate": "/SEP/FingerPrint/randomquestion/faskesterdaftar/nokapst/{noKartu}/tglsep/{tglSep}",
-      "contentType": "application/json; charset=utf-8"
+      "description": "Menampilkan pertanyaan acak (faskes terdaftar) untuk verifikasi peserta.",
+      "contentType": "application/json; charset=utf-8",
+      "params": [
+        {
+          "key": "noKartu",
+          "label": "No. Kartu Peserta",
+          "placeholder": "0002340532179",
+          "defaultValue": "0002340532179",
+          "required": true,
+          "kind": "text",
+          "options": []
+        },
+        {
+          "key": "tglSep",
+          "label": "Tanggal SEP (yyyy-MM-dd)",
+          "placeholder": "2026-12-15",
+          "defaultValue": "2026-12-15",
+          "required": true,
+          "kind": "date",
+          "options": []
+        }
+      ],
+      "bodyTemplate": "",
+      "bodyNotes": ""
     },
     {
       "id": "sep-fp-random-a",
+      "moduleId": "sep",
       "group": "SEP",
       "method": "POST",
       "title": "Post Random Answer",
       "pathTemplate": "/SEP/FingerPrint/randomanswer",
-      "contentType": "Application/x-www-form-urlencoded"
+      "description": "Mengirimkan jawaban pertanyaan acak untuk verifikasi fingerprint peserta.",
+      "contentType": "Application/x-www-form-urlencoded",
+      "params": [],
+      "bodyTemplate": "{\n  \"request\": {\n    \"t_sep\": {\n      \"noKartu\": \"0002340532179\",\n      \"tglSep\": \"2026-12-15\",\n      \"jenPel\": \"1\",\n      \"ppkPelSep\": \"0301R001\",\n      \"tglLahir\": \"\",\n      \"ppkPst\": \"09030300\",\n      \"user\": \"Coba Ws\"\n    }\n  }\n}",
+      "bodyNotes": ""
     },
     {
       "id": "ruj-pcare-nomor",
+      "moduleId": "rujukan",
       "group": "Rujukan",
       "method": "GET",
       "title": "Rujukan by No. Rujukan (PCare)",
       "pathTemplate": "/Rujukan/{noRujukan}",
-      "contentType": "application/json; charset=utf-8"
+      "description": "Pencarian rujukan FKTP (PCare) berdasarkan Nomor Rujukan.",
+      "contentType": "application/json; charset=utf-8",
+      "params": [
+        {
+          "key": "noRujukan",
+          "label": "No. Rujukan FKTP",
+          "placeholder": "030107010217Y001465",
+          "defaultValue": "030107010217Y001465",
+          "required": true,
+          "kind": "text",
+          "options": []
+        }
+      ],
+      "bodyTemplate": "",
+      "bodyNotes": ""
     },
     {
       "id": "ruj-rs-nomor",
+      "moduleId": "rujukan",
       "group": "Rujukan",
       "method": "GET",
       "title": "Rujukan by No. Rujukan (RS)",
       "pathTemplate": "/Rujukan/RS/{noRujukan}",
-      "contentType": "application/json; charset=utf-8"
+      "description": "Pencarian rujukan antar Rumah Sakit (FKRTL) berdasarkan Nomor Rujukan.",
+      "contentType": "application/json; charset=utf-8",
+      "params": [
+        {
+          "key": "noRujukan",
+          "label": "No. Rujukan RS",
+          "placeholder": "0304R0050217A000079",
+          "defaultValue": "0304R0050217A000079",
+          "required": true,
+          "kind": "text",
+          "options": []
+        }
+      ],
+      "bodyTemplate": "",
+      "bodyNotes": ""
     },
     {
       "id": "ruj-pcare-peserta",
+      "moduleId": "rujukan",
       "group": "Rujukan",
       "method": "GET",
       "title": "Rujukan by No. Kartu - 1 Record (PCare)",
       "pathTemplate": "/Rujukan/Peserta/{noKartu}",
-      "contentType": "application/json; charset=utf-8"
+      "description": "Pencarian rujukan PCare terbaru (1 record) berdasarkan No. Kartu.",
+      "contentType": "application/json; charset=utf-8",
+      "params": [
+        {
+          "key": "noKartu",
+          "label": "No. Kartu Peserta",
+          "placeholder": "0000416382632",
+          "defaultValue": "0000416382632",
+          "required": true,
+          "kind": "text",
+          "options": []
+        }
+      ],
+      "bodyTemplate": "",
+      "bodyNotes": ""
     },
     {
       "id": "ruj-rs-peserta",
+      "moduleId": "rujukan",
       "group": "Rujukan",
       "method": "GET",
       "title": "Rujukan by No. Kartu - 1 Record (RS)",
       "pathTemplate": "/Rujukan/RS/Peserta/{noKartu}",
-      "contentType": "application/json; charset=utf-8"
+      "description": "Pencarian rujukan RS terbaru (1 record) berdasarkan No. Kartu.",
+      "contentType": "application/json; charset=utf-8",
+      "params": [
+        {
+          "key": "noKartu",
+          "label": "No. Kartu Peserta",
+          "placeholder": "0105986780439",
+          "defaultValue": "0105986780439",
+          "required": true,
+          "kind": "text",
+          "options": []
+        }
+      ],
+      "bodyTemplate": "",
+      "bodyNotes": ""
     },
     {
       "id": "ruj-pcare-list",
+      "moduleId": "rujukan",
       "group": "Rujukan",
       "method": "GET",
       "title": "Rujukan by No. Kartu - Multi Record (PCare)",
       "pathTemplate": "/Rujukan/List/Peserta/{noKartu}",
-      "contentType": "application/json; charset=utf-8"
+      "description": "Daftar semua rujukan PCare (array multi-record) berdasarkan No. Kartu.",
+      "contentType": "application/json; charset=utf-8",
+      "params": [
+        {
+          "key": "noKartu",
+          "label": "No. Kartu Peserta",
+          "placeholder": "0000416382632",
+          "defaultValue": "0000416382632",
+          "required": true,
+          "kind": "text",
+          "options": []
+        }
+      ],
+      "bodyTemplate": "",
+      "bodyNotes": ""
     },
     {
       "id": "ruj-rs-list",
+      "moduleId": "rujukan",
       "group": "Rujukan",
       "method": "GET",
       "title": "Rujukan by No. Kartu - Multi Record (RS)",
       "pathTemplate": "/Rujukan/RS/List/Peserta/{noKartu}",
-      "contentType": "application/json; charset=utf-8"
+      "description": "Daftar semua rujukan RS (array multi-record) berdasarkan No. Kartu.",
+      "contentType": "application/json; charset=utf-8",
+      "params": [
+        {
+          "key": "noKartu",
+          "label": "No. Kartu Peserta",
+          "placeholder": "0105986780439",
+          "defaultValue": "0105986780439",
+          "required": true,
+          "kind": "text",
+          "options": []
+        }
+      ],
+      "bodyTemplate": "",
+      "bodyNotes": ""
     },
     {
       "id": "ruj-v1-insert",
+      "moduleId": "rujukan",
       "group": "Rujukan",
       "method": "POST",
       "title": "Insert Rujukan v1",
       "pathTemplate": "/Rujukan/insert",
-      "contentType": "Application/x-www-form-urlencoded"
+      "description": "Pembuatan rujukan keluar RS versi 1.",
+      "contentType": "Application/x-www-form-urlencoded",
+      "params": [],
+      "bodyTemplate": "{\n  \"request\": {\n    \"t_rujukan\": {\n      \"noSep\": \"0301R0011017V000014\",\n      \"tglRujukan\": \"2026-12-15\",\n      \"ppkDirujuk\": \"0301R002\",\n      \"jnsPelayanan\": \"1\",\n      \"catatan\": \"test\",\n      \"diagRujukan\": \"A00.1\",\n      \"tipeRujukan\": \"1\",\n      \"poliRujukan\": \"INT\",\n      \"user\": \"Coba Ws\"\n    }\n  }\n}",
+      "bodyNotes": "tipeRujukan: 0 Penuh, 1 Partial, 2 Rujuk Balik."
     },
     {
       "id": "ruj-v1-update",
+      "moduleId": "rujukan",
       "group": "Rujukan",
       "method": "PUT",
       "title": "Update Rujukan v1",
       "pathTemplate": "/Rujukan/update",
-      "contentType": "Application/x-www-form-urlencoded"
+      "description": "Memperbarui data rujukan keluar RS versi 1.",
+      "contentType": "Application/x-www-form-urlencoded",
+      "params": [],
+      "bodyTemplate": "{\n  \"request\": {\n    \"t_rujukan\": {\n      \"noRujukan\": \"0301R0011117B000014\",\n      \"ppkDirujuk\": \"0301R002\",\n      \"tipe\": \"0\",\n      \"jnsPelayanan\": \"1\",\n      \"catatan\": \"test update\",\n      \"diagRujukan\": \"A00.1\",\n      \"tipeRujukan\": \"1\",\n      \"poliRujukan\": \"INT\",\n      \"user\": \"Coba Ws\"\n    }\n  }\n}",
+      "bodyNotes": ""
     },
     {
       "id": "ruj-v1-delete",
+      "moduleId": "rujukan",
       "group": "Rujukan",
       "method": "DELETE",
       "title": "Delete Rujukan",
       "pathTemplate": "/Rujukan/delete",
-      "contentType": "Application/x-www-form-urlencoded"
+      "description": "Menghapus rujukan keluar RS.",
+      "contentType": "Application/x-www-form-urlencoded",
+      "params": [],
+      "bodyTemplate": "{\n  \"request\": {\n    \"t_rujukan\": {\n      \"noRujukan\": \"0301R0011117B000015\",\n      \"user\": \"Coba Ws\"\n    }\n  }\n}",
+      "bodyNotes": ""
     },
     {
       "id": "ruj-khusus-insert",
+      "moduleId": "rujukan",
       "group": "Rujukan",
       "method": "POST",
       "title": "Insert Rujukan Khusus",
       "pathTemplate": "/Rujukan/Khusus/insert",
-      "contentType": "Application/x-www-form-urlencoded"
+      "description": "Pembuatan rujukan khusus (hemodialisa / thalasemia / kemoterapi).",
+      "contentType": "Application/x-www-form-urlencoded",
+      "params": [],
+      "bodyTemplate": "{\n  \"noRujukan\": \"0301U0331019P003283\",\n  \"diagnosa\": [\n    {\n      \"kode\": \"P;N18\"\n    },\n    {\n      \"kode\": \"S;N18.1\"\n    }\n  ],\n  \"procedure\": [\n    {\n      \"kode\": \"39.95\"\n    }\n  ],\n  \"user\": \"Coba Ws\"\n}",
+      "bodyNotes": "Format diagnosa: \"P;KodeICD\" (Primer) / \"S;KodeICD\" (Sekunder)."
     },
     {
       "id": "ruj-khusus-delete",
+      "moduleId": "rujukan",
       "group": "Rujukan",
       "method": "POST",
       "title": "Delete Rujukan Khusus",
       "pathTemplate": "/Rujukan/Khusus/delete",
-      "contentType": "Application/x-www-form-urlencoded"
+      "description": "Menghapus rujukan khusus (menggunakan method POST sesuai katalog Trust Mark).",
+      "contentType": "Application/x-www-form-urlencoded",
+      "params": [],
+      "bodyTemplate": "{\n  \"request\": {\n    \"t_rujukan\": {\n      \"idRujukan\": \"98865\",\n      \"noRujukan\": \"0301U0331019P003283\",\n      \"user\": \"Coba Ws\"\n    }\n  }\n}",
+      "bodyNotes": ""
     },
     {
       "id": "ruj-khusus-list",
+      "moduleId": "rujukan",
       "group": "Rujukan",
       "method": "GET",
       "title": "List Rujukan Khusus",
       "pathTemplate": "/Rujukan/Khusus/List/Bulan/{bulan}/Tahun/{tahun}",
-      "contentType": "application/json; charset=utf-8"
+      "description": "Daftar rujukan khusus pada bulan dan tahun tertentu.",
+      "contentType": "application/json; charset=utf-8",
+      "params": [
+        {
+          "key": "bulan",
+          "label": "Bulan (1-12)",
+          "placeholder": "",
+          "defaultValue": "12",
+          "required": true,
+          "kind": "select",
+          "options": [
+            {
+              "value": "01",
+              "label": "01 — Januari"
+            },
+            {
+              "value": "02",
+              "label": "02 — Februari"
+            },
+            {
+              "value": "03",
+              "label": "03 — Maret"
+            },
+            {
+              "value": "04",
+              "label": "04 — April"
+            },
+            {
+              "value": "05",
+              "label": "05 — Mei"
+            },
+            {
+              "value": "06",
+              "label": "06 — Juni"
+            },
+            {
+              "value": "07",
+              "label": "07 — Juli"
+            },
+            {
+              "value": "08",
+              "label": "08 — Agustus"
+            },
+            {
+              "value": "09",
+              "label": "09 — September"
+            },
+            {
+              "value": "10",
+              "label": "10 — Oktober"
+            },
+            {
+              "value": "11",
+              "label": "11 — November"
+            },
+            {
+              "value": "12",
+              "label": "12 — Desember"
+            }
+          ]
+        },
+        {
+          "key": "tahun",
+          "label": "Tahun (4 digit)",
+          "placeholder": "2026",
+          "defaultValue": "2026",
+          "required": true,
+          "kind": "text",
+          "options": []
+        }
+      ],
+      "bodyTemplate": "",
+      "bodyNotes": ""
     },
     {
       "id": "ruj-v2-insert",
+      "moduleId": "rujukan",
       "group": "Rujukan",
       "method": "POST",
       "title": "Insert Rujukan 2.0",
       "pathTemplate": "/Rujukan/2.0/insert",
-      "contentType": "Application/x-www-form-urlencoded"
+      "description": "Pembuatan rujukan versi 2.0 dilengkapi tglRencanaKunjungan.",
+      "contentType": "Application/x-www-form-urlencoded",
+      "params": [],
+      "bodyTemplate": "{\n  \"request\": {\n    \"t_rujukan\": {\n      \"noSep\": \"0301R0010321V000003\",\n      \"tglRujukan\": \"2026-12-15\",\n      \"tglRencanaKunjungan\": \"2026-12-15\",\n      \"ppkDirujuk\": \"03010402\",\n      \"jnsPelayanan\": \"1\",\n      \"catatan\": \"test\",\n      \"diagRujukan\": \"A15\",\n      \"tipeRujukan\": \"2\",\n      \"poliRujukan\": \"\",\n      \"user\": \"Coba Ws\"\n    }\n  }\n}",
+      "bodyNotes": "tipeRujukan: 0 Penuh, 1 Partial, 2 Balik PRB (poliRujukan dikosongkan jika tipe 2)."
     },
     {
       "id": "ruj-v2-update",
+      "moduleId": "rujukan",
       "group": "Rujukan",
       "method": "PUT",
       "title": "Update Rujukan 2.0",
       "pathTemplate": "/Rujukan/2.0/Update",
-      "contentType": "Application/x-www-form-urlencoded"
+      "description": "Pembaruan rujukan versi 2.0.",
+      "contentType": "Application/x-www-form-urlencoded",
+      "params": [],
+      "bodyTemplate": "{\n  \"request\": {\n    \"t_rujukan\": {\n      \"noRujukan\": \"0301R0010321V000003\",\n      \"tglRujukan\": \"2026-12-15\",\n      \"tglRencanaKunjungan\": \"2026-12-15\",\n      \"ppkDirujuk\": \"03010402\",\n      \"jnsPelayanan\": \"1\",\n      \"catatan\": \"test\",\n      \"tipeRujukan\": \"2\",\n      \"diagRujukan\": \"A15\",\n      \"poliRujukan\": \"\",\n      \"user\": \"Coba Ws\"\n    }\n  }\n}",
+      "bodyNotes": ""
     },
     {
       "id": "ruj-spesialistik",
+      "moduleId": "rujukan",
       "group": "Rujukan",
       "method": "GET",
       "title": "List Spesialistik Rujukan",
       "pathTemplate": "/Rujukan/ListSpesialistik/PPKRujukan/{ppkRujukan}/TglRujukan/{tglRujukan}",
-      "contentType": "application/json; charset=utf-8"
+      "description": "Daftar kapasitas & spesialistik tersedia pada faskes tujuan rujukan.",
+      "contentType": "application/json; charset=utf-8",
+      "params": [
+        {
+          "key": "ppkRujukan",
+          "label": "Kode PPK Rujukan (8 digit)",
+          "placeholder": "0301R001",
+          "defaultValue": "0301R001",
+          "required": true,
+          "kind": "text",
+          "options": []
+        },
+        {
+          "key": "tglRujukan",
+          "label": "Tgl. Rujukan (yyyy-MM-dd)",
+          "placeholder": "2026-12-15",
+          "defaultValue": "2026-12-15",
+          "required": true,
+          "kind": "date",
+          "options": []
+        }
+      ],
+      "bodyTemplate": "",
+      "bodyNotes": ""
     },
     {
       "id": "ruj-sarana",
+      "moduleId": "rujukan",
       "group": "Rujukan",
       "method": "GET",
       "title": "List Sarana Rujukan",
       "pathTemplate": "/Rujukan/ListSarana/PPKRujukan/{ppkRujukan}",
-      "contentType": "application/json; charset=utf-8"
+      "description": "Daftar sarana penunjang (Lab, Radiologi, CT Scan, HD, dll) di PPK Rujukan.",
+      "contentType": "application/json; charset=utf-8",
+      "params": [
+        {
+          "key": "ppkRujukan",
+          "label": "Kode PPK Rujukan (8 digit)",
+          "placeholder": "0301R001",
+          "defaultValue": "0301R001",
+          "required": true,
+          "kind": "text",
+          "options": []
+        }
+      ],
+      "bodyTemplate": "",
+      "bodyNotes": ""
     },
     {
       "id": "ruj-keluar-list",
+      "moduleId": "rujukan",
       "group": "Rujukan",
       "method": "GET",
       "title": "List Rujukan Keluar RS",
       "pathTemplate": "/Rujukan/Keluar/List/tglMulai/{tglMulai}/tglAkhir/{tglAkhir}",
-      "contentType": "application/json; charset=utf-8"
+      "description": "Daftar rujukan keluar yang diterbitkan Rumah Sakit pada rentang tanggal.",
+      "contentType": "application/json; charset=utf-8",
+      "params": [
+        {
+          "key": "tglMulai",
+          "label": "Tgl. Mulai (yyyy-MM-dd)",
+          "placeholder": "",
+          "defaultValue": "2026-12-01",
+          "required": true,
+          "kind": "date",
+          "options": []
+        },
+        {
+          "key": "tglAkhir",
+          "label": "Tgl. Akhir (yyyy-MM-dd)",
+          "placeholder": "",
+          "defaultValue": "2026-12-15",
+          "required": true,
+          "kind": "date",
+          "options": []
+        }
+      ],
+      "bodyTemplate": "",
+      "bodyNotes": ""
     },
     {
       "id": "ruj-keluar-detail",
+      "moduleId": "rujukan",
       "group": "Rujukan",
       "method": "GET",
       "title": "Detail Rujukan Keluar RS by No. Rujukan",
       "pathTemplate": "/Rujukan/Keluar/{noRujukan}",
-      "contentType": "application/json; charset=utf-8"
+      "description": "Detail rujukan keluar RS berdasarkan Nomor Rujukan.",
+      "contentType": "application/json; charset=utf-8",
+      "params": [
+        {
+          "key": "noRujukan",
+          "label": "No. Rujukan Keluar RS",
+          "placeholder": "1828R0011221B000001",
+          "defaultValue": "1828R0011221B000001",
+          "required": true,
+          "kind": "text",
+          "options": []
+        }
+      ],
+      "bodyTemplate": "",
+      "bodyNotes": ""
     },
     {
       "id": "ruj-jumlah-sep",
+      "moduleId": "rujukan",
       "group": "Rujukan",
       "method": "GET",
       "title": "Data Jumlah SEP Rujukan",
       "pathTemplate": "/Rujukan/JumlahSEP/{jnsRujukan}/{noRujukan}",
-      "contentType": "application/json; charset=utf-8"
+      "description": "Jumlah SEP yang sudah terbentuk dari suatu Nomor Rujukan masuk ke RS.",
+      "contentType": "application/json; charset=utf-8",
+      "params": [
+        {
+          "key": "jnsRujukan",
+          "label": "Jenis Rujukan",
+          "placeholder": "",
+          "defaultValue": "1",
+          "required": true,
+          "kind": "select",
+          "options": [
+            {
+              "value": "1",
+              "label": "1 — FKTP (PCare)"
+            },
+            {
+              "value": "2",
+              "label": "2 — FKRTL (Rumah Sakit)"
+            }
+          ]
+        },
+        {
+          "key": "noRujukan",
+          "label": "No. Rujukan",
+          "placeholder": "030107010217Y001465",
+          "defaultValue": "030107010217Y001465",
+          "required": true,
+          "kind": "text",
+          "options": []
+        }
+      ],
+      "bodyTemplate": "",
+      "bodyNotes": ""
     },
     {
       "id": "rk-v1-insert",
+      "moduleId": "rencana-kontrol",
       "group": "Rencana Kontrol / SPRI",
       "method": "POST",
       "title": "Insert Rencana Kontrol v1",
       "pathTemplate": "/RencanaKontrol/insert",
-      "contentType": "Application/x-www-form-urlencoded"
+      "description": "Pembuatan Surat Rencana Kontrol Rawat Jalan versi 1.",
+      "contentType": "Application/x-www-form-urlencoded",
+      "params": [],
+      "bodyTemplate": "{\n  \"request\": {\n    \"noSEP\": \"0301R0111018V000006\",\n    \"kodeDokter\": \"12345\",\n    \"poliKontrol\": \"INT\",\n    \"tglRencanaKontrol\": \"2026-12-15\",\n    \"user\": \"ws\"\n  }\n}",
+      "bodyNotes": ""
     },
     {
       "id": "rk-v1-update",
+      "moduleId": "rencana-kontrol",
       "group": "Rencana Kontrol / SPRI",
       "method": "PUT",
       "title": "Update Rencana Kontrol v1",
       "pathTemplate": "/RencanaKontrol/Update",
-      "contentType": "Application/x-www-form-urlencoded"
+      "description": "Pembaruan Surat Rencana Kontrol versi 1.",
+      "contentType": "Application/x-www-form-urlencoded",
+      "params": [],
+      "bodyTemplate": "{\n  \"request\": {\n    \"noSuratKontrol\": \"0301R0110321K000002\",\n    \"noSEP\": \"0301R0111018V000006\",\n    \"kodeDokter\": \"11111\",\n    \"poliKontrol\": \"INT\",\n    \"tglRencanaKontrol\": \"2026-12-15\",\n    \"user\": \"coba\"\n  }\n}",
+      "bodyNotes": ""
     },
     {
       "id": "rk-v2-insert",
+      "moduleId": "rencana-kontrol",
       "group": "Rencana Kontrol / SPRI",
       "method": "POST",
       "title": "Insert Rencana Kontrol v2 (dengan formPRB)",
       "pathTemplate": "/RencanaKontrol/v2/Insert",
-      "contentType": "Application/x-www-form-urlencoded"
+      "description": "Pembuatan Surat Rencana Kontrol versi 2 lengkap dengan payload klinis formPRB.",
+      "contentType": "Application/x-www-form-urlencoded",
+      "params": [],
+      "bodyTemplate": "{\n  \"request\": {\n    \"noSEP\": \"0301R0111018V000006\",\n    \"kodeDokter\": \"12345\",\n    \"poliKontrol\": \"INT\",\n    \"tglRencanaKontrol\": \"2026-12-15\",\n    \"user\": \"ws\",\n    \"formPRB\": {\n      \"kdStatusPRB\": \"07\",\n      \"data\": {\n        \"HBA1C\": null,\n        \"GDP\": 78,\n        \"GD2JPP\": null,\n        \"eGFR\": null,\n        \"TD_Sistolik\": 90,\n        \"TD_Diastolik\": 90,\n        \"LDL\": 20,\n        \"Rata_TD_Sistolik\": null,\n        \"Rata_TD_Diastolik\": null,\n        \"JantungKoroner\": null,\n        \"Stroke\": null,\n        \"VaskularPerifer\": null,\n        \"Aritmia\": null,\n        \"AtrialFibrilasi\": null,\n        \"NadiIstirahat\": null,\n        \"SesakNapas3Bulan\": null,\n        \"NyeriDada3Bulan\": null,\n        \"SesakNapasAktivitas\": null,\n        \"NyeriDadaAktivitas\": null,\n        \"Terkontrol\": null,\n        \"Gejala2xMinggu\": null,\n        \"BangunMalam\": null,\n        \"KeterbatasanFisik\": null,\n        \"FungsiParu\": null,\n        \"SkorMMRC\": null,\n        \"Eksaserbasi1Tahun\": null,\n        \"MampuAktivitas\": null,\n        \"Epileptik6Bulan\": null,\n        \"EfekSampingOAB\": null,\n        \"HamilMenyusui\": null,\n        \"Remisi\": null,\n        \"TerapiRumatan\": null,\n        \"Usia\": null,\n        \"AsamUrat\": 0.1,\n        \"RemisiSLE\": null,\n        \"Hamil\": null\n      }\n    }\n  }\n}",
+      "bodyNotes": "kdStatusPRB: 01 DM, 02 Hipertensi, 03 Asma, 04 Jantung, 05 PPOK, 06 Skizofrenia, 07 Stroke, 08 Epilepsi, 09 SLE."
     },
     {
       "id": "rk-v2-update",
+      "moduleId": "rencana-kontrol",
       "group": "Rencana Kontrol / SPRI",
       "method": "PUT",
       "title": "Update Rencana Kontrol v2 (dengan formPRB)",
       "pathTemplate": "/RencanaKontrol/v2/Update",
-      "contentType": "Application/x-www-form-urlencoded"
+      "description": "Pembaruan Surat Rencana Kontrol versi 2 lengkap dengan payload formPRB.",
+      "contentType": "Application/x-www-form-urlencoded",
+      "params": [],
+      "bodyTemplate": "{\n  \"request\": {\n    \"noSuratKontrol\": \"0301R0110321K000002\",\n    \"noSEP\": \"0301R0111018V000006\",\n    \"kodeDokter\": \"11111\",\n    \"poliKontrol\": \"INT\",\n    \"tglRencanaKontrol\": \"2026-12-15\",\n    \"user\": \"coba\",\n    \"formPRB\": {\n      \"kdStatusPRB\": \"07\",\n      \"data\": {\n        \"HBA1C\": null,\n        \"GDP\": 78,\n        \"GD2JPP\": null,\n        \"eGFR\": null,\n        \"TD_Sistolik\": 90,\n        \"TD_Diastolik\": 90,\n        \"LDL\": 20,\n        \"Rata_TD_Sistolik\": null,\n        \"Rata_TD_Diastolik\": null,\n        \"JantungKoroner\": null,\n        \"Stroke\": null,\n        \"VaskularPerifer\": null,\n        \"Aritmia\": null,\n        \"AtrialFibrilasi\": null,\n        \"NadiIstirahat\": null,\n        \"SesakNapas3Bulan\": null,\n        \"NyeriDada3Bulan\": null,\n        \"SesakNapasAktivitas\": null,\n        \"NyeriDadaAktivitas\": null,\n        \"Terkontrol\": null,\n        \"Gejala2xMinggu\": null,\n        \"BangunMalam\": null,\n        \"KeterbatasanFisik\": null,\n        \"FungsiParu\": null,\n        \"SkorMMRC\": null,\n        \"Eksaserbasi1Tahun\": null,\n        \"MampuAktivitas\": null,\n        \"Epileptik6Bulan\": null,\n        \"EfekSampingOAB\": null,\n        \"HamilMenyusui\": null,\n        \"Remisi\": null,\n        \"TerapiRumatan\": null,\n        \"Usia\": null,\n        \"AsamUrat\": 0.1,\n        \"RemisiSLE\": null,\n        \"Hamil\": null\n      }\n    }\n  }\n}",
+      "bodyNotes": ""
     },
     {
       "id": "rk-delete",
+      "moduleId": "rencana-kontrol",
       "group": "Rencana Kontrol / SPRI",
       "method": "DELETE",
       "title": "Hapus Rencana Kontrol",
       "pathTemplate": "/RencanaKontrol/Delete",
-      "contentType": "Application/x-www-form-urlencoded"
+      "description": "Menghapus Surat Rencana Kontrol / SPRI berdasarkan nomor surat.",
+      "contentType": "Application/x-www-form-urlencoded",
+      "params": [],
+      "bodyTemplate": "{\n  \"request\": {\n    \"t_suratkontrol\": {\n      \"noSuratKontrol\": \"0301R0010320K000004\",\n      \"user\": \"xxx\"\n    }\n  }\n}",
+      "bodyNotes": ""
     },
     {
       "id": "rk-spri-insert",
+      "moduleId": "rencana-kontrol",
       "group": "Rencana Kontrol / SPRI",
       "method": "POST",
       "title": "Insert SPRI",
       "pathTemplate": "/RencanaKontrol/InsertSPRI",
-      "contentType": "Application/x-www-form-urlencoded"
+      "description": "Pembuatan Surat Perintah Rawat Inap (SPRI) berdasarkan No. Kartu.",
+      "contentType": "Application/x-www-form-urlencoded",
+      "params": [],
+      "bodyTemplate": "{\n  \"request\": {\n    \"noKartu\": \"0001116500714\",\n    \"kodeDokter\": \"31537\",\n    \"poliKontrol\": \"BED\",\n    \"tglRencanaKontrol\": \"2026-12-15\",\n    \"user\": \"sss\"\n  }\n}",
+      "bodyNotes": ""
     },
     {
       "id": "rk-spri-update",
+      "moduleId": "rencana-kontrol",
       "group": "Rencana Kontrol / SPRI",
       "method": "PUT",
       "title": "Update SPRI",
       "pathTemplate": "/RencanaKontrol/UpdateSPRI",
-      "contentType": "Application/x-www-form-urlencoded"
+      "description": "Pembaruan Surat Perintah Rawat Inap (SPRI).",
+      "contentType": "Application/x-www-form-urlencoded",
+      "params": [],
+      "bodyTemplate": "{\n  \"request\": {\n    \"noSPRI\": \"0301R0110421K000116\",\n    \"kodeDokter\": \"31537\",\n    \"poliKontrol\": \"ANA\",\n    \"tglRencanaKontrol\": \"2026-12-15\",\n    \"user\": \"cobdda\"\n  }\n}",
+      "bodyNotes": ""
     },
     {
       "id": "rk-cari-sep",
+      "moduleId": "rencana-kontrol",
       "group": "Rencana Kontrol / SPRI",
       "method": "GET",
       "title": "Cari SEP untuk Rencana Kontrol",
       "pathTemplate": "/RencanaKontrol/nosep/{noSep}",
-      "contentType": "application/json; charset=utf-8"
+      "description": "Melihat data SEP asal untuk keperluan pembuatan Rencana Kontrol.",
+      "contentType": "application/json; charset=utf-8",
+      "params": [
+        {
+          "key": "noSep",
+          "label": "No. SEP",
+          "placeholder": "0301R0010819V006059",
+          "defaultValue": "0301R0010819V006059",
+          "required": true,
+          "kind": "text",
+          "options": []
+        }
+      ],
+      "bodyTemplate": "",
+      "bodyNotes": ""
     },
     {
       "id": "rk-cari-nosurat",
+      "moduleId": "rencana-kontrol",
       "group": "Rencana Kontrol / SPRI",
       "method": "GET",
       "title": "Cari Nomor Surat Kontrol",
       "pathTemplate": "/RencanaKontrol/noSuratKontrol/{noSuratKontrol}",
-      "contentType": "application/json; charset=utf-8"
+      "description": "Melihat detail Surat Kontrol / SPRI beserta data SEP asal & formPRB.",
+      "contentType": "application/json; charset=utf-8",
+      "params": [
+        {
+          "key": "noSuratKontrol",
+          "label": "No. Surat Kontrol / SPRI",
+          "placeholder": "0301R0111125K000002",
+          "defaultValue": "0301R0111125K000002",
+          "required": true,
+          "kind": "text",
+          "options": []
+        }
+      ],
+      "bodyTemplate": "",
+      "bodyNotes": ""
     },
     {
       "id": "rk-list-nokartu",
+      "moduleId": "rencana-kontrol",
       "group": "Rencana Kontrol / SPRI",
       "method": "GET",
       "title": "List Surat Kontrol by No. Kartu",
       "pathTemplate": "/RencanaKontrol/ListRencanaKontrol/Bulan/{bulan}/Tahun/{tahun}/Nokartu/{noKartu}/filter/{filter}",
-      "contentType": "application/json; charset=utf-8"
+      "description": "Daftar Surat Kontrol peserta berdasarkan Bulan, Tahun, dan No. Kartu.",
+      "contentType": "application/json; charset=utf-8",
+      "params": [
+        {
+          "key": "bulan",
+          "label": "Bulan (01-12)",
+          "placeholder": "",
+          "defaultValue": "12",
+          "required": true,
+          "kind": "select",
+          "options": [
+            {
+              "value": "01",
+              "label": "01 — Januari"
+            },
+            {
+              "value": "02",
+              "label": "02 — Februari"
+            },
+            {
+              "value": "03",
+              "label": "03 — Maret"
+            },
+            {
+              "value": "04",
+              "label": "04 — April"
+            },
+            {
+              "value": "05",
+              "label": "05 — Mei"
+            },
+            {
+              "value": "06",
+              "label": "06 — Juni"
+            },
+            {
+              "value": "07",
+              "label": "07 — Juli"
+            },
+            {
+              "value": "08",
+              "label": "08 — Agustus"
+            },
+            {
+              "value": "09",
+              "label": "09 — September"
+            },
+            {
+              "value": "10",
+              "label": "10 — Oktober"
+            },
+            {
+              "value": "11",
+              "label": "11 — November"
+            },
+            {
+              "value": "12",
+              "label": "12 — Desember"
+            }
+          ]
+        },
+        {
+          "key": "tahun",
+          "label": "Tahun (4 digit)",
+          "placeholder": "",
+          "defaultValue": "2026",
+          "required": true,
+          "kind": "text",
+          "options": []
+        },
+        {
+          "key": "noKartu",
+          "label": "No. Kartu BPJS",
+          "placeholder": "",
+          "defaultValue": "0002035874204",
+          "required": true,
+          "kind": "text",
+          "options": []
+        },
+        {
+          "key": "filter",
+          "label": "Filter Tanggal",
+          "placeholder": "",
+          "defaultValue": "2",
+          "required": true,
+          "kind": "select",
+          "options": [
+            {
+              "value": "1",
+              "label": "1 — Tanggal Entri"
+            },
+            {
+              "value": "2",
+              "label": "2 — Tanggal Rencana Kontrol"
+            }
+          ]
+        }
+      ],
+      "bodyTemplate": "",
+      "bodyNotes": ""
     },
     {
       "id": "rk-list-tgl",
+      "moduleId": "rencana-kontrol",
       "group": "Rencana Kontrol / SPRI",
       "method": "GET",
       "title": "List Data Nomor Surat Kontrol",
       "pathTemplate": "/RencanaKontrol/ListRencanaKontrol/tglAwal/{tglAwal}/tglAkhir/{tglAkhir}/filter/{filter}",
-      "contentType": "application/json; charset=utf-8"
+      "description": "Daftar seluruh Surat Kontrol dalam rentang tanggal.",
+      "contentType": "application/json; charset=utf-8",
+      "params": [
+        {
+          "key": "tglAwal",
+          "label": "Tanggal Awal (yyyy-MM-dd)",
+          "placeholder": "",
+          "defaultValue": "2026-12-01",
+          "required": true,
+          "kind": "date",
+          "options": []
+        },
+        {
+          "key": "tglAkhir",
+          "label": "Tanggal Akhir (yyyy-MM-dd)",
+          "placeholder": "",
+          "defaultValue": "2026-12-15",
+          "required": true,
+          "kind": "date",
+          "options": []
+        },
+        {
+          "key": "filter",
+          "label": "Filter Tanggal",
+          "placeholder": "",
+          "defaultValue": "2",
+          "required": true,
+          "kind": "select",
+          "options": [
+            {
+              "value": "1",
+              "label": "1 — Tanggal Entri"
+            },
+            {
+              "value": "2",
+              "label": "2 — Tanggal Rencana Kontrol"
+            }
+          ]
+        }
+      ],
+      "bodyTemplate": "",
+      "bodyNotes": ""
     },
     {
       "id": "rk-poli",
+      "moduleId": "rencana-kontrol",
       "group": "Rencana Kontrol / SPRI",
       "method": "GET",
       "title": "Data Poli / Spesialistik Rencana Kontrol",
       "pathTemplate": "/RencanaKontrol/ListSpesialistik/JnsKontrol/{jnsKontrol}/nomor/{nomor}/TglRencanaKontrol/{tglRencanaKontrol}",
-      "contentType": "application/json; charset=utf-8"
+      "description": "Daftar poli & kuota tersedia (jnsKontrol 1 = No. Kartu, 2 = No. SEP).",
+      "contentType": "application/json; charset=utf-8",
+      "params": [
+        {
+          "key": "jnsKontrol",
+          "label": "Jenis Kontrol",
+          "placeholder": "",
+          "defaultValue": "2",
+          "required": true,
+          "kind": "select",
+          "options": [
+            {
+              "value": "1",
+              "label": "1 — SPRI (Rawat Inap)"
+            },
+            {
+              "value": "2",
+              "label": "2 — Rencana Kontrol"
+            }
+          ]
+        },
+        {
+          "key": "nomor",
+          "label": "Nomor (1=No. Kartu, 2=No. SEP)",
+          "placeholder": "",
+          "defaultValue": "0301R0111018V000006",
+          "required": true,
+          "kind": "text",
+          "options": []
+        },
+        {
+          "key": "tglRencanaKontrol",
+          "label": "Tgl. Rencana Kontrol (yyyy-MM-dd)",
+          "placeholder": "",
+          "defaultValue": "2026-12-15",
+          "required": true,
+          "kind": "date",
+          "options": []
+        }
+      ],
+      "bodyTemplate": "",
+      "bodyNotes": ""
     },
     {
       "id": "rk-dokter",
+      "moduleId": "rencana-kontrol",
       "group": "Rencana Kontrol / SPRI",
       "method": "GET",
       "title": "Jadwal Praktek Dokter",
       "pathTemplate": "/RencanaKontrol/JadwalPraktekDokter/JnsKontrol/{jnsKontrol}/KdPoli/{kdPoli}/TglRencanaKontrol/{tglRencanaKontrol}",
-      "contentType": "application/json; charset=utf-8"
+      "description": "Jadwal praktek & kapasitas dokter DPJP pada poli & tanggal kontrol.",
+      "contentType": "application/json; charset=utf-8",
+      "params": [
+        {
+          "key": "jnsKontrol",
+          "label": "Jenis Kontrol",
+          "placeholder": "",
+          "defaultValue": "2",
+          "required": true,
+          "kind": "select",
+          "options": [
+            {
+              "value": "1",
+              "label": "1 — SPRI (Rawat Inap)"
+            },
+            {
+              "value": "2",
+              "label": "2 — Rencana Kontrol"
+            }
+          ]
+        },
+        {
+          "key": "kdPoli",
+          "label": "Kode Poli",
+          "placeholder": "INT",
+          "defaultValue": "INT",
+          "required": true,
+          "kind": "text",
+          "options": []
+        },
+        {
+          "key": "tglRencanaKontrol",
+          "label": "Tgl. Rencana Kontrol (yyyy-MM-dd)",
+          "placeholder": "",
+          "defaultValue": "2026-12-15",
+          "required": true,
+          "kind": "date",
+          "options": []
+        }
+      ],
+      "bodyTemplate": "",
+      "bodyNotes": ""
     },
     {
       "id": "mon-kunjungan",
+      "moduleId": "monitoring",
       "group": "Monitoring",
       "method": "GET",
       "title": "Data Kunjungan",
       "pathTemplate": "/Monitoring/Kunjungan/Tanggal/{tglSep}/JnsPelayanan/{jnsPelayanan}",
-      "contentType": "application/json; charset=utf-8"
+      "description": "Monitoring data kunjungan SEP berdasarkan tanggal SEP dan jenis pelayanan.",
+      "contentType": "application/json; charset=utf-8",
+      "params": [
+        {
+          "key": "tglSep",
+          "label": "Tanggal SEP (yyyy-MM-dd)",
+          "placeholder": "",
+          "defaultValue": "2026-12-15",
+          "required": true,
+          "kind": "date",
+          "options": []
+        },
+        {
+          "key": "jnsPelayanan",
+          "label": "Jenis Pelayanan",
+          "placeholder": "",
+          "defaultValue": "2",
+          "required": true,
+          "kind": "select",
+          "options": [
+            {
+              "value": "1",
+              "label": "1 — Rawat Inap"
+            },
+            {
+              "value": "2",
+              "label": "2 — Rawat Jalan"
+            }
+          ]
+        }
+      ],
+      "bodyTemplate": "",
+      "bodyNotes": ""
     },
     {
       "id": "mon-klaim",
+      "moduleId": "monitoring",
       "group": "Monitoring",
       "method": "GET",
       "title": "Data Klaim",
       "pathTemplate": "/Monitoring/Klaim/Tanggal/{tglPulang}/JnsPelayanan/{jnsPelayanan}/Status/{status}",
-      "contentType": "application/json; charset=utf-8"
+      "description": "Monitoring biaya INA-CBG & status verifikasi klaim berdasarkan tanggal pulang.",
+      "contentType": "application/json; charset=utf-8",
+      "params": [
+        {
+          "key": "tglPulang",
+          "label": "Tanggal Pulang (yyyy-MM-dd)",
+          "placeholder": "",
+          "defaultValue": "2026-12-15",
+          "required": true,
+          "kind": "date",
+          "options": []
+        },
+        {
+          "key": "jnsPelayanan",
+          "label": "Jenis Pelayanan",
+          "placeholder": "",
+          "defaultValue": "1",
+          "required": true,
+          "kind": "select",
+          "options": [
+            {
+              "value": "1",
+              "label": "1 — Rawat Inap"
+            },
+            {
+              "value": "2",
+              "label": "2 — Rawat Jalan"
+            }
+          ]
+        },
+        {
+          "key": "status",
+          "label": "Status Klaim",
+          "placeholder": "",
+          "defaultValue": "1",
+          "required": true,
+          "kind": "select",
+          "options": [
+            {
+              "value": "1",
+              "label": "1 — Proses Verifikasi"
+            },
+            {
+              "value": "2",
+              "label": "2 — Pending Verifikasi"
+            },
+            {
+              "value": "3",
+              "label": "3 — Klaim"
+            }
+          ]
+        }
+      ],
+      "bodyTemplate": "",
+      "bodyNotes": ""
     },
     {
       "id": "mon-histori",
+      "moduleId": "monitoring",
       "group": "Monitoring",
       "method": "GET",
       "title": "Histori Pelayanan Peserta",
       "pathTemplate": "/monitoring/HistoriPelayanan/NoKartu/{noKartu}/tglMulai/{tglMulai}/tglAkhir/{tglAkhir}",
-      "contentType": "application/json; charset=utf-8"
+      "description": "Riwayat kunjungan pelayanan JKN peserta pada rentang tanggal.",
+      "contentType": "application/json; charset=utf-8",
+      "params": [
+        {
+          "key": "noKartu",
+          "label": "No. Kartu Peserta",
+          "placeholder": "",
+          "defaultValue": "0001482910421",
+          "required": true,
+          "kind": "text",
+          "options": []
+        },
+        {
+          "key": "tglMulai",
+          "label": "Tgl. Mulai (yyyy-MM-dd)",
+          "placeholder": "",
+          "defaultValue": "2026-12-01",
+          "required": true,
+          "kind": "date",
+          "options": []
+        },
+        {
+          "key": "tglAkhir",
+          "label": "Tgl. Akhir (yyyy-MM-dd)",
+          "placeholder": "",
+          "defaultValue": "2026-12-15",
+          "required": true,
+          "kind": "date",
+          "options": []
+        }
+      ],
+      "bodyTemplate": "",
+      "bodyNotes": ""
     },
     {
       "id": "mon-jasaraharja",
+      "moduleId": "monitoring",
       "group": "Monitoring",
       "method": "GET",
       "title": "Klaim Jaminan Jasa Raharja",
       "pathTemplate": "/monitoring/JasaRaharja/JnsPelayanan/{jnsPelayanan}/tglMulai/{tglMulai}/tglAkhir/{tglAkhir}",
-      "contentType": "application/json; charset=utf-8"
+      "description": "Monitoring klaim kecelakaan lalu lintas dengan jaminan Jasa Raharja.",
+      "contentType": "application/json; charset=utf-8",
+      "params": [
+        {
+          "key": "jnsPelayanan",
+          "label": "Jenis Pelayanan",
+          "placeholder": "",
+          "defaultValue": "2",
+          "required": true,
+          "kind": "select",
+          "options": [
+            {
+              "value": "1",
+              "label": "1 — Rawat Inap"
+            },
+            {
+              "value": "2",
+              "label": "2 — Rawat Jalan"
+            }
+          ]
+        },
+        {
+          "key": "tglMulai",
+          "label": "Tgl. Mulai (yyyy-MM-dd)",
+          "placeholder": "",
+          "defaultValue": "2026-12-01",
+          "required": true,
+          "kind": "date",
+          "options": []
+        },
+        {
+          "key": "tglAkhir",
+          "label": "Tgl. Akhir (yyyy-MM-dd)",
+          "placeholder": "",
+          "defaultValue": "2026-12-15",
+          "required": true,
+          "kind": "date",
+          "options": []
+        }
+      ],
+      "bodyTemplate": "",
+      "bodyNotes": ""
     },
     {
       "id": "lpk-insert",
+      "moduleId": "lpk",
       "group": "LPK",
       "method": "POST",
       "title": "Insert LPK",
       "pathTemplate": "/LPK/insert",
-      "contentType": "Application/x-www-form-urlencoded"
+      "description": "Mengirimkan data Lembar Pengajuan Klaim (LPK).",
+      "contentType": "Application/x-www-form-urlencoded",
+      "params": [],
+      "bodyTemplate": "{\n  \"request\": {\n    \"t_lpk\": {\n      \"noSep\": \"0301R0011017V000015\",\n      \"tglMasuk\": \"2026-12-15\",\n      \"tglKeluar\": \"2026-12-15\",\n      \"jaminan\": \"1\",\n      \"poli\": {\n        \"poli\": \"INT\"\n      },\n      \"perawatan\": {\n        \"ruangRawat\": \"1\",\n        \"kelasRawat\": \"1\",\n        \"spesialistik\": \"1\",\n        \"caraKeluar\": \"1\",\n        \"kondisiPulang\": \"1\"\n      },\n      \"diagnosa\": [\n        {\n          \"kode\": \"N88.0\",\n          \"level\": \"1\"\n        },\n        {\n          \"kode\": \"A00.1\",\n          \"level\": \"2\"\n        }\n      ],\n      \"procedure\": [\n        {\n          \"kode\": \"00.82\"\n        },\n        {\n          \"kode\": \"00.83\"\n        }\n      ],\n      \"rencanaTL\": {\n        \"tindakLanjut\": \"1\",\n        \"dirujukKe\": {\n          \"kodePPK\": \"\"\n        },\n        \"kontrolKembali\": {\n          \"tglKontrol\": \"2026-12-15\",\n          \"poli\": \"\"\n        }\n      },\n      \"DPJP\": \"3\",\n      \"user\": \"Coba Ws\"\n    }\n  }\n}",
+      "bodyNotes": "tindakLanjut: 1 Pulang, 2 Penunjang, 3 Dirujuk, 4 Kontrol Kembali."
     },
     {
       "id": "lpk-update",
+      "moduleId": "lpk",
       "group": "LPK",
       "method": "PUT",
       "title": "Update LPK",
       "pathTemplate": "/LPK/update",
-      "contentType": "Application/x-www-form-urlencoded"
+      "description": "Memperbarui data Lembar Pengajuan Klaim (LPK).",
+      "contentType": "Application/x-www-form-urlencoded",
+      "params": [],
+      "bodyTemplate": "{\n  \"request\": {\n    \"t_lpk\": {\n      \"noSep\": \"0301R0011017V000015\",\n      \"tglMasuk\": \"2026-12-15\",\n      \"tglKeluar\": \"2026-12-15\",\n      \"jaminan\": \"1\",\n      \"poli\": {\n        \"poli\": \"INT\"\n      },\n      \"perawatan\": {\n        \"ruangRawat\": \"1\",\n        \"kelasRawat\": \"1\",\n        \"spesialistik\": \"1\",\n        \"caraKeluar\": \"1\",\n        \"kondisiPulang\": \"1\"\n      },\n      \"diagnosa\": [\n        {\n          \"kode\": \"N88.0\",\n          \"level\": \"1\"\n        }\n      ],\n      \"procedure\": [\n        {\n          \"kode\": \"00.82\"\n        }\n      ],\n      \"rencanaTL\": {\n        \"tindakLanjut\": \"1\",\n        \"dirujukKe\": {\n          \"kodePPK\": \"\"\n        },\n        \"kontrolKembali\": {\n          \"tglKontrol\": \"2026-12-15\",\n          \"poli\": \"\"\n        }\n      },\n      \"DPJP\": \"3\",\n      \"user\": \"Coba Ws\"\n    }\n  }\n}",
+      "bodyNotes": ""
     },
     {
       "id": "lpk-delete",
+      "moduleId": "lpk",
       "group": "LPK",
       "method": "DELETE",
       "title": "Delete LPK",
       "pathTemplate": "/LPK/delete",
-      "contentType": "Application/x-www-form-urlencoded"
+      "description": "Menghapus data Lembar Pengajuan Klaim (LPK).",
+      "contentType": "Application/x-www-form-urlencoded",
+      "params": [],
+      "bodyTemplate": "{\n  \"request\": {\n    \"t_lpk\": {\n      \"noSep\": \"0301R0011017V000015\"\n    }\n  }\n}",
+      "bodyNotes": ""
     },
     {
       "id": "lpk-data",
+      "moduleId": "lpk",
       "group": "LPK",
       "method": "GET",
       "title": "Data Lembar Pengajuan Klaim",
       "pathTemplate": "/LPK/TglMasuk/{tglMasuk}/JnsPelayanan/{jnsPelayanan}",
-      "contentType": "application/json; charset=utf-8"
+      "description": "Pencarian data Lembar Pengajuan Klaim berdasarkan tanggal masuk & jenis pelayanan.",
+      "contentType": "application/json; charset=utf-8",
+      "params": [
+        {
+          "key": "tglMasuk",
+          "label": "Tanggal Masuk (yyyy-MM-dd)",
+          "placeholder": "",
+          "defaultValue": "2026-12-15",
+          "required": true,
+          "kind": "date",
+          "options": []
+        },
+        {
+          "key": "jnsPelayanan",
+          "label": "Jenis Pelayanan",
+          "placeholder": "",
+          "defaultValue": "1",
+          "required": true,
+          "kind": "select",
+          "options": [
+            {
+              "value": "1",
+              "label": "1 — Rawat Inap"
+            },
+            {
+              "value": "2",
+              "label": "2 — Rawat Jalan"
+            }
+          ]
+        }
+      ],
+      "bodyTemplate": "",
+      "bodyNotes": ""
     },
     {
       "id": "prb-insert",
+      "moduleId": "prb",
       "group": "PRB",
       "method": "POST",
       "title": "Insert PRB",
       "pathTemplate": "/PRB/insert",
-      "contentType": "Application/x-www-form-urlencoded"
+      "description": "Pembuatan Surat Rujuk Balik (SRB) dan daftar obat PRB.",
+      "contentType": "Application/x-www-form-urlencoded",
+      "params": [],
+      "bodyTemplate": "{\n  \"request\": {\n    \"t_prb\": {\n      \"noSep\": \"1101R0070118V999006\",\n      \"noKartu\": \"0009999979951\",\n      \"alamat\": \"Jln. Medan Merdekah\",\n      \"email\": \"email@gmail.com\",\n      \"programPRB\": \"09\",\n      \"kodeDPJP\": \"27590\",\n      \"keterangan\": \"Kondisi stabil, lanjut pengobatan FKTP\",\n      \"saran\": \"Kontrol rutin dan konsumsi obat sesuai anjuran.\",\n      \"user\": \"1234567\",\n      \"obat\": [\n        {\n          \"kdObat\": \"00196120124\",\n          \"signa1\": \"1\",\n          \"signa2\": \"1\",\n          \"jmlObat\": \"11\"\n        },\n        {\n          \"kdObat\": \"00011220018\",\n          \"signa1\": \"1\",\n          \"signa2\": \"1\",\n          \"jmlObat\": \"10\"\n        }\n      ]\n    }\n  }\n}",
+      "bodyNotes": "Field user harus diisi numerik sesuai katalog Trust Mark PRB."
     },
     {
       "id": "prb-update",
+      "moduleId": "prb",
       "group": "PRB",
       "method": "PUT",
       "title": "Update PRB",
       "pathTemplate": "/PRB/Update",
-      "contentType": "Application/x-www-form-urlencoded"
+      "description": "Memperbarui data Surat Rujuk Balik (SRB) dan daftar obat.",
+      "contentType": "Application/x-www-form-urlencoded",
+      "params": [],
+      "bodyTemplate": "{\n  \"request\": {\n    \"t_prb\": {\n      \"noSrb\": \"9118924\",\n      \"noSep\": \"0301R0011117V000008\",\n      \"alamat\": \"Jl. Merdekah\",\n      \"email\": \"email@gmail.com\",\n      \"kodeDPJP\": \"271190\",\n      \"keterangan\": \"Kondisi stabil\",\n      \"saran\": \"Kontrol rutin dan lanjut obat PRB.\",\n      \"user\": \"123456\",\n      \"obat\": [\n        {\n          \"kdObat\": \"00196999124\",\n          \"signa1\": \"3\",\n          \"signa2\": \"1\",\n          \"jmlObat\": \"5\"\n        },\n        {\n          \"kdObat\": \"00011999918\",\n          \"signa1\": \"3\",\n          \"signa2\": \"1\",\n          \"jmlObat\": \"10\"\n        }\n      ]\n    }\n  }\n}",
+      "bodyNotes": ""
     },
     {
       "id": "prb-delete",
+      "moduleId": "prb",
       "group": "PRB",
       "method": "DELETE",
       "title": "Hapus PRB",
       "pathTemplate": "/PRB/Delete",
-      "contentType": "Application/x-www-form-urlencoded"
+      "description": "Menghapus Surat Rujuk Balik (SRB).",
+      "contentType": "Application/x-www-form-urlencoded",
+      "params": [],
+      "bodyTemplate": "{\n  \"request\": {\n    \"t_prb\": {\n      \"noSrb\": \"91141924\",\n      \"noSep\": \"0301R0011117V000008\",\n      \"user\": \"123456\"\n    }\n  }\n}",
+      "bodyNotes": ""
     },
     {
       "id": "prb-cari-srb",
+      "moduleId": "prb",
       "group": "PRB",
       "method": "GET",
       "title": "Pencarian PRB by No. SRB",
       "pathTemplate": "/prb/{noSrb}/nosep/{noSep}",
-      "contentType": "application/json; charset=utf-8"
+      "description": "Pencarian data PRB berdasarkan Nomor SRB dan Nomor SEP.",
+      "contentType": "application/json; charset=utf-8",
+      "params": [
+        {
+          "key": "noSrb",
+          "label": "No. SRB Peserta",
+          "placeholder": "",
+          "defaultValue": "9419118",
+          "required": true,
+          "kind": "text",
+          "options": []
+        },
+        {
+          "key": "noSep",
+          "label": "No. SEP",
+          "placeholder": "",
+          "defaultValue": "1101R0070118V999996",
+          "required": true,
+          "kind": "text",
+          "options": []
+        }
+      ],
+      "bodyTemplate": "",
+      "bodyNotes": ""
     },
     {
       "id": "prb-cari-tgl",
+      "moduleId": "prb",
       "group": "PRB",
       "method": "GET",
       "title": "Pencarian PRB by Tanggal SRB",
       "pathTemplate": "/prb/tglMulai/{tglMulai}/tglAkhir/{tglAkhir}",
-      "contentType": "application/json; charset=utf-8"
+      "description": "Pencarian daftar PRB berdasarkan rentang tanggal terbit SRB.",
+      "contentType": "application/json; charset=utf-8",
+      "params": [
+        {
+          "key": "tglMulai",
+          "label": "Tgl. Mulai (yyyy-MM-dd)",
+          "placeholder": "",
+          "defaultValue": "2026-12-01",
+          "required": true,
+          "kind": "date",
+          "options": []
+        },
+        {
+          "key": "tglAkhir",
+          "label": "Tgl. Akhir (yyyy-MM-dd)",
+          "placeholder": "",
+          "defaultValue": "2026-12-15",
+          "required": true,
+          "kind": "date",
+          "options": []
+        }
+      ],
+      "bodyTemplate": "",
+      "bodyNotes": ""
     },
     {
       "id": "prb-potensi",
+      "moduleId": "prb",
       "group": "PRB",
       "method": "GET",
       "title": "Rekap Potensi PRB",
       "pathTemplate": "/prbpotensi/tahun/{tahun}/bulan/{bulan}",
-      "contentType": "application/json; charset=utf-8"
+      "description": "Rekap klaim RS yang memiliki flagging Potensi PRB berdasarkan Tahun & Bulan.",
+      "contentType": "application/json; charset=utf-8",
+      "params": [
+        {
+          "key": "tahun",
+          "label": "Tahun (4 digit)",
+          "placeholder": "",
+          "defaultValue": "2026",
+          "required": true,
+          "kind": "text",
+          "options": []
+        },
+        {
+          "key": "bulan",
+          "label": "Bulan (01-12)",
+          "placeholder": "",
+          "defaultValue": "12",
+          "required": true,
+          "kind": "select",
+          "options": [
+            {
+              "value": "01",
+              "label": "01 — Januari"
+            },
+            {
+              "value": "02",
+              "label": "02 — Februari"
+            },
+            {
+              "value": "03",
+              "label": "03 — Maret"
+            },
+            {
+              "value": "04",
+              "label": "04 — April"
+            },
+            {
+              "value": "05",
+              "label": "05 — Mei"
+            },
+            {
+              "value": "06",
+              "label": "06 — Juni"
+            },
+            {
+              "value": "07",
+              "label": "07 — Juli"
+            },
+            {
+              "value": "08",
+              "label": "08 — Agustus"
+            },
+            {
+              "value": "09",
+              "label": "09 — September"
+            },
+            {
+              "value": "10",
+              "label": "10 — Oktober"
+            },
+            {
+              "value": "11",
+              "label": "11 — November"
+            },
+            {
+              "value": "12",
+              "label": "12 — Desember"
+            }
+          ]
+        }
+      ],
+      "bodyTemplate": "",
+      "bodyNotes": ""
     },
     {
       "id": "ref-diagnosa",
+      "moduleId": "referensi",
       "group": "Referensi",
       "method": "GET",
       "title": "Diagnosa (ICD-10)",
       "pathTemplate": "/referensi/diagnosa/{kodeNama}",
-      "contentType": "application/json; charset=utf-8"
+      "description": "Pencarian data kode/nama diagnosa ICD-10.",
+      "contentType": "application/json; charset=utf-8",
+      "params": [
+        {
+          "key": "kodeNama",
+          "label": "Kode atau Nama Diagnosa",
+          "placeholder": "A00",
+          "defaultValue": "A00",
+          "required": true,
+          "kind": "text",
+          "options": []
+        }
+      ],
+      "bodyTemplate": "",
+      "bodyNotes": ""
     },
     {
       "id": "ref-poli",
+      "moduleId": "referensi",
       "group": "Referensi",
       "method": "GET",
       "title": "Poli",
       "pathTemplate": "/referensi/poli/{kodeNama}",
-      "contentType": "application/json; charset=utf-8"
+      "description": "Pencarian data kode atau nama poliklinik.",
+      "contentType": "application/json; charset=utf-8",
+      "params": [
+        {
+          "key": "kodeNama",
+          "label": "Kode atau Nama Poli",
+          "placeholder": "INT",
+          "defaultValue": "INT",
+          "required": true,
+          "kind": "text",
+          "options": []
+        }
+      ],
+      "bodyTemplate": "",
+      "bodyNotes": ""
     },
     {
       "id": "ref-faskes",
+      "moduleId": "referensi",
       "group": "Referensi",
       "method": "GET",
       "title": "Fasilitas Kesehatan",
       "pathTemplate": "/referensi/faskes/{kodeNama}/{jenisFaskes}",
-      "contentType": "application/json; charset=utf-8"
+      "description": "Pencarian kode dan nama fasilitas kesehatan (FKTP atau RS).",
+      "contentType": "application/json; charset=utf-8",
+      "params": [
+        {
+          "key": "kodeNama",
+          "label": "Kode atau Nama Faskes",
+          "placeholder": "0112",
+          "defaultValue": "0112",
+          "required": true,
+          "kind": "text",
+          "options": []
+        },
+        {
+          "key": "jenisFaskes",
+          "label": "Jenis Faskes",
+          "placeholder": "",
+          "defaultValue": "2",
+          "required": true,
+          "kind": "select",
+          "options": [
+            {
+              "value": "1",
+              "label": "1 — Faskes 1 (FKTP)"
+            },
+            {
+              "value": "2",
+              "label": "2 — Faskes 2 (RS / FKRTL)"
+            }
+          ]
+        }
+      ],
+      "bodyTemplate": "",
+      "bodyNotes": ""
     },
     {
       "id": "ref-dpjp",
+      "moduleId": "referensi",
       "group": "Referensi",
       "method": "GET",
       "title": "Dokter DPJP",
       "pathTemplate": "/referensi/dokter/pelayanan/{jnsPelayanan}/tglPelayanan/{tglPelayanan}/Spesialis/{kodeSpesialis}",
-      "contentType": "application/json; charset=utf-8"
+      "description": "Pencarian data dokter DPJP untuk pengisian DPJP Layan.",
+      "contentType": "application/json; charset=utf-8",
+      "params": [
+        {
+          "key": "jnsPelayanan",
+          "label": "Jenis Pelayanan",
+          "placeholder": "",
+          "defaultValue": "2",
+          "required": true,
+          "kind": "select",
+          "options": [
+            {
+              "value": "1",
+              "label": "1 — Rawat Inap"
+            },
+            {
+              "value": "2",
+              "label": "2 — Rawat Jalan"
+            }
+          ]
+        },
+        {
+          "key": "tglPelayanan",
+          "label": "Tgl. Pelayanan / SEP (yyyy-MM-dd)",
+          "placeholder": "",
+          "defaultValue": "2026-12-15",
+          "required": true,
+          "kind": "date",
+          "options": []
+        },
+        {
+          "key": "kodeSpesialis",
+          "label": "Kode Spesialis / Subspesialis",
+          "placeholder": "INT",
+          "defaultValue": "INT",
+          "required": true,
+          "kind": "text",
+          "options": []
+        }
+      ],
+      "bodyTemplate": "",
+      "bodyNotes": ""
     },
     {
       "id": "ref-propinsi",
+      "moduleId": "referensi",
       "group": "Referensi",
       "method": "GET",
       "title": "Propinsi",
       "pathTemplate": "/referensi/propinsi",
-      "contentType": "application/json; charset=utf-8"
+      "description": "Daftar kode dan nama propinsi di Indonesia.",
+      "contentType": "application/json; charset=utf-8",
+      "params": [],
+      "bodyTemplate": "",
+      "bodyNotes": ""
     },
     {
       "id": "ref-kabupaten",
+      "moduleId": "referensi",
       "group": "Referensi",
       "method": "GET",
       "title": "Kabupaten",
       "pathTemplate": "/referensi/kabupaten/propinsi/{kdPropinsi}",
-      "contentType": "application/json; charset=utf-8"
+      "description": "Daftar kabupaten/kota berdasarkan kode propinsi.",
+      "contentType": "application/json; charset=utf-8",
+      "params": [
+        {
+          "key": "kdPropinsi",
+          "label": "Kode Propinsi",
+          "placeholder": "12",
+          "defaultValue": "12",
+          "required": true,
+          "kind": "text",
+          "options": []
+        }
+      ],
+      "bodyTemplate": "",
+      "bodyNotes": ""
     },
     {
       "id": "ref-kecamatan",
+      "moduleId": "referensi",
       "group": "Referensi",
       "method": "GET",
       "title": "Kecamatan",
       "pathTemplate": "/referensi/kecamatan/kabupaten/{kdKabupaten}",
-      "contentType": "application/json; charset=utf-8"
+      "description": "Daftar kecamatan berdasarkan kode kabupaten.",
+      "contentType": "application/json; charset=utf-8",
+      "params": [
+        {
+          "key": "kdKabupaten",
+          "label": "Kode Kabupaten",
+          "placeholder": "0112",
+          "defaultValue": "0112",
+          "required": true,
+          "kind": "text",
+          "options": []
+        }
+      ],
+      "bodyTemplate": "",
+      "bodyNotes": ""
     },
     {
       "id": "ref-diagnosaprb",
+      "moduleId": "referensi",
       "group": "Referensi",
       "method": "GET",
       "title": "Diagnosa Program PRB",
       "pathTemplate": "/referensi/diagnosaprb",
-      "contentType": "application/json; charset=utf-8"
+      "description": "Daftar kode diagnosa program PRB (01 s.d. 09).",
+      "contentType": "application/json; charset=utf-8",
+      "params": [],
+      "bodyTemplate": "",
+      "bodyNotes": ""
     },
     {
       "id": "ref-obatprb",
+      "moduleId": "referensi",
       "group": "Referensi",
       "method": "GET",
       "title": "Obat Generik Program PRB",
       "pathTemplate": "/referensi/obatprb/{namaObat}",
-      "contentType": "application/json; charset=utf-8"
+      "description": "Pencarian daftar obat generik Program Rujuk Balik (PRB).",
+      "contentType": "application/json; charset=utf-8",
+      "params": [
+        {
+          "key": "namaObat",
+          "label": "Nama Obat Generik",
+          "placeholder": "metformin",
+          "defaultValue": "metformin",
+          "required": true,
+          "kind": "text",
+          "options": []
+        }
+      ],
+      "bodyTemplate": "",
+      "bodyNotes": ""
     },
     {
       "id": "ref-procedure",
+      "moduleId": "referensi",
       "group": "Referensi",
       "method": "GET",
       "title": "Procedure / Tindakan (LPK)",
       "pathTemplate": "/referensi/procedure/{kodeNama}",
-      "contentType": "application/json; charset=utf-8"
+      "description": "Pencarian kode & nama tindakan ICD-9-CM (untuk pengisian LPK).",
+      "contentType": "application/json; charset=utf-8",
+      "params": [
+        {
+          "key": "kodeNama",
+          "label": "Kode atau Nama Procedure",
+          "placeholder": "88.7",
+          "defaultValue": "88.7",
+          "required": true,
+          "kind": "text",
+          "options": []
+        }
+      ],
+      "bodyTemplate": "",
+      "bodyNotes": ""
     },
     {
       "id": "ref-kelasrawat",
+      "moduleId": "referensi",
       "group": "Referensi",
       "method": "GET",
       "title": "Kelas Rawat (LPK)",
       "pathTemplate": "/referensi/kelasrawat",
-      "contentType": "application/json; charset=utf-8"
+      "description": "Referensi kelas rawat VVIP, VIP, Kelas 1-3 (untuk LPK).",
+      "contentType": "application/json; charset=utf-8",
+      "params": [],
+      "bodyTemplate": "",
+      "bodyNotes": ""
     },
     {
       "id": "ref-dokter",
+      "moduleId": "referensi",
       "group": "Referensi",
       "method": "GET",
       "title": "Dokter Faskes (LPK)",
       "pathTemplate": "/referensi/dokter/{namaDokter}",
-      "contentType": "application/json; charset=utf-8"
+      "description": "Pencarian dokter internal faskes sesuai ConsID (untuk LPK).",
+      "contentType": "application/json; charset=utf-8",
+      "params": [
+        {
+          "key": "namaDokter",
+          "label": "Nama Dokter / DPJP",
+          "placeholder": "budi",
+          "defaultValue": "budi",
+          "required": true,
+          "kind": "text",
+          "options": []
+        }
+      ],
+      "bodyTemplate": "",
+      "bodyNotes": ""
     },
     {
       "id": "ref-spesialistik",
+      "moduleId": "referensi",
       "group": "Referensi",
       "method": "GET",
       "title": "Spesialistik (LPK)",
       "pathTemplate": "/referensi/spesialistik",
-      "contentType": "application/json; charset=utf-8"
+      "description": "Referensi daftar spesialistik medis (untuk LPK).",
+      "contentType": "application/json; charset=utf-8",
+      "params": [],
+      "bodyTemplate": "",
+      "bodyNotes": ""
     },
     {
       "id": "ref-ruangrawat",
+      "moduleId": "referensi",
       "group": "Referensi",
       "method": "GET",
       "title": "Ruang Rawat (LPK)",
       "pathTemplate": "/referensi/ruangrawat",
-      "contentType": "application/json; charset=utf-8"
+      "description": "Referensi daftar ruang rawat inap faskes (untuk LPK).",
+      "contentType": "application/json; charset=utf-8",
+      "params": [],
+      "bodyTemplate": "",
+      "bodyNotes": ""
     },
     {
       "id": "ref-carakeluar",
+      "moduleId": "referensi",
       "group": "Referensi",
       "method": "GET",
       "title": "Cara Keluar (LPK)",
       "pathTemplate": "/referensi/carakeluar",
-      "contentType": "application/json; charset=utf-8"
+      "description": "Referensi cara keluar pasien (Atas Persetujuan Dokter, Dirujuk, APS, Meninggal).",
+      "contentType": "application/json; charset=utf-8",
+      "params": [],
+      "bodyTemplate": "",
+      "bodyNotes": ""
     },
     {
       "id": "ref-pascapulang",
+      "moduleId": "referensi",
       "group": "Referensi",
       "method": "GET",
       "title": "Pasca Pulang (LPK)",
       "pathTemplate": "/referensi/pascapulang",
-      "contentType": "application/json; charset=utf-8"
+      "description": "Referensi kondisi pasca pulang pasien (Sembuh, Dirujuk, Pulang Paksa, Meninggal).",
+      "contentType": "application/json; charset=utf-8",
+      "params": [],
+      "bodyTemplate": "",
+      "bodyNotes": ""
     }
   ]
 }

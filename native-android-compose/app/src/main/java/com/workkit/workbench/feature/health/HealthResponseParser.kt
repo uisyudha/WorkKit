@@ -18,6 +18,8 @@ data class SummaryRecord(
     val title: String,
     val subtitle: String? = null,
     val fields: List<SummaryField> = emptyList(),
+    val resourceId: String? = null,
+    val suggestedVarName: String? = null,
 )
 
 data class FhirSummary(
@@ -196,6 +198,8 @@ object HealthResponseParser {
             title = title,
             subtitle = type,
             fields = fields.take(10),
+            resourceId = id,
+            suggestedVarName = if (id != null) HealthCatalogHelper.mapFhirSuggestedVar(type) else null,
         )
     }
 

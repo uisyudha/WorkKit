@@ -26,6 +26,7 @@ data class SatuSehatCredentials(
     val clientId: String = "",
     val clientSecret: String = "",
     val accessToken: String = "",
+    val tokenExpiresAt: Long = 0L,
 )
 
 const val DEFAULT_BPJS_DEV_URL = "https://apijkn-dev.bpjs-kesehatan.go.id/vclaim-rest-dev"
@@ -98,6 +99,7 @@ class HealthCredentialsStore @Inject constructor(
             clientId = prefs.getString("${p}client_id", "") ?: "",
             clientSecret = prefs.getString("${p}client_secret", "") ?: "",
             accessToken = prefs.getString("${p}access_token", "") ?: "",
+            tokenExpiresAt = prefs.getLong("${p}token_expires_at", 0L),
         )
     }
 
@@ -110,6 +112,32 @@ class HealthCredentialsStore @Inject constructor(
             .putString("${p}client_id", creds.clientId.trim())
             .putString("${p}client_secret", creds.clientSecret.trim())
             .putString("${p}access_token", creds.accessToken.trim())
+            .putLong("${p}token_expires_at", creds.tokenExpiresAt)
             .apply()
+    }
+
+    fun loadSessionVars(): Map<String, String> {
+        val raw = prefs.getStringSet("ss_session_var_keys", emptySet()).orEmpty()
+        return buildMap {
+            for (key in raw) {
+                val value = prefs.getString("ss_var_$key", "").orEmpty()
+                if (value.isNotBlank()) put(key, value)
+            }
+        }
+    }
+
+    fun saveSessionVar(key: String, value: String) {
+        val cleanKey = key.trim()
+        if (cleanKey.isEmpty()) return
+        val existing = prefs.getStringSet("ss_session_var_keys", emptySet()).orEmpty().toMutableSet()
+        val editor = prefs.edit()
+        if (value.isBlank()) {
+            existing.remove(cleanKey)
+            editor.remove("ss_var_$cleanKey")
+        } else {
+            existing.add(cleanKey)
+            editor.putString("ss_var_$cleanKey", value.trim())
+        }
+        editor.putStringSet("ss_session_var_keys", existing).apply()
     }
 }
