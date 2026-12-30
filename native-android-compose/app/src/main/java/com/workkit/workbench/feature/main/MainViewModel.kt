@@ -356,7 +356,7 @@ class MainViewModel @Inject constructor(
                         id = "qa_${UUID.randomUUID().toString().take(8)}",
                         label = cleanLabel,
                         url = normalizedUrl,
-                        brandKey = "custom",
+                        brandKey = inferBrandKey(normalizedUrl),
                         sortOrder = order,
                     )
                 )
@@ -370,7 +370,9 @@ class MainViewModel @Inject constructor(
         val normalizedUrl = normalizeShortcutUrl(rawUrl) ?: return
         if (cleanLabel.isEmpty()) return
         val existingIdx = uiState.value.shortcuts.indexOfFirst { it.id == id }
-        val existingBrand = uiState.value.shortcuts.getOrNull(existingIdx)?.brandKey ?: "custom"
+        val existingBrand = inferBrandKey(normalizedUrl).takeIf { it != "custom" }
+            ?: uiState.value.shortcuts.getOrNull(existingIdx)?.brandKey
+            ?: "custom"
         val order = if (existingIdx >= 0) existingIdx else uiState.value.shortcuts.size
         viewModelScope.launch {
             quickAccessDao.upsertAll(
@@ -400,6 +402,19 @@ class MainViewModel @Inject constructor(
             uiState.value.shortcuts.forEach { quickAccessDao.deleteById(it.id) }
             quickAccessDao.upsertAll(LegacyStorageMigrator.DEFAULT_SHORTCUTS)
             appLogger.log("Smart Browser", "SHORTCUT_RESET", "Pintasan dikembalikan ke default")
+        }
+    }
+
+    private fun inferBrandKey(url: String): String {
+        val host = runCatching { URI(url).host?.lowercase().orEmpty() }.getOrDefault("")
+        return when {
+            host.contains("music.youtube.") -> "youtube_music"
+            host.contains("youtube.") || host == "youtu.be" -> "youtube"
+            host.contains("spotify.") -> "spotify"
+            host.contains("google.") -> "google"
+            host.contains("wikipedia.") -> "wikipedia"
+            host.contains("bpjs-kesehatan.") -> "jkn"
+            else -> "custom"
         }
     }
 

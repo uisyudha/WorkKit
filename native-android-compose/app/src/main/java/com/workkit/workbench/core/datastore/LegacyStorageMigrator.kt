@@ -5,6 +5,7 @@ import com.workkit.workbench.core.database.QuickAccessDao
 import com.workkit.workbench.core.database.QuickAccessEntity
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -20,7 +21,12 @@ class LegacyStorageMigrator @Inject constructor(
     private val quickAccessDao: QuickAccessDao,
 ) {
     suspend fun ensureDefaultsAndMigrateLegacy() = withContext(Dispatchers.IO) {
-        if (quickAccessDao.count() == 0) {
+        val current = quickAccessDao.observeAll().first()
+        if (current.isEmpty()) {
+            quickAccessDao.upsertAll(DEFAULT_SHORTCUTS)
+        } else if (current.map { it.id }.toSet() == LEGACY_DEFAULT_IDS) {
+            // Upgrade untouched previous defaults to Google, YouTube, YT Music, and Spotify.
+            current.forEach { quickAccessDao.deleteById(it.id) }
             quickAccessDao.upsertAll(DEFAULT_SHORTCUTS)
         }
 
@@ -45,11 +51,18 @@ class LegacyStorageMigrator @Inject constructor(
     }
 
     companion object {
+        private val LEGACY_DEFAULT_IDS = setOf(
+            "qa_google",
+            "qa_youtube",
+            "qa_wikipedia",
+            "qa_jkn",
+        )
+
         val DEFAULT_SHORTCUTS = listOf(
             QuickAccessEntity("qa_google", "Google", "https://www.google.com", "google", 0),
             QuickAccessEntity("qa_youtube", "YouTube", "https://m.youtube.com", "youtube", 1),
-            QuickAccessEntity("qa_wikipedia", "Wikipedia", "https://id.wikipedia.org", "wikipedia", 2),
-            QuickAccessEntity("qa_jkn", "Portal JKN", "https://bpjs-kesehatan.go.id", "jkn", 3),
+            QuickAccessEntity("qa_yt_music", "YT Music", "https://music.youtube.com", "youtube_music", 2),
+            QuickAccessEntity("qa_spotify", "Spotify", "https://open.spotify.com", "spotify", 3),
         )
     }
 }

@@ -1021,6 +1021,48 @@ private fun ShortcutBrandIcon(brandKey: String) {
                 drawPath(tri, color = Color.White)
             }
         }
+        "youtube_music" -> {
+            Canvas(modifier = Modifier.size(28.dp)) {
+                val radius = size.minDimension / 2f
+                val center = Offset(size.width / 2f, size.height / 2f)
+                drawCircle(color = Color(0xFFFF0000), radius = radius, center = center)
+                drawCircle(
+                    color = Color.White,
+                    radius = radius * 0.62f,
+                    center = center,
+                    style = Stroke(width = 1.6.dp.toPx()),
+                )
+                val tri = Path().apply {
+                    moveTo(size.width * 0.43f, size.height * 0.34f)
+                    lineTo(size.width * 0.43f, size.height * 0.66f)
+                    lineTo(size.width * 0.68f, size.height * 0.50f)
+                    close()
+                }
+                drawPath(tri, color = Color.White)
+            }
+        }
+        "spotify" -> {
+            Canvas(modifier = Modifier.size(28.dp)) {
+                val radius = size.minDimension / 2f
+                val center = Offset(size.width / 2f, size.height / 2f)
+                drawCircle(color = Color(0xFF1DB954), radius = radius, center = center)
+                val wave1 = Path().apply {
+                    moveTo(size.width * 0.24f, size.height * 0.39f)
+                    quadraticTo(size.width * 0.51f, size.height * 0.28f, size.width * 0.78f, size.height * 0.43f)
+                }
+                val wave2 = Path().apply {
+                    moveTo(size.width * 0.28f, size.height * 0.53f)
+                    quadraticTo(size.width * 0.50f, size.height * 0.44f, size.width * 0.73f, size.height * 0.56f)
+                }
+                val wave3 = Path().apply {
+                    moveTo(size.width * 0.32f, size.height * 0.66f)
+                    quadraticTo(size.width * 0.49f, size.height * 0.59f, size.width * 0.68f, size.height * 0.69f)
+                }
+                drawPath(wave1, color = Color(0xFF121212), style = Stroke(width = 2.6.dp.toPx(), cap = StrokeCap.Round))
+                drawPath(wave2, color = Color(0xFF121212), style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round))
+                drawPath(wave3, color = Color(0xFF121212), style = Stroke(width = 1.9.dp.toPx(), cap = StrokeCap.Round))
+            }
+        }
         "wikipedia" -> {
             Text(
                 text = "W",

@@ -210,51 +210,52 @@ fun WorkBenchAppRoot(
                             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                             tonalElevation = 0.dp,
                         ) {
+                            val navigatePrimaryTab: (String) -> Unit = { route ->
+                                if (currentRoute != route) {
+                                    if (route == WorkBenchDestination.BrowserHome.route) {
+                                        val popped = navController.popBackStack(
+                                            WorkBenchDestination.BrowserHome.route,
+                                            inclusive = false,
+                                        )
+                                        if (!popped) {
+                                            navController.navigate(WorkBenchDestination.BrowserHome.route) {
+                                                popUpTo(0) { inclusive = true }
+                                                launchSingleTop = true
+                                            }
+                                        }
+                                    } else {
+                                        navController.navigate(route) {
+                                            popUpTo(WorkBenchDestination.BrowserHome.route) {
+                                                inclusive = false
+                                                saveState = false
+                                            }
+                                            launchSingleTop = true
+                                            restoreState = false
+                                        }
+                                    }
+                                }
+                            }
                             NavigationBarItem(
                                 selected = currentRoute == WorkBenchDestination.BrowserHome.route,
-                                onClick = {
-                                    navController.navigate(WorkBenchDestination.BrowserHome.route) {
-                                        popUpTo(WorkBenchDestination.BrowserHome.route) { saveState = true }
-                                        launchSingleTop = true
-                                        restoreState = true
-                                    }
-                                },
+                                onClick = { navigatePrimaryTab(WorkBenchDestination.BrowserHome.route) },
                                 icon = { Icon(Icons.Outlined.Public, contentDescription = null) },
                                 label = { Text(HomeTab.BROWSER.label) },
                             )
                             NavigationBarItem(
                                 selected = currentRoute == WorkBenchDestination.Tools.route,
-                                onClick = {
-                                    navController.navigate(WorkBenchDestination.Tools.route) {
-                                        popUpTo(WorkBenchDestination.BrowserHome.route) { saveState = true }
-                                        launchSingleTop = true
-                                        restoreState = true
-                                    }
-                                },
+                                onClick = { navigatePrimaryTab(WorkBenchDestination.Tools.route) },
                                 icon = { Icon(Icons.Outlined.GridView, contentDescription = null) },
                                 label = { Text(HomeTab.TOOLS.label) },
                             )
                             NavigationBarItem(
                                 selected = currentRoute == WorkBenchDestination.Queue.route,
-                                onClick = {
-                                    navController.navigate(WorkBenchDestination.Queue.route) {
-                                        popUpTo(WorkBenchDestination.BrowserHome.route) { saveState = true }
-                                        launchSingleTop = true
-                                        restoreState = true
-                                    }
-                                },
+                                onClick = { navigatePrimaryTab(WorkBenchDestination.Queue.route) },
                                 icon = { Icon(Icons.Outlined.FormatListBulleted, contentDescription = null) },
                                 label = { Text(HomeTab.QUEUE.label) },
                             )
                             NavigationBarItem(
                                 selected = currentRoute == WorkBenchDestination.Logs.route,
-                                onClick = {
-                                    navController.navigate(WorkBenchDestination.Logs.route) {
-                                        popUpTo(WorkBenchDestination.BrowserHome.route) { saveState = true }
-                                        launchSingleTop = true
-                                        restoreState = true
-                                    }
-                                },
+                                onClick = { navigatePrimaryTab(WorkBenchDestination.Logs.route) },
                                 icon = { Icon(Icons.Outlined.ReceiptLong, contentDescription = null) },
                                 label = { Text(HomeTab.LOGS.label) },
                             )
@@ -342,6 +343,7 @@ fun WorkBenchAppRoot(
                         adShieldEnabled = uiState.preferences.adShieldEnabled,
                         adBlockExceptions = uiState.preferences.adBlockExceptions,
                         privacyMode = uiState.preferences.privacyMode,
+                        isDarkTheme = uiState.preferences.darkTheme,
                         onSubmitAddress = { raw ->
                             val url = viewModel.resolveBrowserInput(raw)
                             val id = activeTab?.id
@@ -366,6 +368,18 @@ fun WorkBenchAppRoot(
                         onCloseAllPrivate = browserTabManager::closeAllPrivateTabs,
                         onToggleDesktop = { activeTab?.id?.let(browserTabManager::toggleDesktopMode) },
                         onToggleAdShield = { viewModel.setAdShieldEnabled(!uiState.preferences.adShieldEnabled) },
+                        onTogglePrivacyMode = {
+                            val next = !uiState.preferences.privacyMode
+                            viewModel.setPrivacyMode(next)
+                            val targetTab = tabsSnapshot.tabs.firstOrNull { it.isPrivate == next }
+                            if (targetTab != null) {
+                                browserTabManager.switchTab(targetTab.id)
+                            } else {
+                                val home = if (next) "https://duckduckgo.com" else "https://www.google.com"
+                                browserTabManager.openNewTab(home, next)
+                            }
+                        },
+                        onToggleTheme = viewModel::toggleDarkTheme,
                         onToggleSiteException = { host ->
                             val matching = uiState.preferences.adBlockExceptions.filter { host == it || host.endsWith(".$it") }
                             if (matching.isNotEmpty()) {
