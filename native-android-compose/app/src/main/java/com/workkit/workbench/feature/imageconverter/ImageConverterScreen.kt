@@ -372,11 +372,15 @@ fun ImageConverterScreen(
         try {
             val intent = ImageConverterEngine.buildShareIntent(context, item.meta)
             context.startActivity(Intent.createChooser(intent, "Bagikan ${item.meta.outputFilename}"))
-            appLogger.log("Image Converter", "SHARE", "Membagikan ${item.meta.outputFilename}", LogLevel.INFO)
+            scope.launch {
+                appLogger.log("Image Converter", "SHARE", "Membagikan ${item.meta.outputFilename}", LogLevel.INFO)
+            }
         } catch (err: Throwable) {
             val msg = err.message ?: "Gagal membagikan berkas."
             errorMsg = msg
-            appLogger.log("Image Converter", "SHARE_FAIL", msg, LogLevel.WARNING)
+            scope.launch {
+                appLogger.log("Image Converter", "SHARE_FAIL", msg, LogLevel.WARNING)
+            }
         } finally {
             busyResultId = null
         }

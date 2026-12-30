@@ -29,7 +29,7 @@ import androidx.compose.material.icons.outlined.EventRepeat
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Medication
 import androidx.compose.material.icons.outlined.MenuBook
-import androidx.compose.material.icons.outlined.Monitoring
+import androidx.compose.material.icons.outlined.Analytics
 import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SwapHoriz
@@ -98,7 +98,7 @@ fun bpjsModuleIcon(iconName: String): ImageVector = when (iconName) {
     "receipt_long" -> Icons.Outlined.ReceiptLong
     "swap_horiz" -> Icons.Outlined.SwapHoriz
     "event_repeat" -> Icons.Outlined.EventRepeat
-    "monitoring" -> Icons.Outlined.Monitoring
+    "monitoring" -> Icons.Outlined.Analytics
     "assignment" -> Icons.Outlined.Assignment
     "medication" -> Icons.Outlined.Medication
     "menu_book" -> Icons.Outlined.MenuBook

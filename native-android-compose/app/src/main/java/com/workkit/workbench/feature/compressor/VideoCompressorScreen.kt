@@ -293,12 +293,12 @@ fun VideoCompressorScreen(
                         createdAt = System.currentTimeMillis(),
                     )
                 )
+                appLogger.log(
+                    "Compressor",
+                    "START",
+                    "Kompresi ${source.meta.name} -> ${targetDims.width}x${targetDims.height} ${codec.badge} (${VideoCompressorPlanner.formatBitrateMbps(compressionPlan.videoBitrate)})",
+                )
             }
-            appLogger.log(
-                "Compressor",
-                "START",
-                "Kompresi ${source.meta.name} -> ${targetDims.width}x${targetDims.height} ${codec.badge} (${VideoCompressorPlanner.formatBitrateMbps(compressionPlan.videoBitrate)})",
-            )
             transformer.start(editedItem, stagingFile.absolutePath)
         }
     }

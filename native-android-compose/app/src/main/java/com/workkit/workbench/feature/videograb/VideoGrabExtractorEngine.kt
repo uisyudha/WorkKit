@@ -169,9 +169,8 @@ class VideoGrabExtractorEngine @Inject constructor(
         _tasks.update { listOf(initialTask) + it.take(19) }
         cancelledIds.remove(taskId)
 
-        appLogger.log("Video Grab", "START", "Memulai unduhan ${mode.label} (${option.label}): ${info.title}")
-
         val job = scope.launch {
+            appLogger.log("Video Grab", "START", "Memulai unduhan ${mode.label} (${option.label}): ${info.title}")
             val stagingDir = File(context.cacheDir, "videograb_staging/$taskId").apply { mkdirs() }
             try {
                 syncTaskToRoom(
@@ -348,8 +347,8 @@ class VideoGrabExtractorEngine @Inject constructor(
         }
         scope.launch {
             runCatching { downloadDao.updateStatus(taskId, DownloadStatus.CANCELLED.name, "Dibatalkan pengguna") }
+            appLogger.log("Video Grab", "CANCEL", "Unduhan $taskId dibatalkan", LogLevel.WARNING)
         }
-        appLogger.log("Video Grab", "CANCEL", "Unduhan $taskId dibatalkan", LogLevel.WARNING)
     }
 
     fun clearFinishedTasks() {

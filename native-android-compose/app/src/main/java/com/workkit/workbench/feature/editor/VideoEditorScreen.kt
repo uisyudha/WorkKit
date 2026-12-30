@@ -535,12 +535,12 @@ fun VideoEditorScreen(
                         createdAt = System.currentTimeMillis(),
                     )
                 )
+                appLogger.log(
+                    "Editor",
+                    "EXPORT_START",
+                    "Mengekspor ${clips.size} klip (${VideoEditorPlanner.shortTime(totalOutDuration)}) -> ${targetDims.width}x${targetDims.height} ${codec.badge}",
+                )
             }
-            appLogger.log(
-                "Editor",
-                "EXPORT_START",
-                "Mengekspor ${clips.size} klip (${VideoEditorPlanner.shortTime(totalOutDuration)}) -> ${targetDims.width}x${targetDims.height} ${codec.badge}",
-            )
             transformer.start(composition, stagingFile.absolutePath)
         }
     }
@@ -1076,7 +1076,9 @@ fun VideoEditorScreen(
                                             currentSec = splitPt
                                             exoPlayer.pause()
                                             isPlaying = false
-                                            appLogger.log("Editor", "SPLIT", "Split klip #${safeIndex + 1} di ${VideoEditorPlanner.shortTimeDec(splitPt)}")
+                                            scope.launch {
+                                                appLogger.log("Editor", "SPLIT", "Split klip #${safeIndex + 1} di ${VideoEditorPlanner.shortTimeDec(splitPt)}")
+                                            }
                                         }
                                     },
                                     modifier = Modifier.weight(1f),
@@ -1102,7 +1104,9 @@ fun VideoEditorScreen(
                                         )
                                         clips = nextList
                                         selectedIndex = nextIdx
-                                        appLogger.log("Editor", "DUPLICATE", "Menduplikasi klip #${safeIndex + 1}")
+                                        scope.launch {
+                                            appLogger.log("Editor", "DUPLICATE", "Menduplikasi klip #${safeIndex + 1}")
+                                        }
                                     },
                                     modifier = Modifier.weight(1f),
                                 )

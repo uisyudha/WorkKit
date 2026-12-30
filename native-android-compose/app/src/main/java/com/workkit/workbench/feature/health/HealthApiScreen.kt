@@ -325,10 +325,10 @@ fun HealthApiScreen(
                 val expiresAt = System.currentTimeMillis() + (outcome.expiresInSec * 1000L)
                 ssCreds = ssCreds.copy(accessToken = outcome.accessToken, tokenExpiresAt = expiresAt)
                 credentialsStore.saveSatuSehat(ssCreds)
-                appLogger.log("SATUSEHAT", LogLevel.INFO, "Token OAuth2 diperoleh (${outcome.latencyMs} ms)")
+                appLogger.log("SATUSEHAT", "TOKEN_OK", "Token OAuth2 diperoleh (${outcome.latencyMs} ms)", LogLevel.SUCCESS)
                 Toast.makeText(context, "Token OAuth2 berhasil diperbarui", Toast.LENGTH_SHORT).show()
             } else {
-                appLogger.log("SATUSEHAT", LogLevel.ERROR, outcome.error ?: "Gagal ambil token")
+                appLogger.log("SATUSEHAT", "TOKEN_FAIL", outcome.error ?: "Gagal ambil token", LogLevel.ERROR)
             }
             if (switchToResponse) {
                 ssResponse = HealthApiResponse(
@@ -374,7 +374,7 @@ fun HealthApiScreen(
                         tokenExpiresAt = System.currentTimeMillis() + (outcome.expiresInSec * 1000L),
                     )
                     credentialsStore.saveSatuSehat(ssCreds)
-                    appLogger.log("SATUSEHAT", LogLevel.INFO, "Auto-refresh token OAuth2 berhasil")
+                    appLogger.log("SATUSEHAT", "TOKEN_REFRESH", "Auto-refresh token OAuth2 berhasil", LogLevel.INFO)
                 } else {
                     ssResponse = HealthApiResponse(
                         statusCode = outcome.statusCode,
@@ -406,8 +406,9 @@ fun HealthApiScreen(
             ssSection = HealthSectionTab.RESPONSE
             appLogger.log(
                 "SATUSEHAT",
-                if (resp.statusCode in 200..299) LogLevel.INFO else LogLevel.WARN,
+                "REQUEST",
                 "${op.method} $ssResolvedRelative → HTTP ${resp.statusCode} (${resp.latencyMs} ms)",
+                if (resp.statusCode in 200..299) LogLevel.INFO else LogLevel.WARNING,
             )
             ssSending = false
         }
@@ -455,8 +456,9 @@ fun HealthApiScreen(
             bpjsSection = HealthSectionTab.RESPONSE
             appLogger.log(
                 "BPJS",
-                if (resp.statusCode in 200..299 && resp.decryptStatus != "decrypt-failed") LogLevel.INFO else LogLevel.WARN,
+                "REQUEST",
                 "${ep.method} ${ep.pathTemplate} → HTTP ${resp.statusCode} (${resp.latencyMs} ms, ${resp.decryptStatus})",
+                if (resp.statusCode in 200..299 && resp.decryptStatus != "decrypt-failed") LogLevel.INFO else LogLevel.WARNING,
             )
             bpjsSending = false
         }
