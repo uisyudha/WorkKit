@@ -226,31 +226,31 @@ fun SmartBrowserScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(54.dp)
+                        .height(46.dp)
                         .padding(horizontal = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    // Back button (40dp Chrome touch target)
+                    // Back button (36dp compact touch target)
                     IconButton(
                         onClick = {
                             if (activeTab?.canGoBack == true) onBack() else onCloseToHome()
                         },
-                        modifier = Modifier.size(40.dp),
+                        modifier = Modifier.size(36.dp),
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
                             contentDescription = "Kembali",
                             tint = headerFg,
-                            modifier = Modifier.size(20.dp),
+                            modifier = Modifier.size(19.dp),
                         )
                     }
 
-                    // Chrome Pill Omnibox (40dp height using BasicTextField — NOT bulky OutlinedTextField)
+                    // Chrome Pill Omnibox (36dp height using BasicTextField)
                     Row(
                         modifier = Modifier
                             .weight(1f)
-                            .height(40.dp)
+                            .height(36.dp)
                             .clip(RoundedCornerShape(999.dp))
                             .background(pillBg)
                             .border(
@@ -1142,12 +1142,12 @@ private fun ChromeTabsSwitcherOverlay(
             .background(MaterialTheme.colorScheme.background)
             .windowInsetsPadding(WindowInsets.safeDrawing),
     ) {
-        // Chrome Tab Switcher Header (56dp)
+        // Chrome Tab Switcher Header (48dp compact)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(56.dp)
-                .padding(horizontal = 12.dp),
+                .height(48.dp)
+                .padding(horizontal = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {

@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -53,8 +52,6 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -81,6 +78,7 @@ import androidx.media3.transformer.Transformer
 import com.workkit.workbench.core.common.AppLogger
 import com.workkit.workbench.core.database.MediaTaskDao
 import com.workkit.workbench.core.database.MediaTaskEntity
+import com.workkit.workbench.core.designsystem.component.CompactTopAppBar
 import com.workkit.workbench.core.designsystem.theme.WorkBenchColors
 import com.workkit.workbench.domain.model.LogLevel
 import com.workkit.workbench.domain.model.TaskStatus
@@ -305,41 +303,46 @@ fun VideoCompressorScreen(
 
     Scaffold(
         topBar = {
-            Column {
-                TopAppBar(
-                    windowInsets = WindowInsets(0),
-                    title = {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            CompactTopAppBar(
+                title = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = "Video Compressor",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = semantic.tileTealBg,
+                            border = BorderStroke(1.dp, semantic.tileTealFg.copy(alpha = 0.25f)),
                         ) {
-                            Text("Video Compressor", fontWeight = FontWeight.Bold)
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = semantic.tileTealBg,
-                                border = BorderStroke(1.dp, semantic.tileTealFg.copy(alpha = 0.25f)),
-                            ) {
-                                Text(
-                                    text = codec.badge,
-                                    color = semantic.tileTealFg,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                                )
-                            }
+                            Text(
+                                text = codec.badge,
+                                color = semantic.tileTealFg,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                            )
                         }
-                    },
-                    navigationIcon = {
-                        IconButton(onClick = onBack) {
-                            Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Kembali")
-                        }
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                    ),
-                )
-                HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
-            }
+                    }
+                },
+                navigationIcon = {
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier.size(36.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                            contentDescription = "Kembali",
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                },
+            )
         },
         bottomBar = {
             Surface(

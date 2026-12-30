@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -64,8 +63,6 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -90,6 +87,7 @@ import com.workkit.workbench.core.common.AppLogger
 import com.workkit.workbench.core.datastore.BpjsCredentials
 import com.workkit.workbench.core.datastore.HealthCredentialsStore
 import com.workkit.workbench.core.datastore.SatuSehatCredentials
+import com.workkit.workbench.core.designsystem.component.CompactTopAppBar
 import com.workkit.workbench.core.designsystem.theme.WorkBenchColors
 import com.workkit.workbench.domain.model.LogLevel
 import kotlinx.coroutines.launch
@@ -480,8 +478,7 @@ fun HealthApiScreen(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        TopAppBar(
-            windowInsets = WindowInsets(0),
+        CompactTopAppBar(
             title = {
                 Text(
                     text = "SATUSEHAT & JKN",
@@ -490,8 +487,15 @@ fun HealthApiScreen(
                 )
             },
             navigationIcon = {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Kembali")
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier.size(36.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                        contentDescription = "Kembali",
+                        modifier = Modifier.size(20.dp),
+                    )
                 }
             },
             actions = {
@@ -503,17 +507,24 @@ fun HealthApiScreen(
                             text = if (isProduction) "Prod" else if (provider == HealthProviderTab.BPJS) "Dev" else "Staging",
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
                         )
                     },
-                    modifier = Modifier.padding(end = 4.dp),
+                    modifier = Modifier
+                        .height(30.dp)
+                        .padding(end = 2.dp),
                 )
-                IconButton(onClick = { showCredsDialog = true }) {
-                    Icon(Icons.Outlined.Key, contentDescription = "Kredensial API")
+                IconButton(
+                    onClick = { showCredsDialog = true },
+                    modifier = Modifier.size(36.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Key,
+                        contentDescription = "Kredensial API",
+                        modifier = Modifier.size(20.dp),
+                    )
                 }
             },
-            colors = TopAppBarDefaults.topAppBarColors(
-                containerColor = MaterialTheme.colorScheme.surface,
-            ),
         )
 
         // Provider switcher

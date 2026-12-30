@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -60,8 +59,6 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -83,6 +80,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.workkit.workbench.core.common.AppLogger
+import com.workkit.workbench.core.designsystem.component.CompactTopAppBar
 import com.workkit.workbench.core.designsystem.theme.WorkBenchColors
 import com.workkit.workbench.domain.model.LogLevel
 import kotlinx.coroutines.launch
@@ -192,46 +190,58 @@ fun VideoGrabScreen(
 
     Scaffold(
         topBar = {
-            Column {
-                TopAppBar(
-                    windowInsets = WindowInsets(0),
-                    title = {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            CompactTopAppBar(
+                title = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = "Video Grab",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = semantic.tileBlueBg,
+                            border = BorderStroke(1.dp, semantic.tileBlueFg.copy(alpha = 0.25f)),
                         ) {
-                            Text("Video Grab", fontWeight = FontWeight.Bold)
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = semantic.tileBlueBg,
-                                border = BorderStroke(1.dp, semantic.tileBlueFg.copy(alpha = 0.25f)),
-                            ) {
-                                Text(
-                                    text = "YT-DLP",
-                                    color = semantic.tileBlueFg,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                                )
-                            }
+                            Text(
+                                text = "YT-DLP",
+                                color = semantic.tileBlueFg,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                            )
                         }
-                    },
-                    navigationIcon = {
-                        IconButton(onClick = onBack) {
-                            Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Kembali")
-                        }
-                    },
-                    actions = {
-                        IconButton(onClick = onOpenDownloadManager) {
-                            Icon(Icons.Outlined.Downloading, contentDescription = "Download Manager")
-                        }
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                    ),
-                )
-                HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
-            }
+                    }
+                },
+                navigationIcon = {
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier.size(36.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                            contentDescription = "Kembali",
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                },
+                actions = {
+                    IconButton(
+                        onClick = onOpenDownloadManager,
+                        modifier = Modifier.size(36.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Downloading,
+                            contentDescription = "Download Manager",
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                },
+            )
         },
         bottomBar = {
             val info = inspectResult

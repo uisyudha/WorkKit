@@ -3,11 +3,18 @@ package com.workkit.workbench.core.navigation
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.DarkMode
@@ -22,23 +29,25 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.compose.NavHost
@@ -48,6 +57,7 @@ import androidx.navigation.compose.rememberNavController
 import com.workkit.workbench.core.common.AppLogger
 import com.workkit.workbench.core.database.MediaTaskDao
 import com.workkit.workbench.core.datastore.HealthCredentialsStore
+import com.workkit.workbench.core.designsystem.component.CompactTopAppBar
 import com.workkit.workbench.core.designsystem.theme.WorkBenchTheme
 import com.workkit.workbench.domain.model.HomeTab
 import com.workkit.workbench.domain.model.ToolId
@@ -141,124 +151,155 @@ fun WorkBenchAppRoot(
         Scaffold(
             topBar = {
                 if (isPrimaryTab) {
-                    Column {
-                        TopAppBar(
-                            title = {
+                    CompactTopAppBar(
+                        modifier = Modifier.statusBarsPadding(),
+                        title = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(24.dp)
+                                        .clip(RoundedCornerShape(7.dp))
+                                        .background(
+                                            Brush.linearGradient(
+                                                colors = listOf(Color(0xFF0F766E), Color(0xFF1D4ED8))
+                                            )
+                                        ),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = "W",
+                                        color = Color.White,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        lineHeight = 13.sp,
+                                    )
+                                }
                                 Text(
                                     text = "WorkBench",
                                     fontWeight = FontWeight.Bold,
                                 )
-                            },
-                            colors = TopAppBarDefaults.topAppBarColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                            ),
-                            actions = {
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    modifier = Modifier.padding(end = 12.dp),
+                            }
+                        },
+                        actions = {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.padding(end = 6.dp),
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(9.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainer,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                    modifier = Modifier.size(32.dp),
                                 ) {
-                                    Surface(
-                                        shape = RoundedCornerShape(10.dp),
-                                        color = MaterialTheme.colorScheme.surfaceContainer,
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                        modifier = Modifier.size(36.dp),
-                                    ) {
-                                        IconButton(onClick = { viewModel.toggleDarkTheme() }) {
-                                            Icon(
-                                                imageVector = if (uiState.preferences.darkTheme) {
-                                                    Icons.Outlined.LightMode
-                                                } else {
-                                                    Icons.Outlined.DarkMode
-                                                },
-                                                contentDescription = "Ubah tema",
-                                                modifier = Modifier.size(18.dp),
-                                            )
-                                        }
-                                    }
-                                    Surface(
-                                        shape = RoundedCornerShape(10.dp),
-                                        color = MaterialTheme.colorScheme.surfaceContainer,
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                        modifier = Modifier.size(36.dp),
-                                    ) {
-                                        IconButton(
-                                            onClick = {
-                                                navController.navigate(WorkBenchDestination.Settings.route) {
-                                                    launchSingleTop = true
-                                                }
+                                    IconButton(onClick = { viewModel.toggleDarkTheme() }) {
+                                        Icon(
+                                            imageVector = if (uiState.preferences.darkTheme) {
+                                                Icons.Outlined.LightMode
+                                            } else {
+                                                Icons.Outlined.DarkMode
                                             },
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Outlined.Settings,
-                                                contentDescription = "Pengaturan",
-                                                modifier = Modifier.size(18.dp),
-                                            )
-                                        }
+                                            contentDescription = "Ubah tema",
+                                            modifier = Modifier.size(17.dp),
+                                        )
                                     }
                                 }
-                            },
-                        )
-                        HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
-                    }
+                                Surface(
+                                    shape = RoundedCornerShape(9.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainer,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                    modifier = Modifier.size(32.dp),
+                                ) {
+                                    IconButton(
+                                        onClick = {
+                                            navController.navigate(WorkBenchDestination.Settings.route) {
+                                                launchSingleTop = true
+                                            }
+                                        },
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Settings,
+                                            contentDescription = "Pengaturan",
+                                            modifier = Modifier.size(17.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        },
+                    )
                 }
             },
             bottomBar = {
                 if (!isFullScreenBrowser && isPrimaryTab) {
-                    Column {
-                        HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
-                        NavigationBar(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                            tonalElevation = 0.dp,
-                        ) {
-                            val navigatePrimaryTab: (String) -> Unit = { route ->
-                                if (currentRoute != route) {
-                                    if (route == WorkBenchDestination.BrowserHome.route) {
-                                        val popped = navController.popBackStack(
-                                            WorkBenchDestination.BrowserHome.route,
-                                            inclusive = false,
-                                        )
-                                        if (!popped) {
-                                            navController.navigate(WorkBenchDestination.BrowserHome.route) {
-                                                popUpTo(0) { inclusive = true }
-                                                launchSingleTop = true
-                                            }
-                                        }
-                                    } else {
-                                        navController.navigate(route) {
-                                            popUpTo(WorkBenchDestination.BrowserHome.route) {
-                                                inclusive = false
-                                                saveState = false
-                                            }
-                                            launchSingleTop = true
-                                            restoreState = false
-                                        }
+                    val navigatePrimaryTab: (String) -> Unit = { route ->
+                        if (currentRoute != route) {
+                            if (route == WorkBenchDestination.BrowserHome.route) {
+                                val popped = navController.popBackStack(
+                                    WorkBenchDestination.BrowserHome.route,
+                                    inclusive = false,
+                                )
+                                if (!popped) {
+                                    navController.navigate(WorkBenchDestination.BrowserHome.route) {
+                                        popUpTo(0) { inclusive = true }
+                                        launchSingleTop = true
                                     }
                                 }
+                            } else {
+                                navController.navigate(route) {
+                                    popUpTo(WorkBenchDestination.BrowserHome.route) {
+                                        inclusive = false
+                                        saveState = false
+                                    }
+                                    launchSingleTop = true
+                                    restoreState = false
+                                }
                             }
-                            NavigationBarItem(
-                                selected = currentRoute == WorkBenchDestination.BrowserHome.route,
-                                onClick = { navigatePrimaryTab(WorkBenchDestination.BrowserHome.route) },
-                                icon = { Icon(Icons.Outlined.Public, contentDescription = null) },
-                                label = { Text(HomeTab.BROWSER.label) },
-                            )
-                            NavigationBarItem(
-                                selected = currentRoute == WorkBenchDestination.Tools.route,
-                                onClick = { navigatePrimaryTab(WorkBenchDestination.Tools.route) },
-                                icon = { Icon(Icons.Outlined.GridView, contentDescription = null) },
-                                label = { Text(HomeTab.TOOLS.label) },
-                            )
-                            NavigationBarItem(
-                                selected = currentRoute == WorkBenchDestination.Queue.route,
-                                onClick = { navigatePrimaryTab(WorkBenchDestination.Queue.route) },
-                                icon = { Icon(Icons.Outlined.FormatListBulleted, contentDescription = null) },
-                                label = { Text(HomeTab.QUEUE.label) },
-                            )
-                            NavigationBarItem(
-                                selected = currentRoute == WorkBenchDestination.Logs.route,
-                                onClick = { navigatePrimaryTab(WorkBenchDestination.Logs.route) },
-                                icon = { Icon(Icons.Outlined.ReceiptLong, contentDescription = null) },
-                                label = { Text(HomeTab.LOGS.label) },
-                            )
+                        }
+                    }
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        tonalElevation = 0.dp,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(modifier = Modifier.navigationBarsPadding()) {
+                            HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(58.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                CompactNavTabItem(
+                                    selected = currentRoute == WorkBenchDestination.BrowserHome.route,
+                                    icon = Icons.Outlined.Public,
+                                    label = HomeTab.BROWSER.label,
+                                    onClick = { navigatePrimaryTab(WorkBenchDestination.BrowserHome.route) },
+                                    modifier = Modifier.weight(1f),
+                                )
+                                CompactNavTabItem(
+                                    selected = currentRoute == WorkBenchDestination.Tools.route,
+                                    icon = Icons.Outlined.GridView,
+                                    label = HomeTab.TOOLS.label,
+                                    onClick = { navigatePrimaryTab(WorkBenchDestination.Tools.route) },
+                                    modifier = Modifier.weight(1f),
+                                )
+                                CompactNavTabItem(
+                                    selected = currentRoute == WorkBenchDestination.Queue.route,
+                                    icon = Icons.Outlined.FormatListBulleted,
+                                    label = HomeTab.QUEUE.label,
+                                    onClick = { navigatePrimaryTab(WorkBenchDestination.Queue.route) },
+                                    modifier = Modifier.weight(1f),
+                                )
+                                CompactNavTabItem(
+                                    selected = currentRoute == WorkBenchDestination.Logs.route,
+                                    icon = Icons.Outlined.ReceiptLong,
+                                    label = HomeTab.LOGS.label,
+                                    onClick = { navigatePrimaryTab(WorkBenchDestination.Logs.route) },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
                         }
                     }
                 }
@@ -538,5 +579,47 @@ fun WorkBenchAppRoot(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun CompactNavTabItem(
+    selected: Boolean,
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val tint = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+    Column(
+        modifier = modifier
+            .height(58.dp)
+            .clickable(onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(999.dp))
+                .background(if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+                .padding(horizontal = 16.dp, vertical = 3.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = tint,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontSize = 11.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            ),
+            color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+        )
     }
 }
