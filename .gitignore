@@ -1,5 +1,26 @@
-node_modules/
-dist/
-android/
+# Gradle & Android build artifacts
+.gradle/
+build/
+app/build/
+captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+!releases/WorkBench-debug.apk
+*.aab
+*.ap_
+*.dex
+local.properties
+
+# Android Studio / IntelliJ
+.idea/
+*.iml
+
+# Keystores (keep committed CI debug keystore explicitly allowed)
+*.jks
+*.keystore
+!.github/signing/debug.keystore
+
+# OS & logs
 .DS_Store
 *.log

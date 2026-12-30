@@ -20,8 +20,8 @@ All notable changes to **WorkKit / WorkBench** are documented in this file.
 - Menyelaraskan urutan parameter dan `LogLevel.WARNING` di `HealthApiScreen`, serta mengganti `Icons.Outlined.Monitoring` menjadi `Icons.Outlined.Analytics` di `HealthExplorerSheets`.
 
 ### Removed & Documentation
-- Menghapus artefak build Capacitor lama yang sudah tidak direferensikan (`capacitor.config.json`, `.github/scripts/patch-android-gradle.mjs`, `.github/scripts/compute-version.mjs`). Berkas `src/`, `server.ts`, `package.json`, dan `native-android/` dipertahankan sementara untuk preview AI Studio (port `3000`) dan referensi fitur parsial yang belum selesai diporting.
-- Memperbarui `README.md` dan `NATIVE_MIGRATION_AUDIT.md` sesuai arsitektur `native-android-compose/` dan workflow `.github/workflows/build-native-compose.yml`.
+- Menghapus seluruh berkas legacy React/Vite/Capacitor (`src/`, `server.ts`, `public/`, `tests/`, `native-android/`, `index.html`, `package.json`, `bun.lock`, `tsconfig.json`, `vite.config.ts`, `capacitor.config.json`, `.github/scripts/*`) dan memindahkan proyek Android Compose (`native-android-compose/*`) ke root repository (`app/`, `gradle/`, `build.gradle.kts`, `settings.gradle.kts`, `gradle.properties`) agar siap diimpor langsung ke AI Studio (Android) maupun Android Studio.
+- Memperbarui path Gradle (`app/build.gradle.kts`), `.github/workflows/build-native-compose.yml`, `.gitignore`, `README.md`, dan `NATIVE_MIGRATION_AUDIT.md` untuk struktur root-level Android.
 
 ## [1.3.1] - 2026-12-28
 

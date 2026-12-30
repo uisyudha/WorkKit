@@ -107,11 +107,9 @@ jobs:
           fi
 
       - name: Run Unit Tests
-        working-directory: native-android-compose
         run: gradle testDebugUnitTest --no-daemon
 
       - name: Build Debug APK
-        working-directory: native-android-compose
         env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
@@ -121,7 +119,7 @@ jobs:
       - name: Prepare APK output & verify signature
         run: |
           mkdir -p releases
-          cp native-android-compose/app/build/outputs/apk/debug/app-debug.apk releases/WorkBench-debug.apk
+          cp app/build/outputs/apk/debug/app-debug.apk releases/WorkBench-debug.apk
           rm -f android_ci_release.keystore
           APK_BYTES=$(wc -c < releases/WorkBench-debug.apk | tr -d ' ')
           APK_MB=$(( APK_BYTES / 1024 / 1024 ))

@@ -15,8 +15,8 @@ android {
     val ciVersionCode = System.getenv("APP_VERSION_CODE")?.toIntOrNull() ?: 20000001
     val ciVersionName = System.getenv("APP_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "2.0.0-native-alpha1"
     val useCustomKeystore = System.getenv("USE_CUSTOM_KEYSTORE") == "true"
-    val customKeystoreFile = rootProject.file("../android_ci_release.keystore")
-    val repoDebugKeystoreFile = rootProject.file("../.github/signing/debug.keystore")
+    val customKeystoreFile = rootProject.file("android_ci_release.keystore")
+    val repoDebugKeystoreFile = rootProject.file(".github/signing/debug.keystore")
 
     defaultConfig {
         applicationId = "com.workkit.workbench"

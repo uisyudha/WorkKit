@@ -1,7 +1,7 @@
-# WorkBench Native Android Migration Audit (`native-android-compose/`)
+# WorkBench Native Android Migration Audit
 
-> **Status**: Sebagian besar fitur inti (7 modul + shell 4 tab + Settings) telah diporting ke **Kotlin + Jetpack Compose + Material 3** di `native-android-compose/`. Masih terdapat beberapa fitur lanjutan/sekunder yang bersifat **parsial atau belum diporting** (lihat Bagian 2 & 3).
-> **Kebijakan Pembersihan**: Berkas build Capacitor yang sudah tidak dipakai (`capacitor.config.json`, `.github/scripts/patch-android-gradle.mjs`, `.github/scripts/compute-version.mjs`) telah dihapus. Berkas `src/`, `server.ts`, `package.json`, `vite.config.ts`, `index.html`, `public/`, `tests/`, dan `native-android/` **masih dipertahankan** karena (1) menjadi referensi fitur parsial/tersisa, dan (2) diperlukan agar preview web AI Studio (port `3000`), `compile_applet`, serta `lint_applet` tetap berjalan.
+> **Status**: Seluruh modul inti dan fitur lanjutan utama telah diporting ke **Kotlin + Jetpack Compose + Material 3** di root repository (`app/`, `gradle/`, `build.gradle.kts`, `settings.gradle.kts`).
+> **Kebijakan Pembersihan**: Seluruh berkas legacy React/Vite/Capacitor (`src/`, `server.ts`, `public/`, `tests/`, `native-android/`, `index.html`, `package.json`, `bun.lock`, `tsconfig.json`, `vite.config.ts`, `capacitor.config.json`, `.github/scripts/*`) telah dihapus (sudah dicadangkan di branch GitHub terpisah) sehingga repository ini siap diimpor langsung ke **AI Studio (Android)** maupun **Android Studio**.
 
 ---
 
@@ -9,17 +9,15 @@
 
 | Lapisan | Teknologi | Lokasi | Status |
 |---|---|---|---|
-| Aplikasi Android Utama (Native) | Kotlin 2.0.21, Jetpack Compose, Material 3, Hilt, Room, DataStore, Security Crypto, Media3 1.5.1, OkHttp 4.12, WorkManager 2.10, GeckoView 134, Chaquopy 16.1 (Python 3.11 + `yt-dlp`) | `native-android-compose/` | **Aktif (Target Utama)** |
+| Aplikasi Android Utama (Native) | Kotlin 2.0.21, Jetpack Compose, Material 3, Hilt, Room, DataStore, Security Crypto, Media3 1.5.1, OkHttp 4.12, WorkManager 2.10, GeckoView 134, Chaquopy 16.1 (Python 3.11 + `yt-dlp`) | `app/`, `gradle/`, root Gradle | **Aktif (Root Project)** |
 | CI/CD APK Native | GitHub Actions (`ubuntu-latest`), Java 17, Android SDK, Gradle 8.10.2, Python 3.11, `softprops/action-gh-release@v3` (tag `latest`, tanpa upload artifact) | `.github/workflows/build-native-compose.yml` | **Aktif** |
-| Web Preview / Referensi Legacy | React 19, TypeScript 5.7, Vite 6, Tailwind CSS 4, Express 4 (`tsx server.ts`) | `src/`, `server.ts`, `public/`, `tests/` | **Dipertahankan (Preview AI Studio & Referensi)** |
-| Referensi Native Lama (Capacitor) | Java WebView/FGS/DoH plugin & skrip Python lama | `native-android/` | **Dipertahankan sebagai Referensi** |
-| Artefak Build Capacitor Lama | `capacitor.config.json`, `.github/scripts/*`, `build-apk.yml` | Root & `.github/` | **Sudah Dihapus** |
+| Legacy Web/React/Capacitor | Dihapus dari branch ini (tersedia di branch cadangan GitHub) | — | **Sudah Dihapus** |
 
 ---
 
 ## 2. Matriks Audit Paritas Fitur (React/Capacitor → Kotlin Native)
 
-| Modul | Status Paritas | Sudah Diporting di `native-android-compose/` | Belum / Parsial dibanding React/Capacitor |
+| Modul | Status Paritas | Sudah Diporting di `app/` | Catatan / Sengaja Tidak Dibundel |
 |---|---|---|---|
 | **Shell Utama (`Browser \| Tools \| Queue \| Logs`)** | **Lengkap ✅** | Navigasi bawah 4 tab, Material 3 Light/Dark theme, double-back exit, Room + DataStore + EncryptedSharedPreferences, `LegacyStorageMigrator`. | — |
 | **Browser Home** | **Lengkap ✅** | Omnibox URL/pencarian *(tanpa ikon mikrofon)*, Akses Cepat default (`Google`, `YouTube`, `YouTube Music`, `Spotify` + CRUD & reset), Riwayat terbaru, ringkasan tugas aktif, kartu Alat Cepat. | — |
@@ -34,7 +32,7 @@
 
 ---
 
-## 3. Unit Test JVM Tersedia (`native-android-compose/app/src/test/`)
+## 3. Unit Test JVM Tersedia (`app/src/test/`)
 
 1. `AdBlockDecisionTest.kt`
 2. `BrowserTabStoreTest.kt`
@@ -61,6 +59,6 @@ Container Linux AI Studio **tidak mendukung emulator Android secara langsung** k
 - perangkat akselerasi virtualisasi `/dev/kvm`,
 - dan panel preview AI Studio khusus menampilkan aplikasi web HTTP di port `3000`.
 
-**Alternatif Pengujian Native APK**:
-- Unduh APK terbaru dari **GitHub Releases** (tag `latest`) yang dibangun oleh `.github/workflows/build-native-compose.yml` lalu pasang di HP Android fisik.
-- Buka folder `native-android-compose/` di **Android Studio** lokal untuk menjalankan emulator dan debugging Compose.
+**Langkah Pengujian Native APK**:
+- Dorong (*push*) repository ini ke GitHub agar `.github/workflows/build-native-compose.yml` membangun APK terbaru ke **GitHub Releases** (tag `latest`).
+- Import repository ini langsung ke **AI Studio sebagai proyek Android** atau buka folder root di **Android Studio** lokal.
