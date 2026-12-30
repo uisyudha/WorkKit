@@ -5,6 +5,7 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.hilt)
     alias(libs.plugins.ksp)
+    id("com.chaquo.python")
 }
 
 android {
@@ -90,6 +91,21 @@ android {
         }
         jniLibs {
             pickFirsts += "**/libc++_shared.so"
+        }
+    }
+}
+
+chaquopy {
+    defaultConfig {
+        version = "3.11"
+        val envBuildPython = System.getenv("CHAQUOPY_BUILD_PYTHON")?.takeIf { it.isNotBlank() }
+        if (envBuildPython != null) {
+            buildPython(envBuildPython)
+        }
+        pip {
+            install("yt-dlp")
+            install("requests")
+            install("certifi")
         }
     }
 }

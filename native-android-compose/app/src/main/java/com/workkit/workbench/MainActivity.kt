@@ -15,7 +15,7 @@ import com.workkit.workbench.core.navigation.WorkBenchAppRoot
 import com.workkit.workbench.feature.browser.BrowserTabManager
 import com.workkit.workbench.feature.downloads.DownloadManagerController
 import com.workkit.workbench.feature.health.HealthApiRepository
-import com.workkit.workbench.feature.videograb.VideoGrabInspector
+import com.workkit.workbench.feature.videograb.VideoGrabExtractorEngine
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 
@@ -26,7 +26,7 @@ class MainActivity : ComponentActivity() {
     @Inject lateinit var downloadManagerController: DownloadManagerController
     @Inject lateinit var healthCredentialsStore: HealthCredentialsStore
     @Inject lateinit var healthApiRepository: HealthApiRepository
-    @Inject lateinit var videoGrabInspector: VideoGrabInspector
+    @Inject lateinit var videoGrabExtractorEngine: VideoGrabExtractorEngine
     @Inject lateinit var mediaTaskDao: MediaTaskDao
     @Inject lateinit var appLogger: AppLogger
 
@@ -39,7 +39,7 @@ class MainActivity : ComponentActivity() {
                 downloadManagerController = downloadManagerController,
                 healthCredentialsStore = healthCredentialsStore,
                 healthApiRepository = healthApiRepository,
-                videoGrabInspector = videoGrabInspector,
+                videoGrabExtractorEngine = videoGrabExtractorEngine,
                 mediaTaskDao = mediaTaskDao,
                 appLogger = appLogger,
                 onEnterPip = ::enterPipIfSupported,

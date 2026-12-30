@@ -4,7 +4,7 @@ import kotlinx.serialization.Serializable
 
 enum class ToolId(val routeKey: String, val displayName: String) {
     SMART_BROWSER("smart-browser", "Smart Browser"),
-    VIDEO_GRAB("videograb", "VideoGrab"),
+    VIDEO_GRAB("videograb", "Video Grab"),
     COMPRESSOR("compressor", "Video Compressor"),
     EDITOR("editor", "Video Editor"),
     IMAGE_CONVERTER("image-converter", "Image Converter"),

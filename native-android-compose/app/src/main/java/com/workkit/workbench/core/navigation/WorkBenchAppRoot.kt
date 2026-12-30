@@ -66,7 +66,7 @@ import com.workkit.workbench.feature.main.MainViewModel
 import com.workkit.workbench.feature.queue.QueueScreen
 import com.workkit.workbench.feature.settings.SettingsScreen
 import com.workkit.workbench.feature.tools.ToolsHubScreen
-import com.workkit.workbench.feature.videograb.VideoGrabInspector
+import com.workkit.workbench.feature.videograb.VideoGrabExtractorEngine
 import com.workkit.workbench.feature.videograb.VideoGrabScreen
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -76,7 +76,7 @@ fun WorkBenchAppRoot(
     downloadManagerController: DownloadManagerController,
     healthCredentialsStore: HealthCredentialsStore,
     healthApiRepository: HealthApiRepository,
-    videoGrabInspector: VideoGrabInspector,
+    videoGrabExtractorEngine: VideoGrabExtractorEngine,
     mediaTaskDao: MediaTaskDao,
     appLogger: AppLogger,
     onEnterPip: () -> Unit,
@@ -408,15 +408,12 @@ fun WorkBenchAppRoot(
                 }
                 composable(WorkBenchDestination.VideoGrab.route) {
                     VideoGrabScreen(
-                        inspector = videoGrabInspector,
+                        extractorEngine = videoGrabExtractorEngine,
                         appLogger = appLogger,
-                        onEnqueueDownload = { url, name ->
-                            downloadManagerController.enqueueHttpDownload(
-                                url = url,
-                                filenameHint = name,
-                                source = "videograb",
-                                wifiOnly = uiState.preferences.wifiOnlyDownloads,
-                            )
+                        videoOutputDir = uiState.preferences.videoOutputDir,
+                        audioOutputDir = uiState.preferences.audioOutputDir,
+                        autoRegisterGallery = uiState.preferences.autoRegisterGallery,
+                        onOpenDownloadManager = {
                             navController.navigate(WorkBenchDestination.Downloads.route) { launchSingleTop = true }
                         },
                         onOpenInBrowser = { url ->
@@ -430,6 +427,8 @@ fun WorkBenchAppRoot(
                     VideoCompressorScreen(
                         mediaTaskDao = mediaTaskDao,
                         appLogger = appLogger,
+                        videoOutputDir = uiState.preferences.videoOutputDir,
+                        autoRegisterGallery = uiState.preferences.autoRegisterGallery,
                         onBack = { navController.popBackStack() },
                     )
                 }
@@ -437,6 +436,8 @@ fun WorkBenchAppRoot(
                     VideoEditorScreen(
                         mediaTaskDao = mediaTaskDao,
                         appLogger = appLogger,
+                        videoOutputDir = uiState.preferences.videoOutputDir,
+                        autoRegisterGallery = uiState.preferences.autoRegisterGallery,
                         onBack = { navController.popBackStack() },
                     )
                 }
@@ -444,6 +445,7 @@ fun WorkBenchAppRoot(
                     ImageConverterScreen(
                         mediaTaskDao = mediaTaskDao,
                         appLogger = appLogger,
+                        autoRegisterGallery = uiState.preferences.autoRegisterGallery,
                         onBack = { navController.popBackStack() },
                     )
                 }

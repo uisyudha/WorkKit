@@ -463,7 +463,7 @@ fun BrowserHomeScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     QuickToolTile(
-                        label = "VideoGrab",
+                        label = "Video Grab",
                         icon = Icons.Outlined.Download,
                         tileBg = semantic.tileBlueBg,
                         iconFg = semantic.tileBlueFg,

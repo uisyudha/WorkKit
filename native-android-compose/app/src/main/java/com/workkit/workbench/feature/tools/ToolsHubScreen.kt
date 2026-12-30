@@ -117,9 +117,9 @@ fun ToolsHubScreen(
             ToolCardMeta(
                 id = ToolId.VIDEO_GRAB,
                 category = ToolCategory.MEDIA,
-                description = "Inspeksi tautan media, info YouTube & kirim ke unduhan",
-                keywords = "download url youtube mp3 mp4 extractor",
-                defaultBadge = "Siap",
+                description = "Ekstraktor Python yt-dlp untuk unduh video MP4 & audio saja",
+                keywords = "download url youtube yt-dlp mp3 m4a mp4 audio kualitas extractor",
+                defaultBadge = "YT-DLP",
                 badgeTone = BadgeTone.ACCENT,
                 icon = Icons.Outlined.Download,
                 iconTinted = true,

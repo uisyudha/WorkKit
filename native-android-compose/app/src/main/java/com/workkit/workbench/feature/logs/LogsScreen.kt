@@ -66,7 +66,7 @@ fun LogsScreen(
     val modules = listOf(
         "ALL",
         "Smart Browser",
-        "VideoGrab",
+        "Video Grab",
         "Compressor",
         "Editor",
         "Image Converter",
