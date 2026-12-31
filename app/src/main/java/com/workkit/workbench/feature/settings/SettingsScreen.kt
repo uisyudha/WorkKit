@@ -101,6 +101,7 @@ fun SettingsScreen(
     onSetMaxConcurrent: (Int) -> Unit,
     onSaveOutputDirs: (String, String, String) -> Unit,
     onSetAutoRegisterGallery: (Boolean) -> Unit,
+    onOpenPluginManager: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -230,6 +231,21 @@ fun SettingsScreen(
                                 valueRange = 1f..6f,
                                 steps = 4,
                             )
+                        }
+                    }
+                    item {
+                        SettingsSectionCard("Modul & Plugin") {
+                            Text(
+                                text = "Pasang atau perbarui plugin Video Grab langsung dari GitHub Releases, serta aktif/nonaktifkan modul bawaan.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            OutlinedButton(
+                                onClick = onOpenPluginManager,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text("Kelola Modul & Plugin")
+                            }
                         }
                     }
                     item {

@@ -50,6 +50,8 @@ class UserPreferencesDataStore @Inject constructor(
         val VIDEO_OUTPUT_DIR = stringPreferencesKey("video_output_dir")
         val AUDIO_OUTPUT_DIR = stringPreferencesKey("audio_output_dir")
         val AUTO_REGISTER_GALLERY = booleanPreferencesKey("auto_register_gallery")
+        val DISABLED_MODULES = stringSetPreferencesKey("disabled_modules")
+        val PLUGIN_MANIFEST_URL = stringPreferencesKey("plugin_manifest_url")
         val LEGACY_MIGRATED = booleanPreferencesKey("legacy_storage_migrated_v1")
     }
 
@@ -86,6 +88,8 @@ class UserPreferencesDataStore @Inject constructor(
             videoOutputDir = prefs[Keys.VIDEO_OUTPUT_DIR] ?: "/Movies/WorkKit",
             audioOutputDir = prefs[Keys.AUDIO_OUTPUT_DIR] ?: "/Music/WorkKit",
             autoRegisterGallery = prefs[Keys.AUTO_REGISTER_GALLERY] ?: true,
+            disabledModules = prefs[Keys.DISABLED_MODULES] ?: emptySet(),
+            pluginManifestUrl = prefs[Keys.PLUGIN_MANIFEST_URL] ?: "",
         )
     }
 
@@ -170,6 +174,19 @@ class UserPreferencesDataStore @Inject constructor(
         context.workBenchDataStore.edit {
             it[Keys.BLOCKED_REDIRECTS] = (it[Keys.BLOCKED_REDIRECTS] ?: 0L) + 1L
         }
+    }
+
+    suspend fun setModuleEnabled(moduleKey: String, enabled: Boolean) {
+        val clean = moduleKey.trim()
+        if (clean.isEmpty()) return
+        context.workBenchDataStore.edit { prefs ->
+            val current = prefs[Keys.DISABLED_MODULES] ?: emptySet()
+            prefs[Keys.DISABLED_MODULES] = if (enabled) current - clean else current + clean
+        }
+    }
+
+    suspend fun setPluginManifestUrl(url: String) {
+        context.workBenchDataStore.edit { it[Keys.PLUGIN_MANIFEST_URL] = url.trim() }
     }
 
     suspend fun markLegacyMigrated() {

@@ -43,12 +43,14 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Compress
+import androidx.compose.material.icons.outlined.ContentCut
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FolderCopy
 import androidx.compose.material.icons.outlined.HealthAndSafety
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.RemoveModerator
@@ -293,12 +295,28 @@ fun BrowserHomeScreen(
             }
         }
 
-        // 3. Alat Cepat — 4 clean tonal tiles without border clutter
+        // 3. Alat Cepat — up to 4 clean tonal tiles respecting disabledModules
         item(key = "quick_tools") {
+            val disabled = uiState.preferences.disabledModules
+            val allQuickCandidates = listOf(
+                Triple(ToolId.VIDEO_GRAB, "Video Grab", Icons.Outlined.Download) to (semantic.tileBlueBg to semantic.tileBlueFg),
+                Triple(ToolId.COMPRESSOR, "Compressor", Icons.Outlined.Compress) to (semantic.tileTealBg to semantic.tileTealFg),
+                Triple(ToolId.HEALTH_API, "SATUSEHAT", Icons.Outlined.HealthAndSafety) to (semantic.tileGreenBg to semantic.tileGreenFg),
+                Triple(ToolId.DOWNLOAD_MANAGER, "Download", Icons.Outlined.FolderCopy) to (semantic.tileIndigoBg to semantic.tileIndigoFg),
+                Triple(ToolId.EDITOR, "Editor", Icons.Outlined.ContentCut) to (semantic.tileTealBg to semantic.tileTealFg),
+                Triple(ToolId.IMAGE_CONVERTER, "Gambar", Icons.Outlined.Image) to (semantic.tileBlueBg to semantic.tileBlueFg),
+            )
+            val activeQuickTools = allQuickCandidates
+                .filter { (meta, _) -> meta.first == ToolId.VIDEO_GRAB || !disabled.contains(meta.first.name) }
+                .take(4)
+            val visibleModuleCount = ToolId.entries.count { tool ->
+                tool == ToolId.SMART_BROWSER || tool == ToolId.VIDEO_GRAB || !disabled.contains(tool.name)
+            }
+
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 SectionHeader(
                     title = "Alat Cepat",
-                    actionLabel = "Lihat Semua (${ToolId.entries.size})",
+                    actionLabel = "Lihat Semua ($visibleModuleCount)",
                     onActionClick = onSeeAllTools,
                 )
 
@@ -308,38 +326,20 @@ fun BrowserHomeScreen(
                         .padding(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    QuickToolTile(
-                        label = "Video Grab",
-                        icon = Icons.Outlined.Download,
-                        tileBg = semantic.tileBlueBg,
-                        iconFg = semantic.tileBlueFg,
-                        onClick = { onOpenTool(ToolId.VIDEO_GRAB) },
-                        modifier = Modifier.weight(1f),
-                    )
-                    QuickToolTile(
-                        label = "Compressor",
-                        icon = Icons.Outlined.Compress,
-                        tileBg = semantic.tileTealBg,
-                        iconFg = semantic.tileTealFg,
-                        onClick = { onOpenTool(ToolId.COMPRESSOR) },
-                        modifier = Modifier.weight(1f),
-                    )
-                    QuickToolTile(
-                        label = "SATUSEHAT",
-                        icon = Icons.Outlined.HealthAndSafety,
-                        tileBg = semantic.tileGreenBg,
-                        iconFg = semantic.tileGreenFg,
-                        onClick = { onOpenTool(ToolId.HEALTH_API) },
-                        modifier = Modifier.weight(1f),
-                    )
-                    QuickToolTile(
-                        label = "Download",
-                        icon = Icons.Outlined.FolderCopy,
-                        tileBg = semantic.tileIndigoBg,
-                        iconFg = semantic.tileIndigoFg,
-                        onClick = { onOpenTool(ToolId.DOWNLOAD_MANAGER) },
-                        modifier = Modifier.weight(1f),
-                    )
+                    activeQuickTools.forEach { (meta, colors) ->
+                        val (toolId, label, icon) = meta
+                        QuickToolTile(
+                            label = label,
+                            icon = icon,
+                            tileBg = colors.first,
+                            iconFg = colors.second,
+                            onClick = { onOpenTool(toolId) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    repeat((4 - activeQuickTools.size).coerceAtLeast(0)) {
+                        Spacer(modifier = Modifier.weight(1f))
+                    }
                 }
             }
         }

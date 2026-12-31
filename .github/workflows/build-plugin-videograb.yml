@@ -1,0 +1,168 @@
+name: Build Video Grab Plugin APK
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    paths:
+      - 'plugin-videograb/**'
+      - '.github/workflows/build-plugin-videograb.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-plugin-videograb-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-plugin-videograb:
+    name: Build & Publish Video Grab Companion Plugin
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Setup Java 17 (Temurin)
+        uses: actions/setup-java@v5
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Setup Gradle 8.10.2
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+
+      - name: Setup Python 3.11 (for Chaquopy yt-dlp)
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Export Python path for Chaquopy
+        run: echo "CHAQUOPY_BUILD_PYTHON=$(which python3)" >> "$GITHUB_ENV"
+
+      - name: Compute Video Grab plugin version
+        run: |
+          # Monotonic UTC epoch-minute code since 2025-01-01 so updates always beat older Core/plugin builds.
+          PLUGIN_EPOCH_MIN=$(( ( $(date -u +%s) - 1735689600 ) / 60 ))
+          if [ "$PLUGIN_EPOCH_MIN" -lt 1 ]; then
+            PLUGIN_EPOCH_MIN=1
+          fi
+          PLUGIN_VERSION_CODE=$(( 20000000 + PLUGIN_EPOCH_MIN ))
+          PLUGIN_VERSION_NAME="1.0.${PLUGIN_EPOCH_MIN}"
+          echo "PLUGIN_VIDEOGRAB_VERSION_CODE=$PLUGIN_VERSION_CODE" >> "$GITHUB_ENV"
+          echo "PLUGIN_VIDEOGRAB_VERSION_NAME=$PLUGIN_VERSION_NAME" >> "$GITHUB_ENV"
+          echo "Video Grab plugin version: versionName=$PLUGIN_VERSION_NAME, versionCode=$PLUGIN_VERSION_CODE"
+
+      - name: Restore cached debug keystore backup (if not yet committed)
+        uses: actions/cache@v4
+        with:
+          path: .github/signing/debug.keystore
+          key: workbench-debug-keystore-v1
+
+      - name: Setup consistent Android signing keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          mkdir -p ~/.android .github/signing
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > android_ci_release.keystore
+            echo "USE_CUSTOM_KEYSTORE=true" >> "$GITHUB_ENV"
+            echo "Using custom keystore from ANDROID_KEYSTORE_BASE64 secret."
+          elif [ -f ".github/signing/debug.keystore" ]; then
+            cp .github/signing/debug.keystore ~/.android/debug.keystore
+            echo "USE_CUSTOM_KEYSTORE=false" >> "$GITHUB_ENV"
+            echo "Restored persistent debug keystore from .github/signing/debug.keystore."
+          else
+            echo "::error::No signing keystore found (.github/signing/debug.keystore or ANDROID_KEYSTORE_BASE64)."
+            exit 1
+          fi
+
+      - name: Run Video Grab Plugin Unit Tests
+        run: gradle :plugin-videograb:testDebugUnitTest --no-daemon
+
+      - name: Build Video Grab Plugin Debug & Release APKs
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: gradle :plugin-videograb:assembleDebug :plugin-videograb:assembleRelease --no-daemon
+
+      - name: Prepare plugin APK & generate plugins.json
+        run: |
+          mkdir -p releases
+          cp plugin-videograb/build/outputs/apk/debug/plugin-videograb-debug.apk releases/WorkBench-VideoGrab-debug.apk
+          cp plugin-videograb/build/outputs/apk/release/plugin-videograb-release.apk releases/WorkBench-VideoGrab-release.apk
+          rm -f android_ci_release.keystore
+
+          PLUGIN_REL_BYTES=$(wc -c < releases/WorkBench-VideoGrab-release.apk | tr -d ' ')
+          PLUGIN_REL_MB=$(( PLUGIN_REL_BYTES / 1024 / 1024 ))
+          PLUGIN_DBG_BYTES=$(wc -c < releases/WorkBench-VideoGrab-debug.apk | tr -d ' ')
+          PLUGIN_DBG_MB=$(( PLUGIN_DBG_BYTES / 1024 / 1024 ))
+          PLUGIN_CERT_SHA256=$(keytool -printcert -jarfile releases/WorkBench-VideoGrab-release.apk | grep -m1 "SHA256:" | xargs || true)
+
+          python3 - <<'PY'
+          import datetime, hashlib, json, os
+
+          apk_path = "releases/WorkBench-VideoGrab-release.apk"
+          h = hashlib.sha256()
+          with open(apk_path, "rb") as f:
+              for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                  h.update(chunk)
+          sha256_hex = h.hexdigest()
+          size_bytes = os.path.getsize(apk_path)
+
+          repo = os.environ.get("GITHUB_REPOSITORY", "").strip()
+          version_name = os.environ.get("PLUGIN_VIDEOGRAB_VERSION_NAME", "1.0.0")
+          version_code = int(os.environ.get("PLUGIN_VIDEOGRAB_VERSION_CODE", "20000001"))
+          download_url = f"https://github.com/{repo}/releases/download/latest/WorkBench-VideoGrab-release.apk"
+
+          manifest = {
+              "schemaVersion": 1,
+              "updatedAt": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+              "plugins": [
+                  {
+                      "id": "videograb",
+                      "name": "Video Grab",
+                      "packageName": "com.workkit.workbench.plugin.videograb",
+                      "description": "Ekstraktor Python yt-dlp untuk unduh video MP4 & audio saja (M4A/WEBM/OPUS).",
+                      "versionName": version_name,
+                      "versionCode": version_code,
+                      "downloadUrl": download_url,
+                      "sizeBytes": size_bytes,
+                      "sha256": sha256_hex,
+                      "minCoreVersionCode": 1,
+                      "releaseNotes": f"Update mandiri plugin Video Grab dari {repo} — arm64-v8a."
+                  }
+              ]
+          }
+
+          with open("releases/plugins.json", "w", encoding="utf-8") as out:
+              json.dump(manifest, out, indent=2, ensure_ascii=False)
+          print(json.dumps(manifest, indent=2, ensure_ascii=False))
+          PY
+
+          echo "PLUGIN_REL_MB=$PLUGIN_REL_MB" >> "$GITHUB_ENV"
+          echo "PLUGIN_DBG_MB=$PLUGIN_DBG_MB" >> "$GITHUB_ENV"
+          echo "PLUGIN_CERT_SHA256=$PLUGIN_CERT_SHA256" >> "$GITHUB_ENV"
+
+      - name: Update plugin assets in 'latest' GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: latest
+          files: |
+            releases/WorkBench-VideoGrab-release.apk
+            releases/WorkBench-VideoGrab-debug.apk
+            releases/plugins.json
+          overwrite_files: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

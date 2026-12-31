@@ -22,7 +22,7 @@ concurrency:
 
 jobs:
   build-native-compose:
-    name: Build WorkBench Native Compose APK (GeckoView)
+    name: Build WorkBench Core & Video Grab Plugin APKs
     runs-on: ubuntu-latest
 
     steps:
@@ -45,7 +45,7 @@ jobs:
         with:
           gradle-version: '8.10.2'
 
-      - name: Setup Python 3.11 (for Chaquopy yt-dlp)
+      - name: Setup Python 3.11 (for Chaquopy yt-dlp plugin & manifest generation)
         uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -53,7 +53,7 @@ jobs:
       - name: Export Python path for Chaquopy
         run: echo "CHAQUOPY_BUILD_PYTHON=$(which python3)" >> "$GITHUB_ENV"
 
-      - name: Compute native app version & build number
+      - name: Compute Core & Plugin versions
         run: |
           if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
             BASE_VERSION="${GITHUB_REF_NAME#v}"
@@ -68,9 +68,21 @@ jobs:
           RUN_NUM=${GITHUB_RUN_NUMBER:-1}
           VERSION_CODE=$(( MAJ * 10000000 + MIN * 100000 + PAT * 1000 + RUN_NUM ))
           VERSION_NAME="${BASE_VERSION}+${RUN_NUM}"
+
+          # Monotonic UTC epoch-minute code since 2025-01-01 so full & plugin-only workflows never downgrade each other.
+          PLUGIN_EPOCH_MIN=$(( ( $(date -u +%s) - 1735689600 ) / 60 ))
+          if [ "$PLUGIN_EPOCH_MIN" -lt 1 ]; then
+            PLUGIN_EPOCH_MIN=1
+          fi
+          PLUGIN_VERSION_CODE=$(( 20000000 + PLUGIN_EPOCH_MIN ))
+          PLUGIN_VERSION_NAME="1.0.${PLUGIN_EPOCH_MIN}"
+
           echo "APP_VERSION_CODE=$VERSION_CODE" >> "$GITHUB_ENV"
           echo "APP_VERSION_NAME=$VERSION_NAME" >> "$GITHUB_ENV"
-          echo "Computed Native Compose version: versionName=$VERSION_NAME, versionCode=$VERSION_CODE"
+          echo "PLUGIN_VIDEOGRAB_VERSION_CODE=$PLUGIN_VERSION_CODE" >> "$GITHUB_ENV"
+          echo "PLUGIN_VIDEOGRAB_VERSION_NAME=$PLUGIN_VERSION_NAME" >> "$GITHUB_ENV"
+          echo "Core version: versionName=$VERSION_NAME, versionCode=$VERSION_CODE"
+          echo "Video Grab plugin version: versionName=$PLUGIN_VERSION_NAME, versionCode=$PLUGIN_VERSION_CODE"
 
       - name: Restore cached debug keystore backup (if not yet committed)
         uses: actions/cache@v4
@@ -114,39 +126,98 @@ jobs:
             fi
           fi
 
-      - name: Run Unit Tests
-        run: gradle testDebugUnitTest --no-daemon
+      - name: Run Unit Tests (Core & Video Grab Plugin)
+        run: gradle :app:testDebugUnitTest :plugin-videograb:testDebugUnitTest --no-daemon
 
-      - name: Build Debug & Release APKs
+      - name: Build Debug & Release APKs (Core & Video Grab Plugin)
         env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: gradle assembleDebug assembleRelease --no-daemon
+        run: gradle :app:assembleDebug :app:assembleRelease :plugin-videograb:assembleDebug :plugin-videograb:assembleRelease --no-daemon
 
-      - name: Prepare APK outputs & verify signatures
+      - name: Prepare APK outputs, verify signatures & generate plugins.json
         run: |
           mkdir -p releases
           cp app/build/outputs/apk/debug/app-debug.apk releases/WorkBench-debug.apk
           cp app/build/outputs/apk/release/app-release.apk releases/WorkBench-release.apk
+          cp plugin-videograb/build/outputs/apk/debug/plugin-videograb-debug.apk releases/WorkBench-VideoGrab-debug.apk
+          cp plugin-videograb/build/outputs/apk/release/plugin-videograb-release.apk releases/WorkBench-VideoGrab-release.apk
           rm -f android_ci_release.keystore
 
           DEBUG_BYTES=$(wc -c < releases/WorkBench-debug.apk | tr -d ' ')
           DEBUG_MB=$(( DEBUG_BYTES / 1024 / 1024 ))
           RELEASE_BYTES=$(wc -c < releases/WorkBench-release.apk | tr -d ' ')
           RELEASE_MB=$(( RELEASE_BYTES / 1024 / 1024 ))
+          PLUGIN_REL_BYTES=$(wc -c < releases/WorkBench-VideoGrab-release.apk | tr -d ' ')
+          PLUGIN_REL_MB=$(( PLUGIN_REL_BYTES / 1024 / 1024 ))
+          PLUGIN_DBG_BYTES=$(wc -c < releases/WorkBench-VideoGrab-debug.apk | tr -d ' ')
+          PLUGIN_DBG_MB=$(( PLUGIN_DBG_BYTES / 1024 / 1024 ))
 
           DEBUG_SHA256=$(keytool -printcert -jarfile releases/WorkBench-debug.apk | grep -m1 "SHA256:" | xargs || true)
           RELEASE_SHA256=$(keytool -printcert -jarfile releases/WorkBench-release.apk | grep -m1 "SHA256:" | xargs || true)
+          PLUGIN_CERT_SHA256=$(keytool -printcert -jarfile releases/WorkBench-VideoGrab-release.apk | grep -m1 "SHA256:" | xargs || true)
+
+          RELEASE_TAG="latest"
+          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            RELEASE_TAG="${GITHUB_REF_NAME}"
+          fi
+          export RELEASE_TAG
+
+          python3 - <<'PY'
+          import datetime, hashlib, json, os
+
+          apk_path = "releases/WorkBench-VideoGrab-release.apk"
+          h = hashlib.sha256()
+          with open(apk_path, "rb") as f:
+              for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                  h.update(chunk)
+          sha256_hex = h.hexdigest()
+          size_bytes = os.path.getsize(apk_path)
+
+          repo = os.environ.get("GITHUB_REPOSITORY", "").strip()
+          tag = os.environ.get("RELEASE_TAG", "latest").strip() or "latest"
+          version_name = os.environ.get("PLUGIN_VIDEOGRAB_VERSION_NAME", "1.0.0")
+          version_code = int(os.environ.get("PLUGIN_VIDEOGRAB_VERSION_CODE", "20000001"))
+          download_url = f"https://github.com/{repo}/releases/download/{tag}/WorkBench-VideoGrab-release.apk"
+
+          manifest = {
+              "schemaVersion": 1,
+              "updatedAt": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+              "plugins": [
+                  {
+                      "id": "videograb",
+                      "name": "Video Grab",
+                      "packageName": "com.workkit.workbench.plugin.videograb",
+                      "description": "Ekstraktor Python yt-dlp untuk unduh video MP4 & audio saja (M4A/WEBM/OPUS).",
+                      "versionName": version_name,
+                      "versionCode": version_code,
+                      "downloadUrl": download_url,
+                      "sizeBytes": size_bytes,
+                      "sha256": sha256_hex,
+                      "minCoreVersionCode": 1,
+                      "releaseNotes": f"Build otomatis dari {repo} ({tag}) — arm64-v8a."
+                  }
+              ]
+          }
+
+          with open("releases/plugins.json", "w", encoding="utf-8") as out:
+              json.dump(manifest, out, indent=2, ensure_ascii=False)
+          print(json.dumps(manifest, indent=2, ensure_ascii=False))
+          PY
 
           echo "DEBUG_APK_MB=$DEBUG_MB" >> "$GITHUB_ENV"
           echo "RELEASE_APK_MB=$RELEASE_MB" >> "$GITHUB_ENV"
+          echo "PLUGIN_REL_MB=$PLUGIN_REL_MB" >> "$GITHUB_ENV"
+          echo "PLUGIN_DBG_MB=$PLUGIN_DBG_MB" >> "$GITHUB_ENV"
           echo "DEBUG_CERT_SHA256=$DEBUG_SHA256" >> "$GITHUB_ENV"
           echo "RELEASE_CERT_SHA256=$RELEASE_SHA256" >> "$GITHUB_ENV"
+          echo "PLUGIN_CERT_SHA256=$PLUGIN_CERT_SHA256" >> "$GITHUB_ENV"
 
-          echo "Debug APK: ${DEBUG_MB} MB (${DEBUG_BYTES} bytes) | $DEBUG_SHA256"
-          echo "Release APK: ${RELEASE_MB} MB (${RELEASE_BYTES} bytes) | $RELEASE_SHA256"
-          keytool -printcert -jarfile releases/WorkBench-release.apk | head -n 15 || true
+          echo "Core Release APK: ${RELEASE_MB} MB (${RELEASE_BYTES} bytes) | $RELEASE_SHA256"
+          echo "Core Debug APK: ${DEBUG_MB} MB (${DEBUG_BYTES} bytes) | $DEBUG_SHA256"
+          echo "Plugin Video Grab Release APK: ${PLUGIN_REL_MB} MB (${PLUGIN_REL_BYTES} bytes) | $PLUGIN_CERT_SHA256"
+          echo "Plugin Video Grab Debug APK: ${PLUGIN_DBG_MB} MB (${PLUGIN_DBG_BYTES} bytes)"
 
       - name: Write APK build summary
         run: |
@@ -155,14 +226,16 @@ jobs:
             SIGN_NOTE="Custom release keystore (ANDROID_KEYSTORE_BASE64)"
           fi
           {
-            echo "### WorkBench Native Compose APKs (GeckoView)"
+            echo "### WorkBench Core + Video Grab Plugin APKs"
             echo "- **Target ABI**: \`arm64-v8a\`"
-            echo "- **Version Name**: \`${{ env.APP_VERSION_NAME }}\`"
-            echo "- **Version Code**: \`${{ env.APP_VERSION_CODE }}\`"
+            echo "- **Core Version**: \`${{ env.APP_VERSION_NAME }}\` (\`${{ env.APP_VERSION_CODE }}\`)"
+            echo "- **Video Grab Plugin Version**: \`${{ env.PLUGIN_VIDEOGRAB_VERSION_NAME }}\` (\`${{ env.PLUGIN_VIDEOGRAB_VERSION_CODE }}\`)"
             echo "- **Signing**: $SIGN_NOTE"
-            echo "- **Release APK (R8 minified)**: \`${{ env.RELEASE_APK_MB }} MB\` (\`${{ env.RELEASE_CERT_SHA256 }}\`)"
-            echo "- **Debug APK**: \`${{ env.DEBUG_APK_MB }} MB\` (\`${{ env.DEBUG_CERT_SHA256 }}\`)"
-            echo "- **Download**: Available under **GitHub Releases** (\`latest\` / version tag) — no GitHub Actions artifact uploaded to preserve free-tier storage."
+            echo "- **Core Release APK (R8 minified)**: \`${{ env.RELEASE_APK_MB }} MB\` (\`${{ env.RELEASE_CERT_SHA256 }}\`)"
+            echo "- **Core Debug APK**: \`${{ env.DEBUG_APK_MB }} MB\` (\`${{ env.DEBUG_CERT_SHA256 }}\`)"
+            echo "- **Video Grab Plugin Release APK**: \`${{ env.PLUGIN_REL_MB }} MB\` (\`${{ env.PLUGIN_CERT_SHA256 }}\`)"
+            echo "- **Video Grab Plugin Debug APK**: \`${{ env.PLUGIN_DBG_MB }} MB\`"
+            echo "- **Catalog**: \`plugins.json\` attached to **GitHub Releases** (\`latest\` / version tag)"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Commit persistent keystore (and APKs if under 95 MB) into repo
@@ -210,23 +283,27 @@ jobs:
           git push -f origin latest
         continue-on-error: true
 
-      - name: Upload Latest Release APKs
+      - name: Upload Latest Release APKs & plugins.json
         if: github.event_name != 'pull_request' && !startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v3
         with:
           tag_name: latest
-          name: WorkBench v${{ env.APP_VERSION_NAME }} (Native Compose)
+          name: WorkBench v${{ env.APP_VERSION_NAME }} (Core + Plugin)
           files: |
             releases/WorkBench-release.apk
             releases/WorkBench-debug.apk
+            releases/WorkBench-VideoGrab-release.apk
+            releases/WorkBench-VideoGrab-debug.apk
+            releases/plugins.json
           make_latest: true
           overwrite_files: true
           body: |
-            Automated WorkBench Native Compose (Kotlin + Jetpack Compose + GeckoView) APK builds from `${{ github.ref_name }}` (commit `${{ github.sha }}`).
-            - **Version Name**: `${{ env.APP_VERSION_NAME }}`
-            - **Version Code**: `${{ env.APP_VERSION_CODE }}`
-            - **Release APK (R8 minified)**: `${{ env.RELEASE_APK_MB }} MB` (`${{ env.RELEASE_CERT_SHA256 }}`)
-            - **Debug APK**: `${{ env.DEBUG_APK_MB }} MB` (`${{ env.DEBUG_CERT_SHA256 }}`)
+            Automated WorkBench Core (`:app` — Smart Browser & built-in tools) and companion Video Grab plugin (`:plugin-videograb` — Chaquopy Python + yt-dlp) APK builds from `${{ github.ref_name }}` (commit `${{ github.sha }}`).
+            - **Core Version**: `${{ env.APP_VERSION_NAME }}` (`${{ env.APP_VERSION_CODE }}`)
+            - **Core Release APK (R8 minified)**: `${{ env.RELEASE_APK_MB }} MB` (`${{ env.RELEASE_CERT_SHA256 }}`)
+            - **Core Debug APK**: `${{ env.DEBUG_APK_MB }} MB` (`${{ env.DEBUG_CERT_SHA256 }}`)
+            - **Video Grab Plugin**: `v${{ env.PLUGIN_VIDEOGRAB_VERSION_NAME }}` (`${{ env.PLUGIN_REL_MB }} MB` release / `${{ env.PLUGIN_DBG_MB }} MB` debug)
+            - **Plugin Catalog**: `plugins.json` (used automatically by WorkBench **Kelola Modul & Plugin**)
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -237,6 +314,9 @@ jobs:
           files: |
             releases/WorkBench-release.apk
             releases/WorkBench-debug.apk
+            releases/WorkBench-VideoGrab-release.apk
+            releases/WorkBench-VideoGrab-debug.apk
+            releases/plugins.json
           overwrite_files: true
           generate_release_notes: true
         env:

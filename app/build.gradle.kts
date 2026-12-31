@@ -5,7 +5,6 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.hilt)
     alias(libs.plugins.ksp)
-    id("com.chaquo.python")
 }
 
 android {
@@ -18,12 +17,21 @@ android {
     val customKeystoreFile = rootProject.file("android_ci_release.keystore")
     val repoDebugKeystoreFile = rootProject.file(".github/signing/debug.keystore")
 
+    val defaultPluginRepo = System.getenv("GITHUB_REPOSITORY")?.trim().orEmpty()
+        .replace("\\", "").replace("\"", "")
+    val defaultPluginManifestUrl = if (defaultPluginRepo.contains('/')) {
+        "https://github.com/$defaultPluginRepo/releases/download/latest/plugins.json"
+    } else {
+        ""
+    }
+
     defaultConfig {
         applicationId = "com.workkit.workbench"
         minSdk = 24
         targetSdk = 35
         versionCode = ciVersionCode
         versionName = ciVersionName
+        buildConfigField("String", "DEFAULT_PLUGIN_MANIFEST_URL", "\"$defaultPluginManifestUrl\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -96,21 +104,6 @@ android {
         }
         jniLibs {
             pickFirsts += "**/libc++_shared.so"
-        }
-    }
-}
-
-chaquopy {
-    defaultConfig {
-        version = "3.11"
-        val envBuildPython = System.getenv("CHAQUOPY_BUILD_PYTHON")?.takeIf { it.isNotBlank() }
-        if (envBuildPython != null) {
-            buildPython(envBuildPython)
-        }
-        pip {
-            install("yt-dlp")
-            install("requests")
-            install("certifi")
         }
     }
 }

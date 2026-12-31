@@ -1,4 +1,4 @@
-package com.workkit.workbench.feature.videograb
+package com.workkit.workbench.plugin.videograb
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray

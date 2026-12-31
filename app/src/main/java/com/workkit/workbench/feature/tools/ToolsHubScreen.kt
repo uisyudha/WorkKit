@@ -29,6 +29,7 @@ import androidx.compose.material.icons.outlined.HealthAndSafety
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.SystemUpdateAlt
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -84,6 +85,8 @@ private data class ToolCardMeta(
 fun ToolsHubScreen(
     uiState: WorkBenchUiState,
     onOpenTool: (ToolId) -> Unit,
+    isVideoGrabInstalled: Boolean = false,
+    onOpenPluginManager: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var searchQuery by remember { mutableStateOf("") }
@@ -117,9 +120,9 @@ fun ToolsHubScreen(
             ToolCardMeta(
                 id = ToolId.VIDEO_GRAB,
                 category = ToolCategory.MEDIA,
-                description = "Ekstraktor Python yt-dlp untuk unduh video MP4 & audio saja",
-                keywords = "download url youtube yt-dlp mp3 m4a mp4 audio kualitas extractor",
-                defaultBadge = "YT-DLP",
+                description = "Plugin on-demand dari GitHub (yt-dlp Python) untuk unduh video MP4 & audio",
+                keywords = "download url youtube yt-dlp mp3 m4a mp4 audio kualitas extractor plugin",
+                defaultBadge = "Plugin",
                 badgeTone = BadgeTone.ACCENT,
                 icon = Icons.Outlined.Download,
                 iconTinted = true,
@@ -177,9 +180,18 @@ fun ToolsHubScreen(
         )
     }
 
-    val filtered = remember(searchQuery, selectedCategory) {
-        val q = searchQuery.trim().lowercase()
+    val disabledModules = uiState.preferences.disabledModules
+    val enabledModules = remember(modules, disabledModules) {
         modules.filter { mod ->
+            mod.id == ToolId.SMART_BROWSER ||
+                mod.id == ToolId.VIDEO_GRAB ||
+                !disabledModules.contains(mod.id.name)
+        }
+    }
+
+    val filtered = remember(searchQuery, selectedCategory, enabledModules) {
+        val q = searchQuery.trim().lowercase()
+        enabledModules.filter { mod ->
             if (selectedCategory != ToolCategory.ALL && mod.category != selectedCategory) return@filter false
             if (q.isEmpty()) return@filter true
             val hay = "${mod.id.displayName} ${mod.description} ${mod.keywords}".lowercase()
@@ -201,10 +213,69 @@ fun ToolsHubScreen(
                     style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
                 )
                 Text(
-                    text = "${modules.size} modul tersedia untuk browser, media lokal, unduhan, dan API kesehatan.",
+                    text = "${enabledModules.size} modul aktif untuk browser, media lokal, unduhan, dan API kesehatan.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            }
+        }
+
+        // Compact entry to Plugin Manager & Module Toggles
+        item {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .clickable(onClick = onOpenPluginManager),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(RoundedCornerShape(11.dp))
+                            .background(MaterialTheme.colorScheme.primaryContainer),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.SystemUpdateAlt,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Kelola Modul & Plugin",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = if (isVideoGrabInstalled) {
+                                "Video Grab terpasang · cek pembaruan & atur modul bawaan"
+                            } else {
+                                "Pasang plugin Video Grab dari GitHub & atur modul bawaan"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.Outlined.ChevronRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         }
 
@@ -260,6 +331,7 @@ fun ToolsHubScreen(
         } else {
             items(filtered, key = { it.id.name }) { meta ->
                 val dynamicBadge = when (meta.id) {
+                    ToolId.VIDEO_GRAB -> if (isVideoGrabInstalled) "Terpasang" to BadgeTone.SUCCESS else "Pasang" to BadgeTone.ACCENT
                     ToolId.DOWNLOAD_MANAGER -> if (activeDownloadCount > 0) "$activeDownloadCount aktif" to BadgeTone.WARNING else meta.defaultBadge to meta.badgeTone
                     ToolId.COMPRESSOR -> if (activeCompressorCount > 0) "$activeCompressorCount aktif" to BadgeTone.WARNING else meta.defaultBadge to meta.badgeTone
                     ToolId.EDITOR -> if (activeEditorCount > 0) "$activeEditorCount aktif" to BadgeTone.WARNING else meta.defaultBadge to meta.badgeTone

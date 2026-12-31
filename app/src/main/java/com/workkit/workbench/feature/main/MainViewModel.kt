@@ -23,6 +23,7 @@ import com.workkit.workbench.domain.model.MediaTaskItem
 import com.workkit.workbench.domain.model.QuickAccessShortcut
 import com.workkit.workbench.domain.model.SearchEngineId
 import com.workkit.workbench.domain.model.TaskStatus
+import com.workkit.workbench.domain.model.ToolId
 import com.workkit.workbench.domain.model.UserPreferences
 import com.workkit.workbench.feature.browser.DohDiagnosticClient
 import com.workkit.workbench.feature.browser.DohTestOutcome
@@ -247,6 +248,25 @@ class MainViewModel @Inject constructor(
 
     fun setAutoRegisterGallery(enabled: Boolean) {
         viewModelScope.launch { preferencesDataStore.setAutoRegisterGallery(enabled) }
+    }
+
+    fun setModuleEnabled(toolId: ToolId, enabled: Boolean) {
+        if (toolId == ToolId.SMART_BROWSER) return
+        viewModelScope.launch {
+            preferencesDataStore.setModuleEnabled(toolId.name, enabled)
+            appLogger.log(
+                "Plugin Manager",
+                "MODULE_TOGGLE",
+                "${toolId.displayName}: ${if (enabled) "diaktifkan" else "disembunyikan"}",
+            )
+        }
+    }
+
+    fun setPluginManifestUrl(url: String) {
+        viewModelScope.launch {
+            preferencesDataStore.setPluginManifestUrl(url.trim())
+            appLogger.log("Plugin Manager", "CATALOG_URL", "Sumber katalog GitHub diperbarui")
+        }
     }
 
     fun setFilterListEnabled(listKey: String, enabled: Boolean) {

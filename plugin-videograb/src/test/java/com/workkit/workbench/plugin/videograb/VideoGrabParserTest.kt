@@ -1,4 +1,4 @@
-package com.workkit.workbench.feature.videograb
+package com.workkit.workbench.plugin.videograb
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

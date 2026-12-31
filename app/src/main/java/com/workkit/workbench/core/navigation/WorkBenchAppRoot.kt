@@ -33,9 +33,11 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -49,6 +51,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -73,11 +78,11 @@ import com.workkit.workbench.feature.health.HealthApiScreen
 import com.workkit.workbench.feature.imageconverter.ImageConverterScreen
 import com.workkit.workbench.feature.logs.LogsScreen
 import com.workkit.workbench.feature.main.MainViewModel
+import com.workkit.workbench.feature.plugins.PluginManagerRepository
+import com.workkit.workbench.feature.plugins.PluginManagerScreen
 import com.workkit.workbench.feature.queue.QueueScreen
 import com.workkit.workbench.feature.settings.SettingsScreen
 import com.workkit.workbench.feature.tools.ToolsHubScreen
-import com.workkit.workbench.feature.videograb.VideoGrabExtractorEngine
-import com.workkit.workbench.feature.videograb.VideoGrabScreen
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -86,7 +91,7 @@ fun WorkBenchAppRoot(
     downloadManagerController: DownloadManagerController,
     healthCredentialsStore: HealthCredentialsStore,
     healthApiRepository: HealthApiRepository,
-    videoGrabExtractorEngine: VideoGrabExtractorEngine,
+    pluginManagerRepository: PluginManagerRepository,
     mediaTaskDao: MediaTaskDao,
     appLogger: AppLogger,
     onEnterPip: () -> Unit,
@@ -99,8 +104,24 @@ fun WorkBenchAppRoot(
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route ?: WorkBenchDestination.BrowserHome.route
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
 
     var lastBackPressMs by remember { mutableLongStateOf(0L) }
+    var isVideoGrabInstalled by remember {
+        mutableStateOf(pluginManagerRepository.isVideoGrabInstalled())
+    }
+
+    DisposableEffect(lifecycleOwner, pluginManagerRepository) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                isVideoGrabInstalled = pluginManagerRepository.isVideoGrabInstalled()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
 
     val isFullScreenBrowser = currentRoute == WorkBenchDestination.SmartBrowser.route
     val isPrimaryTab = currentRoute in setOf(
@@ -120,30 +141,48 @@ fun WorkBenchAppRoot(
         }
     }
 
+    val openPluginManager: () -> Unit = {
+        navController.navigate(WorkBenchDestination.Plugins.route) { launchSingleTop = true }
+    }
+
     val openTool: (ToolId) -> Unit = { toolId ->
-        if (toolId == ToolId.SMART_BROWSER) {
-            val isPrivate = uiState.preferences.privacyMode
-            val defaultUrl = if (isPrivate) "https://duckduckgo.com" else "https://www.google.com"
-            val active = tabsSnapshot.activeTab
-            val targetUrl = if (active != null && active.isPrivate == isPrivate) active.url else defaultUrl
-            browserTabManager.ensureTabForUrl(
-                url = targetUrl,
-                isPrivate = isPrivate,
-            )
-            navController.navigate(WorkBenchDestination.SmartBrowser.route) {
-                launchSingleTop = true
+        when (toolId) {
+            ToolId.SMART_BROWSER -> {
+                val isPrivate = uiState.preferences.privacyMode
+                val defaultUrl = if (isPrivate) "https://duckduckgo.com" else "https://www.google.com"
+                val active = tabsSnapshot.activeTab
+                val targetUrl = if (active != null && active.isPrivate == isPrivate) active.url else defaultUrl
+                browserTabManager.ensureTabForUrl(
+                    url = targetUrl,
+                    isPrivate = isPrivate,
+                )
+                navController.navigate(WorkBenchDestination.SmartBrowser.route) {
+                    launchSingleTop = true
+                }
             }
-        } else {
-            val target = when (toolId) {
-                ToolId.VIDEO_GRAB -> WorkBenchDestination.VideoGrab.route
-                ToolId.COMPRESSOR -> WorkBenchDestination.Compressor.route
-                ToolId.EDITOR -> WorkBenchDestination.Editor.route
-                ToolId.IMAGE_CONVERTER -> WorkBenchDestination.ImageConverter.route
-                ToolId.HEALTH_API -> WorkBenchDestination.HealthApi.route
-                ToolId.DOWNLOAD_MANAGER -> WorkBenchDestination.Downloads.route
-                ToolId.SMART_BROWSER -> WorkBenchDestination.SmartBrowser.route
+            ToolId.VIDEO_GRAB -> {
+                val launched = pluginManagerRepository.openVideoGrab(
+                    initialUrl = null,
+                    videoOutputDir = uiState.preferences.videoOutputDir,
+                    audioOutputDir = uiState.preferences.audioOutputDir,
+                    autoRegisterGallery = uiState.preferences.autoRegisterGallery,
+                    darkTheme = uiState.preferences.darkTheme,
+                )
+                isVideoGrabInstalled = pluginManagerRepository.isVideoGrabInstalled()
+                if (!launched) {
+                    Toast.makeText(
+                        context,
+                        "Pasang plugin Video Grab terlebih dahulu",
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                    openPluginManager()
+                }
             }
-            navController.navigate(target) { launchSingleTop = true }
+            ToolId.COMPRESSOR -> navController.navigate(WorkBenchDestination.Compressor.route) { launchSingleTop = true }
+            ToolId.EDITOR -> navController.navigate(WorkBenchDestination.Editor.route) { launchSingleTop = true }
+            ToolId.IMAGE_CONVERTER -> navController.navigate(WorkBenchDestination.ImageConverter.route) { launchSingleTop = true }
+            ToolId.HEALTH_API -> navController.navigate(WorkBenchDestination.HealthApi.route) { launchSingleTop = true }
+            ToolId.DOWNLOAD_MANAGER -> navController.navigate(WorkBenchDestination.Downloads.route) { launchSingleTop = true }
         }
     }
 
@@ -350,7 +389,12 @@ fun WorkBenchAppRoot(
                     )
                 }
                 composable(WorkBenchDestination.Tools.route) {
-                    ToolsHubScreen(uiState = uiState, onOpenTool = openTool)
+                    ToolsHubScreen(
+                        uiState = uiState,
+                        isVideoGrabInstalled = isVideoGrabInstalled,
+                        onOpenTool = openTool,
+                        onOpenPluginManager = openPluginManager,
+                    )
                 }
                 composable(WorkBenchDestination.Queue.route) {
                     QueueScreen(
@@ -462,20 +506,14 @@ fun WorkBenchAppRoot(
                         onClearNotice = browserTabManager::clearNotice,
                     )
                 }
-                composable(WorkBenchDestination.VideoGrab.route) {
-                    VideoGrabScreen(
-                        extractorEngine = videoGrabExtractorEngine,
-                        appLogger = appLogger,
-                        videoOutputDir = uiState.preferences.videoOutputDir,
-                        audioOutputDir = uiState.preferences.audioOutputDir,
-                        autoRegisterGallery = uiState.preferences.autoRegisterGallery,
-                        onOpenDownloadManager = {
-                            navController.navigate(WorkBenchDestination.Downloads.route) { launchSingleTop = true }
-                        },
-                        onOpenInBrowser = { url ->
-                            browserTabManager.ensureTabForUrl(url, uiState.preferences.privacyMode)
-                            navController.navigate(WorkBenchDestination.SmartBrowser.route) { launchSingleTop = true }
-                        },
+                composable(WorkBenchDestination.Plugins.route) {
+                    PluginManagerScreen(
+                        repository = pluginManagerRepository,
+                        customManifestUrl = uiState.preferences.pluginManifestUrl,
+                        disabledModules = uiState.preferences.disabledModules,
+                        onSaveManifestUrl = viewModel::setPluginManifestUrl,
+                        onSetModuleEnabled = viewModel::setModuleEnabled,
+                        onOpenVideoGrab = { openTool(ToolId.VIDEO_GRAB) },
                         onBack = { navController.popBackStack() },
                     )
                 }
@@ -575,6 +613,7 @@ fun WorkBenchAppRoot(
                         onSetMaxConcurrent = viewModel::setMaxConcurrentDownloads,
                         onSaveOutputDirs = viewModel::setOutputDirs,
                         onSetAutoRegisterGallery = viewModel::setAutoRegisterGallery,
+                        onOpenPluginManager = openPluginManager,
                     )
                 }
             }

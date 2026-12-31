@@ -1,4 +1,4 @@
-package com.workkit.workbench.feature.videograb
+package com.workkit.workbench.plugin.videograb
 
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -79,10 +80,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.workkit.workbench.core.common.AppLogger
-import com.workkit.workbench.core.designsystem.component.CompactTopAppBar
-import com.workkit.workbench.core.designsystem.theme.WorkBenchColors
-import com.workkit.workbench.domain.model.LogLevel
 import kotlinx.coroutines.launch
 import java.util.Locale
 
@@ -90,18 +87,17 @@ import java.util.Locale
 @Composable
 fun VideoGrabScreen(
     extractorEngine: VideoGrabExtractorEngine,
-    appLogger: AppLogger,
+    initialUrl: String?,
     videoOutputDir: String,
     audioOutputDir: String,
     autoRegisterGallery: Boolean,
-    onOpenDownloadManager: () -> Unit,
     onOpenInBrowser: (String) -> Unit,
     onBack: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
-    val semantic = WorkBenchColors
+    val semantic = PluginColors
 
     val tasks by extractorEngine.tasks.collectAsStateWithLifecycle()
 
@@ -171,77 +167,88 @@ fun VideoGrabScreen(
                     }
                     selectedMode = nextMode
                     selectedFormatId = VideoGrabParser.pickDefaultOption(info.formats, nextMode)?.id
-                    appLogger.log(
-                        "Video Grab",
-                        "INSPECT",
-                        "Terdeteksi: ${info.title} (${info.formats.size} format, ${info.extractor})",
-                        LogLevel.SUCCESS,
-                    )
                 }.onFailure { err ->
                     inspectResult = null
                     errorMsg = err.message ?: "Gagal memeriksa tautan media."
                     errorNeedsWebView = (err as? VideoGrabInspectException)?.needsWebView == true
-                    appLogger.log("Video Grab", "INSPECT_FAIL", errorMsg ?: "Error", LogLevel.WARNING)
                 }
                 inspecting = false
             }
         }
     }
 
+    LaunchedEffect(initialUrl) {
+        val incoming = initialUrl?.trim().orEmpty()
+        if (incoming.isNotEmpty() && incoming != urlInput) {
+            urlInput = incoming
+            if (VideoGrabParser.isValidHttpUrl(incoming)) {
+                runInspect(incoming)
+            }
+        }
+    }
+
     Scaffold(
         topBar = {
-            CompactTopAppBar(
-                title = {
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.statusBarsPadding()) {
                     Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .padding(start = 4.dp, end = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text(
-                            text = "Video Grab",
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = semantic.tileBlueBg,
-                            border = BorderStroke(1.dp, semantic.tileBlueFg.copy(alpha = 0.25f)),
+                        IconButton(
+                            onClick = onBack,
+                            modifier = Modifier.size(36.dp),
                         ) {
-                            Text(
-                                text = "YT-DLP",
-                                color = semantic.tileBlueFg,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                                contentDescription = "Kembali",
+                                modifier = Modifier.size(20.dp),
                             )
                         }
-                    }
-                },
-                navigationIcon = {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier.size(36.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                            contentDescription = "Kembali",
-                            modifier = Modifier.size(20.dp),
+                        Spacer(modifier = Modifier.width(2.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text(
+                                text = "Video Grab",
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontSize = 17.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                ),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = semantic.tileBlueBg,
+                            ) {
+                                Text(
+                                    text = "PLUGIN",
+                                    color = semantic.tileBlueFg,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                                )
+                            }
+                        }
+                        Text(
+                            text = "v${BuildConfig.VERSION_NAME}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                },
-                actions = {
-                    IconButton(
-                        onClick = onOpenDownloadManager,
-                        modifier = Modifier.size(36.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Downloading,
-                            contentDescription = "Download Manager",
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                },
-            )
+                    HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                }
+            }
         },
         bottomBar = {
             val info = inspectResult
@@ -271,7 +278,6 @@ fun VideoGrabScreen(
                                 extractorEngine.startDownload(
                                     info = info,
                                     option = option,
-                                    preferOriginalAudio = true,
                                     videoOutputDir = videoOutputDir,
                                     audioOutputDir = audioOutputDir,
                                     autoRegisterGallery = autoRegisterGallery,
@@ -308,16 +314,15 @@ fun VideoGrabScreen(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
+                .background(MaterialTheme.colorScheme.surface)
                 .padding(padding),
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            // Card 1: URL Input & Extract Trigger
             item {
                 Surface(
                     shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column(
@@ -364,9 +369,7 @@ fun VideoGrabScreen(
                                 errorNeedsWebView = false
                             },
                             placeholder = { Text("https://youtube.com/watch?v=...") },
-                            leadingIcon = {
-                                Icon(Icons.Outlined.Link, contentDescription = null)
-                            },
+                            leadingIcon = { Icon(Icons.Outlined.Link, contentDescription = null) },
                             trailingIcon = {
                                 if (urlInput.isNotEmpty()) {
                                     IconButton(
@@ -412,11 +415,7 @@ fun VideoGrabScreen(
                                     }
                                 },
                             ) {
-                                Icon(
-                                    Icons.Outlined.ContentPaste,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp),
-                                )
+                                Icon(Icons.Outlined.ContentPaste, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text("Tempel")
                             }
@@ -436,13 +435,9 @@ fun VideoGrabScreen(
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text("Mengekstrak...")
                                 } else {
-                                    Icon(
-                                        Icons.Outlined.Search,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp),
-                                    )
+                                    Icon(Icons.Outlined.Search, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Periksa URL & Kualitas")
+                                    Text("Periksa URL")
                                 }
                             }
                         }
@@ -450,8 +445,7 @@ fun VideoGrabScreen(
                         if (!errorMsg.isNullOrBlank()) {
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f)),
+                                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f),
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 Column(
@@ -480,13 +474,9 @@ fun VideoGrabScreen(
                                             shape = RoundedCornerShape(10.dp),
                                             modifier = Modifier.fillMaxWidth(),
                                         ) {
-                                            Icon(
-                                                Icons.Outlined.OpenInBrowser,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(16.dp),
-                                            )
+                                            Icon(Icons.Outlined.OpenInBrowser, contentDescription = null, modifier = Modifier.size(16.dp))
                                             Spacer(modifier = Modifier.width(6.dp))
-                                            Text("Buka di Smart Browser (Halaman Terproteksi)")
+                                            Text("Buka di Smart Browser")
                                         }
                                     }
                                 }
@@ -496,14 +486,12 @@ fun VideoGrabScreen(
                 }
             }
 
-            // Card 2: Active / Latest Download Progress
             if (tasks.isNotEmpty()) {
                 val primaryTask = tasks.first()
                 item(key = "active_task_${primaryTask.id}") {
                     VideoGrabTaskCard(
                         task = primaryTask,
                         onCancel = { extractorEngine.cancelTask(primaryTask.id) },
-                        onOpenDownloadManager = onOpenDownloadManager,
                     )
                 }
                 if (tasks.size > 1) {
@@ -527,28 +515,24 @@ fun VideoGrabScreen(
                         VideoGrabTaskCard(
                             task = task,
                             onCancel = { extractorEngine.cancelTask(task.id) },
-                            onOpenDownloadManager = onOpenDownloadManager,
                             compact = true,
                         )
                     }
                 }
             }
 
-            // Card 3: Inspected Media Info + Mode Tabs + Quality Options
             val info = inspectResult
             if (info != null) {
                 item(key = "media_info") {
                     Surface(
                         shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(
                             modifier = Modifier.padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            // Media summary row
                             Row(
                                 verticalAlignment = Alignment.Top,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -629,7 +613,6 @@ fun VideoGrabScreen(
                                 }
                             }
 
-                            // Mode Switcher: Video (MP4) vs Audio Only
                             SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                                 val modes = listOf(VideoGrabMode.MP4, VideoGrabMode.AUDIO)
                                 modes.forEachIndexed { idx, mode ->
@@ -638,9 +621,7 @@ fun VideoGrabScreen(
                                         selected = selectedMode == mode,
                                         onClick = { selectedMode = mode },
                                         shape = SegmentedButtonDefaults.itemShape(index = idx, count = modes.size),
-                                        icon = {
-                                            SegmentedButtonDefaults.Icon(active = selectedMode == mode)
-                                        },
+                                        icon = { SegmentedButtonDefaults.Icon(active = selectedMode == mode) },
                                         label = {
                                             Text(
                                                 text = if (count > 0) "${mode.label} ($count)" else mode.label,
@@ -653,45 +634,26 @@ fun VideoGrabScreen(
                                 }
                             }
 
-                            // Audio Only container filter & note
-                            if (selectedMode == VideoGrabMode.AUDIO) {
-                                if (audioContainers.size > 1) {
-                                    LazyRow(
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    ) {
-                                        item {
-                                            FilterChip(
-                                                selected = audioContainerFilter == "ALL",
-                                                onClick = { audioContainerFilter = "ALL" },
-                                                label = { Text("Semua (${info.audioFormats.size})") },
-                                            )
-                                        }
-                                        items(audioContainers) { ext ->
-                                            val count = info.audioFormats.count { it.ext.equals(ext, ignoreCase = true) }
-                                            FilterChip(
-                                                selected = audioContainerFilter.equals(ext, ignoreCase = true),
-                                                onClick = { audioContainerFilter = ext },
-                                                label = { Text("${ext.uppercase(Locale.ROOT)} ($count)") },
-                                            )
-                                        }
+                            if (selectedMode == VideoGrabMode.AUDIO && audioContainers.size > 1) {
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    item {
+                                        FilterChip(
+                                            selected = audioContainerFilter == "ALL",
+                                            onClick = { audioContainerFilter = "ALL" },
+                                            label = { Text("Semua (${info.audioFormats.size})") },
+                                        )
                                     }
-                                }
-                                Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = semantic.tileTealBg.copy(alpha = 0.45f),
-                                    border = BorderStroke(1.dp, semantic.tileTealFg.copy(alpha = 0.25f)),
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    Text(
-                                        text = "Pilih bitrate & format audio di bawah (Tinggi / Standar / Hemat). Audio diunduh langsung dari stream asli tanpa re-encoding MP3 FFmpeg.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                    )
+                                    items(audioContainers) { ext ->
+                                        val count = info.audioFormats.count { it.ext.equals(ext, ignoreCase = true) }
+                                        FilterChip(
+                                            selected = audioContainerFilter.equals(ext, ignoreCase = true),
+                                            onClick = { audioContainerFilter = ext },
+                                            label = { Text("${ext.uppercase(Locale.ROOT)} ($count)") },
+                                        )
+                                    }
                                 }
                             }
 
-                            // Quality option list
                             Text(
                                 text = if (selectedMode == VideoGrabMode.AUDIO) {
                                     "Pilih Kualitas Audio (${availableOptions.size})"
@@ -708,18 +670,13 @@ fun VideoGrabScreen(
                                     Surface(
                                         shape = RoundedCornerShape(12.dp),
                                         color = if (isSelected) {
-                                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
+                                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
                                         } else {
-                                            MaterialTheme.colorScheme.surfaceContainerLow
+                                            MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.55f)
                                         },
-                                        border = BorderStroke(
-                                            width = if (isSelected) 1.5.dp else 1.dp,
-                                            color = if (isSelected) {
-                                                MaterialTheme.colorScheme.primary
-                                            } else {
-                                                MaterialTheme.colorScheme.outlineVariant
-                                            },
-                                        ),
+                                        border = if (isSelected) {
+                                            BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+                                        } else null,
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .clickable { selectedFormatId = option.id },
@@ -753,10 +710,7 @@ fun VideoGrabScreen(
                                                             "Standar" -> semantic.tileBlueBg to semantic.tileBlueFg
                                                             else -> semantic.tileTealBg to semantic.tileTealFg
                                                         }
-                                                        Surface(
-                                                            shape = RoundedCornerShape(6.dp),
-                                                            color = tierBg,
-                                                        ) {
+                                                        Surface(shape = RoundedCornerShape(6.dp), color = tierBg) {
                                                             Text(
                                                                 text = tier,
                                                                 style = MaterialTheme.typography.labelSmall,
@@ -777,22 +731,16 @@ fun VideoGrabScreen(
                                                 text = VideoGrabParser.formatOptionSize(option),
                                                 style = MaterialTheme.typography.labelMedium,
                                                 fontWeight = FontWeight.SemiBold,
-                                                color = if (isSelected) {
-                                                    MaterialTheme.colorScheme.primary
-                                                } else {
-                                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                                },
+                                                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                             )
                                         }
                                     }
                                 }
                             }
 
-                            // Destination hint
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                modifier = Modifier.padding(top = 2.dp),
                             ) {
                                 Icon(
                                     Icons.Outlined.FolderOpen,
@@ -810,12 +758,10 @@ fun VideoGrabScreen(
                     }
                 }
             } else if (!inspecting && tasks.isEmpty()) {
-                // Clean empty-state guidance
                 item(key = "empty_hint") {
                     Surface(
                         shape = RoundedCornerShape(16.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(
@@ -835,7 +781,7 @@ fun VideoGrabScreen(
                                 fontWeight = FontWeight.SemiBold,
                             )
                             Text(
-                                text = "Tempel tautan dari YouTube, TikTok, Instagram, atau media langsung untuk memilih resolusi MP4 atau mengunduh audio saja menggunakan ekstraktor Python yt-dlp.",
+                                text = "Plugin terpisah berbasis Python yt-dlp. Tempel URL video untuk memilih resolusi MP4 atau audio asli tanpa membebani ukuran WorkBench Core.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -853,10 +799,9 @@ fun VideoGrabScreen(
 private fun VideoGrabTaskCard(
     task: VideoGrabTaskState,
     onCancel: () -> Unit,
-    onOpenDownloadManager: () -> Unit,
     compact: Boolean = false,
 ) {
-    val semantic = WorkBenchColors
+    val semantic = PluginColors
     val accent = when (task.status) {
         VideoGrabTaskStatus.COMPLETED -> semantic.tileGreenFg
         VideoGrabTaskStatus.FAILED -> MaterialTheme.colorScheme.error
@@ -866,8 +811,8 @@ private fun VideoGrabTaskCard(
 
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        border = BorderStroke(1.dp, if (task.isActive) accent.copy(alpha = 0.4f) else MaterialTheme.colorScheme.outlineVariant),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = if (task.isActive) BorderStroke(1.dp, accent.copy(alpha = 0.4f)) else null,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(
@@ -947,26 +892,13 @@ private fun VideoGrabTaskCard(
                 )
             }
 
-            if (!compact) {
-                Row(
+            if (!compact && task.isActive) {
+                OutlinedButton(
+                    onClick = onCancel,
+                    shape = RoundedCornerShape(10.dp),
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    if (task.isActive) {
-                        OutlinedButton(
-                            onClick = onCancel,
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Text("Batalkan")
-                        }
-                    }
-                    TextButton(
-                        onClick = onOpenDownloadManager,
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Text("Download Manager")
-                    }
+                    Text("Batalkan")
                 }
             }
         }

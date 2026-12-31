@@ -1,14 +1,8 @@
-package com.workkit.workbench.feature.videograb
+package com.workkit.workbench.plugin.videograb
 
 import android.content.Context
 import com.chaquo.python.Python
 import com.chaquo.python.android.AndroidPlatform
-import com.workkit.workbench.core.common.AppLogger
-import com.workkit.workbench.core.database.DownloadDao
-import com.workkit.workbench.core.database.DownloadEntity
-import com.workkit.workbench.domain.model.DownloadStatus
-import com.workkit.workbench.domain.model.LogLevel
-import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -28,14 +22,14 @@ import okhttp3.Request
 import java.io.File
 import java.io.FileOutputStream
 import java.net.URLEncoder
+import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
-import javax.inject.Inject
-import javax.inject.Singleton
+import java.util.concurrent.TimeUnit
 
 /**
  * Invoked directly by Chaquopy Python `videograb_extractor.py` during progress hooks.
- * Kept from ProGuard stripping via proguard-rules.pro.
+ * Kept from ProGuard stripping via plugin-videograb/proguard-rules.pro.
  */
 class VideoGrabCallbackBridge(
     private val cancelledIds: ConcurrentHashMap<String, Boolean>,
@@ -48,18 +42,24 @@ class VideoGrabCallbackBridge(
     }
 }
 
-@Singleton
-class VideoGrabExtractorEngine @Inject constructor(
-    @ApplicationContext private val context: Context,
-    private val okHttpClient: OkHttpClient,
-    private val json: Json,
-    private val downloadDao: DownloadDao,
-    private val appLogger: AppLogger,
+class VideoGrabExtractorEngine(
+    context: Context,
 ) {
+    private val appContext = context.applicationContext
+    private val okHttpClient = OkHttpClient.Builder()
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(90, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .followSslRedirects(true)
+        .build()
+    private val json = Json {
+        ignoreUnknownKeys = true
+        isLenient = true
+    }
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val cancelledIds = ConcurrentHashMap<String, Boolean>()
     private val activeJobs = ConcurrentHashMap<String, Job>()
-    private val lastDbSyncMs = ConcurrentHashMap<String, Long>()
     private val pythonLock = Any()
 
     private val _tasks = MutableStateFlow<List<VideoGrabTaskState>>(emptyList())
@@ -88,7 +88,7 @@ class VideoGrabExtractorEngine @Inject constructor(
     private fun ensurePython(): Result<Python> = runCatching {
         synchronized(pythonLock) {
             if (!Python.isStarted()) {
-                Python.start(AndroidPlatform(context))
+                Python.start(AndroidPlatform(appContext))
             }
             Python.getInstance()
         }
@@ -102,13 +102,11 @@ class VideoGrabExtractorEngine @Inject constructor(
             )
         }
 
-        // Primary path: on-device Chaquopy Python yt-dlp extractor
         val pythonResult = ensurePython().mapCatching { py ->
             val module = py.getModule("videograb_extractor")
             val rawJson = module.callAttr("inspect_url", url, null).toString()
             VideoGrabParser.parseInspectJson(rawJson, url).getOrThrow()
         }
-
         if (pythonResult.isSuccess) {
             return@withContext pythonResult
         }
@@ -116,13 +114,11 @@ class VideoGrabExtractorEngine @Inject constructor(
         val pyErr = pythonResult.exceptionOrNull()
         val needsWebView = (pyErr as? VideoGrabInspectException)?.needsWebView == true
 
-        // Secondary fallback: probe direct media URL via OkHttp HEAD
         val directProbe = probeDirectUrl(url)
         if (directProbe != null) {
             return@withContext Result.success(directProbe)
         }
 
-        // Enrich YouTube error with oEmbed title so the user gets helpful context
         val sourceType = VideoGrabParser.detectSourceType(url)
         val oembedTitle = if (sourceType == "youtube") fetchYouTubeOembedTitle(url) else null
         val errMessage = buildString {
@@ -138,17 +134,17 @@ class VideoGrabExtractorEngine @Inject constructor(
     fun startDownload(
         info: VideoGrabInspectResult,
         option: MediaFormatOption,
-        preferOriginalAudio: Boolean,
         videoOutputDir: String,
         audioOutputDir: String,
         autoRegisterGallery: Boolean,
     ): String {
         val taskId = "vg_${UUID.randomUUID().toString().take(8)}"
         val mode = if (option.mode == "mp3") VideoGrabMode.AUDIO else VideoGrabMode.MP4
+        val extLower = option.ext.lowercase(Locale.ROOT)
         val ext = if (mode == VideoGrabMode.AUDIO) {
-            if (option.ext.lowercase() in setOf("m4a", "webm", "ogg", "opus", "mp3", "aac")) option.ext.lowercase() else "m4a"
+            if (extLower in setOf("m4a", "webm", "ogg", "opus", "mp3", "aac")) extLower else "m4a"
         } else {
-            if (option.ext.lowercase() in setOf("mp4", "webm", "mov")) option.ext.lowercase() else "mp4"
+            if (extLower in setOf("mp4", "webm", "mov")) extLower else "mp4"
         }
         val baseName = VideoGrabParser.sanitizeFilename(info.filename.ifBlank { info.title })
         val filename = "$baseName.$ext"
@@ -170,23 +166,8 @@ class VideoGrabExtractorEngine @Inject constructor(
         cancelledIds.remove(taskId)
 
         val job = scope.launch {
-            appLogger.log("Video Grab", "START", "Memulai unduhan ${mode.label} (${option.label}): ${info.title}")
-            val stagingDir = File(context.cacheDir, "videograb_staging/$taskId").apply { mkdirs() }
+            val stagingDir = File(appContext.cacheDir, "videograb_staging/$taskId").apply { mkdirs() }
             try {
-                syncTaskToRoom(
-                    taskId = taskId,
-                    title = info.title,
-                    filename = filename,
-                    url = info.url,
-                    status = DownloadStatus.CONNECTING,
-                    progress = 2,
-                    downloaded = 0L,
-                    total = option.sizeBytes ?: 0L,
-                    targetDir = targetDir,
-                    errorMessage = null,
-                    createdAt = initialTask.createdAt,
-                )
-
                 val downloaded = executeDownloadPipeline(
                     taskId = taskId,
                     url = info.url,
@@ -204,9 +185,8 @@ class VideoGrabExtractorEngine @Inject constructor(
                 var finalMime = downloaded.mimeType
                 var finalFilename = downloaded.filename
 
-                // Audio Only: extract standalone M4A audio track if we received a video container
                 if (mode == VideoGrabMode.AUDIO) {
-                    val lower = finalFile.name.lowercase()
+                    val lower = finalFile.name.lowercase(Locale.ROOT)
                     if (lower.endsWith(".mp4") || lower.endsWith(".mov") || lower.endsWith(".mkv")) {
                         updateTaskStatus(
                             taskId = taskId,
@@ -240,7 +220,7 @@ class VideoGrabExtractorEngine @Inject constructor(
                 )
 
                 val savedPath = VideoGrabMuxer.saveToPublicMediaStore(
-                    context = context,
+                    context = appContext,
                     sourceFile = finalFile,
                     displayName = finalFilename,
                     mimeType = finalMime,
@@ -267,30 +247,11 @@ class VideoGrabExtractorEngine @Inject constructor(
                         }
                     }
                 }
-                syncTaskToRoom(
-                    taskId = taskId,
-                    title = info.title,
-                    filename = finalFilename,
-                    url = info.url,
-                    status = DownloadStatus.COMPLETED,
-                    progress = 100,
-                    downloaded = finalBytes,
-                    total = finalBytes,
-                    targetDir = savedPath,
-                    errorMessage = null,
-                    createdAt = initialTask.createdAt,
-                )
-                appLogger.log(
-                    "Video Grab",
-                    "DONE",
-                    "Selesai: $finalFilename (${VideoGrabParser.formatBytes(finalBytes)}) -> $savedPath",
-                    LogLevel.SUCCESS,
-                )
-            } catch (e: CancellationException) {
-                markTaskCancelled(taskId, info.title, filename, info.url, targetDir, initialTask.createdAt)
+            } catch (_: CancellationException) {
+                markTaskCancelled(taskId)
             } catch (e: Throwable) {
                 if (isCancelled(taskId)) {
-                    markTaskCancelled(taskId, info.title, filename, info.url, targetDir, initialTask.createdAt)
+                    markTaskCancelled(taskId)
                 } else {
                     val msg = e.message?.take(260) ?: "Terjadi kesalahan saat mengunduh media."
                     _tasks.update { list ->
@@ -306,25 +267,10 @@ class VideoGrabExtractorEngine @Inject constructor(
                             }
                         }
                     }
-                    syncTaskToRoom(
-                        taskId = taskId,
-                        title = info.title,
-                        filename = filename,
-                        url = info.url,
-                        status = DownloadStatus.FAILED,
-                        progress = 0,
-                        downloaded = 0L,
-                        total = option.sizeBytes ?: 0L,
-                        targetDir = targetDir,
-                        errorMessage = msg,
-                        createdAt = initialTask.createdAt,
-                    )
-                    appLogger.log("Video Grab", "FAIL", "Gagal (${info.title}): $msg", LogLevel.ERROR, e.stackTraceToString().take(800))
                 }
             } finally {
                 activeJobs.remove(taskId)
                 cancelledIds.remove(taskId)
-                lastDbSyncMs.remove(taskId)
                 runCatching { stagingDir.deleteRecursively() }
             }
         }
@@ -336,19 +282,7 @@ class VideoGrabExtractorEngine @Inject constructor(
     fun cancelTask(taskId: String) {
         cancelledIds[taskId] = true
         activeJobs[taskId]?.cancel()
-        _tasks.update { list ->
-            list.map {
-                if (it.id == taskId && it.isActive) {
-                    it.copy(status = VideoGrabTaskStatus.CANCELLED, detail = "Dibatalkan oleh pengguna")
-                } else {
-                    it
-                }
-            }
-        }
-        scope.launch {
-            runCatching { downloadDao.updateStatus(taskId, DownloadStatus.CANCELLED.name, "Dibatalkan pengguna") }
-            appLogger.log("Video Grab", "CANCEL", "Unduhan $taskId dibatalkan", LogLevel.WARNING)
-        }
+        markTaskCancelled(taskId)
     }
 
     fun clearFinishedTasks() {
@@ -373,21 +307,17 @@ class VideoGrabExtractorEngine @Inject constructor(
         preferredFormatId: String,
         stagingDir: File,
     ): StagedMediaResult {
-        // Direct HTTP media link shortcut when URL itself is a playable file
-        val isDirectUrl = VideoGrabParser.detectSourceType(url) == "direct"
-        if (isDirectUrl) {
+        if (VideoGrabParser.detectSourceType(url) == "direct") {
             val outFile = File(stagingDir, preferredFilename)
             val ok = downloadFileWithOkHttp(taskId, url, emptyMap(), outFile, 0, 95)
             if (ok && outFile.exists() && outFile.length() > 0L) {
-                val mime = VideoGrabParser.inferMimeType(preferredFilename, mode)
-                return StagedMediaResult(outFile, preferredFilename, mime)
+                return StagedMediaResult(outFile, preferredFilename, VideoGrabParser.inferMimeType(preferredFilename, mode))
             }
         }
 
         val py = ensurePython().getOrThrow()
         val module = py.getModule("videograb_extractor")
 
-        // First pass: fast native direct candidate extraction (progressive or dash_pair)
         val fastRaw = module.callAttr(
             "download_media",
             url,
@@ -414,7 +344,6 @@ class VideoGrabExtractorEngine @Inject constructor(
                     val nativeResult = tryDownloadCandidate(taskId, cand, stagingDir)
                     if (nativeResult != null) return nativeResult
                 }
-                // Fall through to full Python yt-dlp download if native streaming failed
             }
             is VideoGrabDownloadResponse.Error -> {
                 if (response.cancelled) throw CancellationException(response.message)
@@ -428,7 +357,6 @@ class VideoGrabExtractorEngine @Inject constructor(
 
         if (isCancelled(taskId)) throw CancellationException("Dibatalkan")
 
-        // Fallback pass: direct Python yt-dlp download
         updateTaskStatus(
             taskId = taskId,
             status = VideoGrabTaskStatus.DOWNLOADING,
@@ -597,7 +525,7 @@ class VideoGrabExtractorEngine @Inject constructor(
         val req = Request.Builder().url(url).head().build()
         okHttpClient.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) return@use null
-            val ct = resp.header("Content-Type").orEmpty().lowercase()
+            val ct = resp.header("Content-Type").orEmpty().lowercase(Locale.ROOT)
             val len = resp.header("Content-Length")?.toLongOrNull() ?: 0L
             val isDirect = ct.startsWith("video/") || ct.startsWith("audio/") ||
                 VideoGrabParser.detectSourceType(url) == "direct"
@@ -660,89 +588,17 @@ class VideoGrabExtractorEngine @Inject constructor(
                 }
             }
         }
-        val now = System.currentTimeMillis()
-        val prev = lastDbSyncMs[taskId] ?: 0L
-        if (now - prev >= 500L) {
-            lastDbSyncMs[taskId] = now
-            val snapshot = _tasks.value.firstOrNull { it.id == taskId } ?: return
-            scope.launch {
-                syncTaskToRoom(
-                    taskId = snapshot.id,
-                    title = snapshot.title,
-                    filename = snapshot.filename,
-                    url = snapshot.url,
-                    status = DownloadStatus.DOWNLOADING,
-                    progress = snapshot.progress,
-                    downloaded = snapshot.downloadedBytes,
-                    total = snapshot.totalBytes,
-                    targetDir = if (snapshot.mode == VideoGrabMode.AUDIO) "Music/WorkKit" else "Movies/WorkKit",
-                    errorMessage = null,
-                    createdAt = snapshot.createdAt,
-                )
-            }
-        }
     }
 
-    private suspend fun markTaskCancelled(
-        taskId: String,
-        title: String,
-        filename: String,
-        url: String,
-        targetDir: String,
-        createdAt: Long,
-    ) {
+    private fun markTaskCancelled(taskId: String) {
         _tasks.update { list ->
             list.map {
-                if (it.id == taskId) it.copy(status = VideoGrabTaskStatus.CANCELLED, detail = "Dibatalkan oleh pengguna")
-                else it
+                if (it.id == taskId && it.isActive) {
+                    it.copy(status = VideoGrabTaskStatus.CANCELLED, detail = "Dibatalkan oleh pengguna")
+                } else {
+                    it
+                }
             }
-        }
-        syncTaskToRoom(
-            taskId = taskId,
-            title = title,
-            filename = filename,
-            url = url,
-            status = DownloadStatus.CANCELLED,
-            progress = 0,
-            downloaded = 0L,
-            total = 0L,
-            targetDir = targetDir,
-            errorMessage = "Dibatalkan oleh pengguna",
-            createdAt = createdAt,
-        )
-    }
-
-    private suspend fun syncTaskToRoom(
-        taskId: String,
-        title: String,
-        filename: String,
-        url: String,
-        status: DownloadStatus,
-        progress: Int,
-        downloaded: Long,
-        total: Long,
-        targetDir: String,
-        errorMessage: String?,
-        createdAt: Long,
-    ) {
-        runCatching {
-            downloadDao.upsert(
-                DownloadEntity(
-                    id = taskId,
-                    title = title,
-                    filename = filename,
-                    url = url,
-                    source = "videograb",
-                    status = status.name,
-                    progress = progress.coerceIn(0, 100),
-                    downloadedBytes = downloaded,
-                    totalBytes = total,
-                    supportsRange = true,
-                    targetDir = targetDir,
-                    errorMessage = errorMessage,
-                    createdAt = createdAt,
-                )
-            )
         }
     }
 }

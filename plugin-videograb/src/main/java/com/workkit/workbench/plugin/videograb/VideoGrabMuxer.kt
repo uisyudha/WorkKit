@@ -1,4 +1,4 @@
-package com.workkit.workbench.feature.videograb
+package com.workkit.workbench.plugin.videograb
 
 import android.content.ContentValues
 import android.content.Context

@@ -10,6 +10,12 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
+    <!-- Android 11+ package visibility for WorkBench companion plugins -->
+    <queries>
+        <package android:name="com.workkit.workbench.plugin.videograb" />
+    </queries>
 
     <!-- Intentionally NO RECORD_AUDIO permission: voice search is not implemented. -->
 

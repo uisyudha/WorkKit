@@ -193,4 +193,6 @@ data class UserPreferences(
     val videoOutputDir: String = "/Movies/WorkKit",
     val audioOutputDir: String = "/Music/WorkKit",
     val autoRegisterGallery: Boolean = true,
+    val disabledModules: Set<String> = emptySet(),
+    val pluginManifestUrl: String = "",
 )

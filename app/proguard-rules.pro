@@ -22,11 +22,6 @@
 -dontwarn org.mozilla.geckoview.**
 -dontwarn org.mozilla.gecko.**
 
-# Chaquopy Python bridge
--keep class com.chaquo.** { *; }
--keep class com.workkit.workbench.feature.videograb.VideoGrabCallbackBridge { *; }
--dontwarn com.chaquo.**
-
 # Room & WorkManager safety
 -keep class * extends androidx.room.RoomDatabase { *; }
 -keep class * extends androidx.work.ListenableWorker { public <init>(...); }
