@@ -92,6 +92,7 @@ fun WorkBenchAppRoot(
     mediaTaskDao: MediaTaskDao,
     appLogger: AppLogger,
     onEnterPip: () -> Unit,
+    isInPipMode: Boolean = false,
     onExitApp: () -> Unit,
     viewModel: MainViewModel = hiltViewModel(),
 ) {
@@ -578,6 +579,8 @@ fun WorkBenchAppRoot(
                                 ?: browserTabManager.openNewTab(url, uiState.preferences.privacyMode)
                         },
                         onEnterPip = onEnterPip,
+                        isInPipMode = isInPipMode,
+                        onExitFullScreen = browserTabManager::exitFullScreen,
                         onCloseToHome = { navController.popBackStack() },
                         onClearNotice = browserTabManager::clearNotice,
                     )

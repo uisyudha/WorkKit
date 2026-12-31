@@ -161,4 +161,29 @@
   } else {
     syncShield();
   }
+
+  // Keep YouTube / YouTube Music audio & video alive when minimized to background / Dynamic Island
+  try {
+    const mediaHost = normalizeHost(location.hostname);
+    const isYouTubeFamily =
+      mediaHost === "youtube.com" ||
+      mediaHost.endsWith(".youtube.com") ||
+      mediaHost === "youtu.be";
+    if (isYouTubeFamily) {
+      Object.defineProperty(document, "hidden", {
+        get: function () { return false; },
+        configurable: true
+      });
+      Object.defineProperty(document, "visibilityState", {
+        get: function () { return "visible"; },
+        configurable: true
+      });
+      const stopHiddenEvent = function (ev) {
+        ev.stopImmediatePropagation();
+      };
+      document.addEventListener("visibilitychange", stopHiddenEvent, true);
+      window.addEventListener("visibilitychange", stopHiddenEvent, true);
+      window.addEventListener("pagehide", stopHiddenEvent, true);
+    }
+  } catch (_) {}
 })();

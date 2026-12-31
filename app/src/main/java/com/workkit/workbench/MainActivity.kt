@@ -1,6 +1,7 @@
 package com.workkit.workbench
 
 import android.app.PictureInPictureParams
+import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
 import android.util.Rational
@@ -8,6 +9,9 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import com.workkit.workbench.core.common.AppLogger
 import com.workkit.workbench.core.database.MediaTaskDao
 import com.workkit.workbench.core.navigation.WorkBenchAppRoot
@@ -26,6 +30,8 @@ class MainActivity : ComponentActivity() {
     @Inject lateinit var mediaTaskDao: MediaTaskDao
     @Inject lateinit var appLogger: AppLogger
 
+    private var isInPipMode by mutableStateOf(false)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -37,8 +43,35 @@ class MainActivity : ComponentActivity() {
                 mediaTaskDao = mediaTaskDao,
                 appLogger = appLogger,
                 onEnterPip = ::enterPipIfSupported,
+                isInPipMode = isInPipMode,
                 onExitApp = { finish() },
             )
+        }
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && browserTabManager.isMediaPlaying()) {
+            enterPipSilently()
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: Configuration,
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        isInPipMode = isInPictureInPictureMode
+    }
+
+    private fun enterPipSilently() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            runCatching {
+                val params = PictureInPictureParams.Builder()
+                    .setAspectRatio(Rational(16, 9))
+                    .build()
+                enterPictureInPictureMode(params)
+            }
         }
     }
 

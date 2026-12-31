@@ -1,10 +1,25 @@
 package com.workkit.workbench.feature.browser
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.view.WindowManager
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -40,11 +55,13 @@ import androidx.compose.material.icons.outlined.Bookmark
 import androidx.compose.material.icons.outlined.CheckBox
 import androidx.compose.material.icons.outlined.CheckBoxOutlineBlank
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.DesktopWindows
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Info
@@ -52,11 +69,14 @@ import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.NorthWest
 import androidx.compose.material.icons.outlined.PictureInPictureAlt
 import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Smartphone
 import androidx.compose.material.icons.outlined.Star
@@ -76,31 +96,50 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.zIndex
 import com.workkit.workbench.core.designsystem.theme.WorkBenchColors
 import com.workkit.workbench.domain.model.BookmarkItem
 import com.workkit.workbench.domain.model.BrowserHistoryItem
 import com.workkit.workbench.domain.model.DohConfig
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoView
 import java.net.URI
@@ -158,6 +197,8 @@ fun SmartBrowserScreen(
     onQueueMediaDownload: (String, String) -> Unit,
     onOpenUrlFromSheet: (String) -> Unit,
     onEnterPip: () -> Unit = {},
+    isInPipMode: Boolean = false,
+    onExitFullScreen: () -> Unit = {},
     onCloseToHome: () -> Unit,
     onClearNotice: () -> Unit,
     modifier: Modifier = Modifier,
@@ -176,8 +217,19 @@ fun SmartBrowserScreen(
 
     val semantic = WorkBenchColors
     val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val clipboardManager = LocalClipboardManager.current
+    val context = LocalContext.current
+    val view = LocalView.current
+    val coroutineScope = rememberCoroutineScope()
+    val omniboxFocusRequester = remember { FocusRequester() }
+    val isVideoFullscreen = tabsSnapshot.isFullscreen
+    val hideBrowserChrome = isVideoFullscreen || isInPipMode
 
-    var addressText by remember(activeTab?.id) { mutableStateOf(activeUrl) }
+    var isOmniboxEditing by remember { mutableStateOf(false) }
+    var addressFieldValue by remember(activeTab?.id) {
+        mutableStateOf(TextFieldValue(text = activeUrl, selection = TextRange(activeUrl.length)))
+    }
     var isAddressFocused by remember { mutableStateOf(false) }
     var menuExpanded by remember { mutableStateOf(false) }
     var showTabsSwitcher by remember { mutableStateOf(false) }
@@ -188,35 +240,143 @@ fun SmartBrowserScreen(
     var showHistoryDialog by remember { mutableStateOf(false) }
     var showClearSiteDataDialog by remember { mutableStateOf(false) }
 
+    val displayUrl = remember(activeUrl) { formatDisplayUrl(activeUrl) }
+    val displayHost = remember(activeUrl) { extractTabDomain(activeUrl) }
+
+    fun openOmnibox(selectCurrentUrl: Boolean) {
+        menuExpanded = false
+        addressFieldValue = if (selectCurrentUrl && activeUrl.isNotBlank()) {
+            TextFieldValue(text = activeUrl, selection = TextRange(0, activeUrl.length))
+        } else {
+            TextFieldValue(text = "", selection = TextRange.Zero)
+        }
+        isOmniboxEditing = true
+    }
+
+    fun closeOmnibox() {
+        isOmniboxEditing = false
+        isAddressFocused = false
+        addressFieldValue = TextFieldValue(text = activeUrl, selection = TextRange(activeUrl.length))
+        focusManager.clearFocus()
+        keyboardController?.hide()
+    }
+
+    fun submitOmnibox(raw: String) {
+        val query = raw.trim()
+        if (query.isNotEmpty()) {
+            isOmniboxEditing = false
+            isAddressFocused = false
+            focusManager.clearFocus()
+            keyboardController?.hide()
+            onSubmitAddress(query)
+        }
+    }
+
+    // Matching suggestions shown only while typing inside the focused omnibox
+    val omniboxSuggestions = remember(isOmniboxEditing, addressFieldValue.text, bookmarks, history) {
+        val q = addressFieldValue.text.trim().lowercase()
+        if (!isOmniboxEditing || q.isEmpty()) {
+            emptyList()
+        } else {
+            val seen = LinkedHashSet<String>()
+            val out = mutableListOf<OmniboxSuggestion>()
+            for (bm in bookmarks) {
+                if (bm.url.lowercase().contains(q) || bm.title.lowercase().contains(q)) {
+                    if (seen.add(bm.url)) {
+                        out.add(OmniboxSuggestion(title = bm.title.ifBlank { bm.url }, url = bm.url, isBookmark = true))
+                    }
+                }
+                if (out.size >= 5) break
+            }
+            if (out.size < 5) {
+                for (h in history) {
+                    if (h.url.lowercase().contains(q) || h.title.lowercase().contains(q)) {
+                        if (seen.add(h.url)) {
+                            out.add(OmniboxSuggestion(title = h.title.ifBlank { h.url }, url = h.url, isBookmark = false))
+                        }
+                    }
+                    if (out.size >= 5) break
+                }
+            }
+            out
+        }
+    }
+
     // Chrome Privacy palette matching SmartBrowserView.tsx
     val headerBg = if (isPrivateActive) Color(0xFF18181B) else MaterialTheme.colorScheme.surface
     val headerFg = if (isPrivateActive) Color(0xFFF4F4F5) else MaterialTheme.colorScheme.onSurface
     val headerMuted = if (isPrivateActive) Color(0xFFA1A1AA) else MaterialTheme.colorScheme.onSurfaceVariant
     val headerBorder = if (isPrivateActive) Color(0xFF27272A) else MaterialTheme.colorScheme.outlineVariant
     val pillBg = if (isPrivateActive) Color(0xFF27272A) else MaterialTheme.colorScheme.surfaceContainer
+    val omniboxCardBg = if (isPrivateActive) Color(0xFF232329) else MaterialTheme.colorScheme.surfaceContainerLow
     val privacyAccent = Color(0xFFA78BFA)
 
     BackHandler {
         when {
+            isVideoFullscreen -> onExitFullScreen()
+            isOmniboxEditing -> closeOmnibox()
             showTabsSwitcher -> showTabsSwitcher = false
             activeTab?.canGoBack == true -> onBack()
             else -> onCloseToHome()
         }
     }
 
-    LaunchedEffect(activeTab?.id, activeUrl, isAddressFocused) {
-        if (!isAddressFocused) {
-            addressText = activeUrl
+    LaunchedEffect(hideBrowserChrome) {
+        if (hideBrowserChrome && isOmniboxEditing) {
+            closeOmnibox()
+        }
+        if (hideBrowserChrome) {
+            menuExpanded = false
+            showTabsSwitcher = false
         }
     }
 
+    DisposableEffect(isVideoFullscreen, view) {
+        val activity = context.findActivity()
+        val window = activity?.window
+        if (isVideoFullscreen && window != null) {
+            val prevOrientation = activity.requestedOrientation
+            val insetsController = WindowCompat.getInsetsController(window, view)
+            insetsController.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            insetsController.hide(WindowInsetsCompat.Type.systemBars())
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            onDispose {
+                insetsController.show(WindowInsetsCompat.Type.systemBars())
+                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                activity.requestedOrientation = prevOrientation
+            }
+        } else {
+            onDispose { }
+        }
+    }
+
+    LaunchedEffect(activeTab?.id, activeUrl, isOmniboxEditing) {
+        if (!isOmniboxEditing) {
+            addressFieldValue = TextFieldValue(text = activeUrl, selection = TextRange(activeUrl.length))
+        }
+    }
+
+    LaunchedEffect(isOmniboxEditing) {
+        if (isOmniboxEditing) {
+            delay(40)
+            runCatching { omniboxFocusRequester.requestFocus() }
+            keyboardController?.show()
+        }
+    }
+
+    Box(modifier = modifier.fillMaxSize()) {
     Column(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxSize()
-            .background(headerBg)
-            .windowInsetsPadding(WindowInsets.safeDrawing),
+            .background(if (hideBrowserChrome) Color.Black else headerBg)
+            .let { base ->
+                if (hideBrowserChrome) base else base.windowInsetsPadding(WindowInsets.safeDrawing)
+            },
     ) {
-        // Compact 54dp Chrome-style Top Toolbar (ONLY toolbar — zero bottom bar!)
+        // Compact 54dp Chrome-style Top Toolbar (hidden during video fullscreen / PiP!)
+        if (!hideBrowserChrome) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -226,7 +386,7 @@ fun SmartBrowserScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(46.dp)
+                        .height(48.dp)
                         .padding(horizontal = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -246,22 +406,13 @@ fun SmartBrowserScreen(
                         )
                     }
 
-                    // Chrome Pill Omnibox (36dp height using BasicTextField)
+                    // Idle Chrome Pill URL Bar (single tap = focused omnibox; double tap/long press = edit full URL selected)
                     Row(
                         modifier = Modifier
                             .weight(1f)
-                            .height(36.dp)
+                            .height(38.dp)
                             .clip(RoundedCornerShape(999.dp))
                             .background(pillBg)
-                            .border(
-                                width = if (isAddressFocused) 1.dp else 0.dp,
-                                color = when {
-                                    isAddressFocused && isPrivateActive -> privacyAccent.copy(alpha = 0.7f)
-                                    isAddressFocused -> MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
-                                    else -> Color.Transparent
-                                },
-                                shape = RoundedCornerShape(999.dp),
-                            )
                             .padding(start = 4.dp, end = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -297,62 +448,36 @@ fun SmartBrowserScreen(
                             )
                         }
 
-                        // Compact Omnibox Text Input
+                        // Compact display URL (clean host/path like Chrome)
                         Box(
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(36.dp)
+                                .pointerInput(activeUrl) {
+                                    detectTapGestures(
+                                        onTap = { openOmnibox(selectCurrentUrl = false) },
+                                        onDoubleTap = { openOmnibox(selectCurrentUrl = true) },
+                                        onLongPress = { openOmnibox(selectCurrentUrl = true) },
+                                    )
+                                },
                             contentAlignment = Alignment.CenterStart,
                         ) {
-                            if (addressText.isEmpty()) {
-                                Text(
-                                    text = "Telusuri atau ketik URL",
-                                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
-                                    color = headerMuted.copy(alpha = 0.75f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            BasicTextField(
-                                value = addressText,
-                                onValueChange = { addressText = it },
-                                singleLine = true,
-                                textStyle = MaterialTheme.typography.bodyMedium.copy(
-                                    fontSize = 14.sp,
-                                    color = headerFg,
-                                ),
-                                cursorBrush = SolidColor(
-                                    if (isPrivateActive) privacyAccent else MaterialTheme.colorScheme.primary,
-                                ),
-                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-                                keyboardActions = KeyboardActions(
-                                    onGo = {
-                                        val query = addressText.trim()
-                                        if (query.isNotEmpty()) {
-                                            focusManager.clearFocus()
-                                            onSubmitAddress(query)
-                                        }
-                                    },
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .onFocusChanged { state ->
-                                        isAddressFocused = state.isFocused
-                                    },
+                            Text(
+                                text = if (activeUrl.isBlank()) "Telusuri atau ketik URL" else displayUrl,
+                                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
+                                color = if (activeUrl.isBlank()) headerMuted.copy(alpha = 0.78f) else headerFg,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
 
-                        // Right Clear (when typing) or Refresh/Stop
+                        // Right Refresh/Stop
                         IconButton(
-                            onClick = {
-                                if (isAddressFocused && addressText.isNotEmpty()) {
-                                    addressText = ""
-                                } else {
-                                    onReloadOrStop()
-                                }
-                            },
+                            onClick = onReloadOrStop,
                             modifier = Modifier.size(32.dp),
                         ) {
                             Icon(
-                                imageVector = if ((isAddressFocused && addressText.isNotEmpty()) || activeTab?.isLoading == true) {
+                                imageVector = if (activeTab?.isLoading == true) {
                                     Icons.Outlined.Close
                                 } else {
                                     Icons.Outlined.Refresh
@@ -696,6 +821,7 @@ fun SmartBrowserScreen(
                 )
             }
         }
+        }
 
         // Full-Screen GeckoView Viewport
         if (activeSession != null) {
@@ -737,8 +863,8 @@ fun SmartBrowserScreen(
             }
         }
 
-        // Floating in-app YouTube / Media Mini Player bar (only when active)
-        if (tabsSnapshot.miniPlayer.isVisible) {
+        // Floating in-app YouTube / Media Mini Player bar (hidden in fullscreen / PiP)
+        if (!hideBrowserChrome && tabsSnapshot.miniPlayer.isVisible) {
             YouTubeMiniPlayerBar(
                 state = tabsSnapshot.miniPlayer,
                 onTogglePlayPause = onToggleMiniPlayerPlayPause,
@@ -749,6 +875,394 @@ fun SmartBrowserScreen(
                 onDismiss = onDismissMiniPlayer,
             )
         }
+    }
+
+    // Chrome-style Focused Omnibox Overlay (matches Chrome Android screenshot:
+    // clean search/URL pill + Current Page card with Share / Copy / Edit-SelectAll)
+    if (isOmniboxEditing) {
+        val currentFieldValue by rememberUpdatedState(addressFieldValue)
+        val accentColor = if (isPrivateActive) privacyAccent else MaterialTheme.colorScheme.primary
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .zIndex(10f)
+                .background(Color.Black.copy(alpha = if (isDarkTheme || isPrivateActive) 0.45f else 0.22f))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = { closeOmnibox() },
+                )
+                .windowInsetsPadding(WindowInsets.safeDrawing),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {},
+                    )
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                // 1) Top focused Search / URL Pill (no mic icon)
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = omniboxCardBg,
+                    tonalElevation = 4.dp,
+                    shadowElevation = 4.dp,
+                    border = BorderStroke(1.dp, accentColor.copy(alpha = 0.55f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        IconButton(
+                            onClick = { closeOmnibox() },
+                            modifier = Modifier.size(38.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                                contentDescription = "Tutup kolom URL",
+                                tint = headerFg,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+
+                        Box(
+                            modifier = Modifier.weight(1f),
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            if (addressFieldValue.text.isEmpty()) {
+                                Text(
+                                    text = "Telusuri atau ketik URL",
+                                    style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.5.sp),
+                                    color = headerMuted.copy(alpha = 0.85f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            BasicTextField(
+                                value = addressFieldValue,
+                                onValueChange = { addressFieldValue = it },
+                                singleLine = true,
+                                textStyle = MaterialTheme.typography.bodyLarge.copy(
+                                    fontSize = 15.5.sp,
+                                    color = headerFg,
+                                ),
+                                cursorBrush = SolidColor(accentColor),
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Uri,
+                                    imeAction = ImeAction.Go,
+                                ),
+                                keyboardActions = KeyboardActions(
+                                    onGo = { submitOmnibox(addressFieldValue.text) },
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .focusRequester(omniboxFocusRequester)
+                                    .onFocusChanged { state ->
+                                        isAddressFocused = state.isFocused
+                                    }
+                                    .pointerInput(Unit) {
+                                        var lastTapUpTime = 0L
+                                        var lastTapPos = Offset.Zero
+                                        awaitEachGesture {
+                                            val down = awaitFirstDown(
+                                                requireUnconsumed = false,
+                                                pass = PointerEventPass.Initial,
+                                            )
+                                            val up = waitForUpOrCancellation(pass = PointerEventPass.Initial)
+                                            if (up != null) {
+                                                val downDuration = up.uptimeMillis - down.uptimeMillis
+                                                val moveDist = (up.position - down.position).getDistance()
+                                                if (downDuration < 300L && moveDist < 48f) {
+                                                    val sincePrev = up.uptimeMillis - lastTapUpTime
+                                                    val distPrev = (up.position - lastTapPos).getDistance()
+                                                    if (sincePrev in 40L..340L && distPrev < 84f) {
+                                                        lastTapUpTime = 0L
+                                                        // Double-tap selects/blocks the ENTIRE URL (like Chrome)
+                                                        val snapshot = currentFieldValue
+                                                        if (snapshot.text.isNotEmpty()) {
+                                                            coroutineScope.launch {
+                                                                addressFieldValue = snapshot.copy(
+                                                                    selection = TextRange(0, snapshot.text.length),
+                                                                )
+                                                                delay(40)
+                                                                val latest = currentFieldValue
+                                                                if (latest.text.isNotEmpty()) {
+                                                                    addressFieldValue = latest.copy(
+                                                                        selection = TextRange(0, latest.text.length),
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                    } else {
+                                                        lastTapUpTime = up.uptimeMillis
+                                                        lastTapPos = up.position
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    },
+                            )
+                        }
+
+                        if (addressFieldValue.text.isNotEmpty()) {
+                            IconButton(
+                                onClick = {
+                                    addressFieldValue = TextFieldValue(text = "", selection = TextRange.Zero)
+                                },
+                                modifier = Modifier.size(38.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Close,
+                                    contentDescription = "Hapus teks",
+                                    tint = headerMuted,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Search,
+                                    contentDescription = null,
+                                    tint = headerMuted,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // 2) Current Page Action Card (exact Chrome reference: icon + title/url + Share / Copy / Edit)
+                if (activeUrl.isNotBlank() && addressFieldValue.text.isEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(26.dp),
+                        color = omniboxCardBg,
+                        tonalElevation = 4.dp,
+                        shadowElevation = 4.dp,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable { closeOmnibox() }
+                                    .padding(vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                // Site badge icon
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(RoundedCornerShape(9.dp))
+                                        .background(
+                                            if (isPrivateActive) privacyAccent.copy(alpha = 0.22f)
+                                            else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.9f),
+                                        ),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    if (isPrivateActive) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.VisibilityOff,
+                                            contentDescription = null,
+                                            tint = privacyAccent,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    } else {
+                                        val initial = displayHost.firstOrNull()?.uppercase()
+                                        if (initial != null && initial[0].isLetterOrDigit()) {
+                                            Text(
+                                                text = initial,
+                                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                                color = MaterialTheme.colorScheme.surface,
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Public,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.surface,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(1.dp),
+                                ) {
+                                    Text(
+                                        text = activeTab?.title?.takeIf { it.isNotBlank() } ?: displayHost,
+                                        style = MaterialTheme.typography.bodyMedium.copy(
+                                            fontSize = 14.5.sp,
+                                            fontWeight = FontWeight.Medium,
+                                        ),
+                                        color = headerFg,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = displayUrl,
+                                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
+                                        color = accentColor,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+
+                            // Share
+                            IconButton(
+                                onClick = {
+                                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(Intent.EXTRA_TEXT, activeUrl)
+                                        activeTab?.title?.takeIf { it.isNotBlank() }?.let {
+                                            putExtra(Intent.EXTRA_SUBJECT, it)
+                                        }
+                                    }
+                                    runCatching {
+                                        context.startActivity(Intent.createChooser(shareIntent, "Bagikan tautan"))
+                                    }
+                                    closeOmnibox()
+                                },
+                                modifier = Modifier.size(42.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Share,
+                                    contentDescription = "Bagikan URL",
+                                    tint = headerFg,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+
+                            // Copy link
+                            IconButton(
+                                onClick = {
+                                    clipboardManager.setText(AnnotatedString(activeUrl))
+                                    Toast.makeText(context, "Link disalin", Toast.LENGTH_SHORT).show()
+                                    closeOmnibox()
+                                },
+                                modifier = Modifier.size(42.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.ContentCopy,
+                                    contentDescription = "Salin URL",
+                                    tint = headerFg,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+
+                            // Edit URL (fills full URL & selects/blocks all of it!)
+                            IconButton(
+                                onClick = {
+                                    addressFieldValue = TextFieldValue(
+                                        text = activeUrl,
+                                        selection = TextRange(0, activeUrl.length),
+                                    )
+                                    coroutineScope.launch {
+                                        runCatching { omniboxFocusRequester.requestFocus() }
+                                        keyboardController?.show()
+                                    }
+                                },
+                                modifier = Modifier.size(42.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Edit,
+                                    contentDescription = "Edit URL",
+                                    tint = headerFg,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // 3) Optional Bookmark / History suggestions while typing
+                if (omniboxSuggestions.isNotEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(22.dp),
+                        color = omniboxCardBg,
+                        tonalElevation = 3.dp,
+                        shadowElevation = 3.dp,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                            omniboxSuggestions.forEach { item ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { submitOmnibox(item.url) }
+                                        .padding(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = if (item.isBookmark) Icons.Outlined.StarOutline else Icons.Outlined.History,
+                                        contentDescription = null,
+                                        tint = headerMuted,
+                                        modifier = Modifier.size(19.dp),
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = item.title,
+                                            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
+                                            color = headerFg,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = formatDisplayUrl(item.url),
+                                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                                            color = accentColor,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            addressFieldValue = TextFieldValue(
+                                                text = item.url,
+                                                selection = TextRange(item.url.length),
+                                            )
+                                        },
+                                        modifier = Modifier.size(38.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.NorthWest,
+                                            contentDescription = "Masukkan URL ke kolom",
+                                            tint = headerMuted,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
     }
 
     // Chrome-Style Fullscreen 2-Column Tab Grid Switcher
@@ -1454,9 +1968,30 @@ private fun ChromeTabsSwitcherOverlay(
     }
 }
 
+private data class OmniboxSuggestion(
+    val title: String,
+    val url: String,
+    val isBookmark: Boolean,
+)
+
+private fun formatDisplayUrl(rawUrl: String): String {
+    if (rawUrl.isBlank()) return ""
+    return rawUrl
+        .removePrefix("https://")
+        .removePrefix("http://")
+        .removePrefix("www.")
+        .trimEnd('/')
+}
+
 private fun extractTabDomain(rawUrl: String): String {
     if (rawUrl.isBlank()) return "Tab Baru"
     return runCatching {
         URI(rawUrl).host?.removePrefix("www.")?.ifBlank { rawUrl } ?: rawUrl
     }.getOrDefault(rawUrl)
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }

@@ -1,11 +1,13 @@
 package com.workkit.workbench.feature.browser
 
+import android.content.Context
 import com.workkit.workbench.core.common.AppLogger
 import com.workkit.workbench.core.database.BrowserHistoryDao
 import com.workkit.workbench.core.database.BrowserHistoryEntity
 import com.workkit.workbench.core.datastore.UserPreferencesDataStore
 import com.workkit.workbench.domain.model.LogLevel
 import com.workkit.workbench.feature.downloads.DownloadManagerController
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -20,6 +22,7 @@ import org.mozilla.geckoview.AllowOrDeny
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoSessionSettings
+import org.mozilla.geckoview.MediaSession
 import org.mozilla.geckoview.WebResponse
 import java.net.URI
 import java.util.UUID
@@ -82,6 +85,9 @@ data class BrowserTabsSnapshot(
     val contextMenuItem: ContextMenuItemState? = null,
     val miniPlayer: MiniPlayerState = MiniPlayerState(),
     val domShieldInstalled: Boolean = false,
+    val isFullscreen: Boolean = false,
+    val fullscreenTabId: String? = null,
+    val isMediaPlaying: Boolean = false,
 ) {
     val activeTab: BrowserTabUiState?
         get() = tabs.firstOrNull { it.id == activeTabId } ?: tabs.firstOrNull()
@@ -94,6 +100,7 @@ data class BrowserTabsSnapshot(
  */
 @Singleton
 class BrowserTabManager @Inject constructor(
+    @ApplicationContext private val context: Context,
     private val runtimeHolder: GeckoRuntimeHolder,
     private val adBlockEngine: AdBlockEngine,
     private val preferencesDataStore: UserPreferencesDataStore,
@@ -105,6 +112,27 @@ class BrowserTabManager @Inject constructor(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val sessions = LinkedHashMap<String, GeckoSession>()
     private var persistJob: Job? = null
+
+    @Volatile
+    private var activeMediaSession: MediaSession? = null
+
+    @Volatile
+    private var activeMediaTabId: String? = null
+
+    @Volatile
+    private var activeMediaTitle: String = ""
+
+    @Volatile
+    private var activeMediaArtist: String = ""
+
+    @Volatile
+    private var activeMediaDurationMs: Long = -1L
+
+    @Volatile
+    private var activeMediaPositionMs: Long = 0L
+
+    @Volatile
+    private var activeMediaRate: Float = 1f
 
     @Volatile
     private var adShieldEnabled: Boolean = true
@@ -163,6 +191,62 @@ class BrowserTabManager @Inject constructor(
                 _state.update { it.copy(domShieldInstalled = runtimeHolder.isDomShieldInstalled()) }
             }
         }
+        installMediaBridgeCallbacks()
+    }
+
+    private fun installMediaBridgeCallbacks() {
+        BrowserMediaBridge.onPlay = {
+            scope.launch {
+                runCatching { activeMediaSession?.play() }
+                syncMediaPlaybackState(isPlaying = true)
+            }
+        }
+        BrowserMediaBridge.onPause = {
+            scope.launch {
+                runCatching { activeMediaSession?.pause() }
+                syncMediaPlaybackState(isPlaying = false)
+            }
+        }
+        BrowserMediaBridge.onNext = {
+            scope.launch {
+                val ms = activeMediaSession
+                if (ms != null) {
+                    runCatching { ms.nextTrack() }
+                } else {
+                    nextMiniPlayerTrack()
+                }
+            }
+        }
+        BrowserMediaBridge.onPrevious = {
+            scope.launch {
+                val ms = activeMediaSession
+                if (ms != null) {
+                    runCatching { ms.previousTrack() }
+                } else {
+                    prevMiniPlayerTrack()
+                }
+            }
+        }
+        BrowserMediaBridge.onSeekTo = { positionMs ->
+            scope.launch {
+                activeMediaPositionMs = positionMs
+                runCatching { activeMediaSession?.seekTo(positionMs / 1000.0, false) }
+            }
+        }
+        BrowserMediaBridge.onStop = {
+            scope.launch {
+                runCatching { activeMediaSession?.stop() }
+                clearActiveMediaPlayback()
+            }
+        }
+    }
+
+    fun isMediaPlaying(): Boolean = _state.value.isMediaPlaying
+
+    fun exitFullScreen() {
+        val targetId = _state.value.fullscreenTabId ?: _state.value.activeTabId
+        targetId?.let { sessions[it]?.exitFullScreen() }
+        _state.update { it.copy(isFullscreen = false, fullscreenTabId = null) }
     }
 
     fun getSession(tabId: String?): GeckoSession? {
@@ -198,6 +282,7 @@ class BrowserTabManager @Inject constructor(
         val session = GeckoSession(settings)
         attachDelegates(targetTab.id, session, targetTab.isPrivate)
         session.open(runtime)
+        session.setActive(true)
         sessions[targetTab.id] = session
         if (loadInitialUrl) {
             updateTab(targetTab.id) { it.copy(isLoading = true, progress = 5) }
@@ -231,6 +316,7 @@ class BrowserTabManager @Inject constructor(
         val session = GeckoSession(settings)
         attachDelegates(tabId, session, isPrivate)
         session.open(runtime)
+        session.setActive(true)
         sessions[tabId] = session
 
         val initial = BrowserTabUiState(
@@ -293,6 +379,12 @@ class BrowserTabManager @Inject constructor(
     fun closeTab(tabId: String) {
         val closedTab = _state.value.tabs.firstOrNull { it.id == tabId }
         val session = sessions.remove(tabId)
+        if (activeMediaTabId == tabId) {
+            clearActiveMediaPlayback()
+        }
+        if (_state.value.fullscreenTabId == tabId) {
+            _state.update { it.copy(isFullscreen = false, fullscreenTabId = null) }
+        }
         session?.close()
         _state.update { snap ->
             val remaining = snap.tabs.filterNot { it.id == tabId }
@@ -348,6 +440,7 @@ class BrowserTabManager @Inject constructor(
         val session = GeckoSession(settings)
         attachDelegates(tabId, session, isPrivate = false)
         session.open(runtime)
+        session.setActive(true)
         sessions[tabId] = session
         val restored = BrowserTabUiState(
             id = tabId,
@@ -372,6 +465,9 @@ class BrowserTabManager @Inject constructor(
 
     fun closeAllPrivateTabs() {
         val privateIds = _state.value.tabs.filter { it.isPrivate }.map { it.id }
+        if (activeMediaTabId in privateIds) {
+            clearActiveMediaPlayback()
+        }
         privateIds.forEach { id ->
             sessions.remove(id)?.close()
         }
@@ -547,13 +643,21 @@ class BrowserTabManager @Inject constructor(
     }
 
     fun toggleMiniPlayerPlayPause() {
+        val willPlay = !_state.value.miniPlayer.isPlaying
+        activeMediaSession?.let { ms ->
+            runCatching { if (willPlay) ms.play() else ms.pause() }
+        }
+        syncMediaPlaybackState(isPlaying = willPlay)
         _state.update { snap ->
             if (!snap.miniPlayer.isVisible) snap
-            else snap.copy(miniPlayer = snap.miniPlayer.copy(isPlaying = !snap.miniPlayer.isPlaying))
+            else snap.copy(miniPlayer = snap.miniPlayer.copy(isPlaying = willPlay))
         }
     }
 
     fun nextMiniPlayerTrack() {
+        activeMediaSession?.let { ms ->
+            runCatching { ms.nextTrack() }
+        }
         _state.update { snap ->
             val mp = snap.miniPlayer
             if (mp.queue.isEmpty()) return@update snap
@@ -563,6 +667,9 @@ class BrowserTabManager @Inject constructor(
     }
 
     fun prevMiniPlayerTrack() {
+        activeMediaSession?.let { ms ->
+            runCatching { ms.previousTrack() }
+        }
         _state.update { snap ->
             val mp = snap.miniPlayer
             if (mp.queue.isEmpty()) return@update snap
@@ -572,9 +679,58 @@ class BrowserTabManager @Inject constructor(
     }
 
     fun dismissMiniPlayer() {
+        runCatching { activeMediaSession?.stop() }
+        clearActiveMediaPlayback()
         _state.update { snap ->
             snap.copy(miniPlayer = MiniPlayerState())
         }
+    }
+
+    private fun syncMediaPlaybackState(isPlaying: Boolean) {
+        val tab = activeMediaTabId?.let { id -> _state.value.tabs.firstOrNull { it.id == id } }
+            ?: _state.value.activeTab
+        val title = activeMediaTitle.ifBlank { tab?.title.orEmpty().ifBlank { "Smart Browser" } }
+        val artist = activeMediaArtist.ifBlank {
+            tab?.url?.takeIf { it.isNotBlank() }?.let(::hostOf) ?: "WorkBench"
+        }
+        _state.update { snap ->
+            val updatedMini = if (snap.miniPlayer.isVisible) {
+                snap.miniPlayer.copy(isPlaying = isPlaying)
+            } else {
+                snap.miniPlayer
+            }
+            snap.copy(isMediaPlaying = isPlaying, miniPlayer = updatedMini)
+        }
+        BrowserMediaPlaybackService.syncState(
+            context,
+            ActiveMediaNotificationState(
+                title = title,
+                artist = artist,
+                isPlaying = isPlaying,
+                durationMs = activeMediaDurationMs,
+                positionMs = activeMediaPositionMs,
+                playbackRate = activeMediaRate,
+                canSeek = activeMediaDurationMs > 0L,
+            ),
+        )
+    }
+
+    private fun clearActiveMediaPlayback() {
+        activeMediaSession = null
+        activeMediaTabId = null
+        activeMediaTitle = ""
+        activeMediaArtist = ""
+        activeMediaDurationMs = -1L
+        activeMediaPositionMs = 0L
+        _state.update { snap ->
+            val updatedMini = if (snap.miniPlayer.isVisible) {
+                snap.miniPlayer.copy(isPlaying = false)
+            } else {
+                snap.miniPlayer
+            }
+            snap.copy(isMediaPlaying = false, miniPlayer = updatedMini)
+        }
+        BrowserMediaPlaybackService.stop(context)
     }
 
     fun refreshDomShieldStatus() {
@@ -689,6 +845,15 @@ class BrowserTabManager @Inject constructor(
                 }
             }
 
+            override fun onFullScreen(session: GeckoSession, fullScreen: Boolean) {
+                _state.update { snap ->
+                    snap.copy(
+                        isFullscreen = fullScreen,
+                        fullscreenTabId = if (fullScreen) tabId else null,
+                    )
+                }
+            }
+
             override fun onContextMenu(
                 session: GeckoSession,
                 screenX: Int,
@@ -708,6 +873,80 @@ class BrowserTabManager @Inject constructor(
                             elementType = element.type,
                         )
                     )
+                }
+            }
+        }
+
+        session.mediaSessionDelegate = object : MediaSession.Delegate {
+            override fun onActivated(session: GeckoSession, mediaSession: MediaSession) {
+                activeMediaSession = mediaSession
+                activeMediaTabId = tabId
+                val tab = _state.value.tabs.firstOrNull { it.id == tabId }
+                if (activeMediaTitle.isBlank()) {
+                    activeMediaTitle = tab?.title.orEmpty()
+                }
+                if (activeMediaArtist.isBlank()) {
+                    activeMediaArtist = tab?.url?.let(::hostOf).orEmpty()
+                }
+            }
+
+            override fun onDeactivated(session: GeckoSession, mediaSession: MediaSession) {
+                if (activeMediaSession == mediaSession) {
+                    clearActiveMediaPlayback()
+                }
+            }
+
+            override fun onMetadata(
+                session: GeckoSession,
+                mediaSession: MediaSession,
+                meta: MediaSession.Metadata,
+            ) {
+                activeMediaSession = mediaSession
+                activeMediaTabId = tabId
+                if (!meta.title.isNullOrBlank()) activeMediaTitle = meta.title!!
+                if (!meta.artist.isNullOrBlank()) activeMediaArtist = meta.artist!!
+                else if (!meta.album.isNullOrBlank()) activeMediaArtist = meta.album!!
+                syncMediaPlaybackState(isPlaying = _state.value.isMediaPlaying)
+            }
+
+            override fun onPositionState(
+                session: GeckoSession,
+                mediaSession: MediaSession,
+                state: MediaSession.PositionState,
+            ) {
+                activeMediaDurationMs = if (state.duration.isFinite() && state.duration > 0.0) {
+                    (state.duration * 1000.0).toLong()
+                } else {
+                    -1L
+                }
+                activeMediaPositionMs = if (state.position.isFinite() && state.position >= 0.0) {
+                    (state.position * 1000.0).toLong()
+                } else {
+                    0L
+                }
+                activeMediaRate = if (state.playbackRate.isFinite() && state.playbackRate > 0.0) {
+                    state.playbackRate.toFloat()
+                } else {
+                    1f
+                }
+            }
+
+            override fun onPlay(session: GeckoSession, mediaSession: MediaSession) {
+                activeMediaSession = mediaSession
+                activeMediaTabId = tabId
+                session.setActive(true)
+                syncMediaPlaybackState(isPlaying = true)
+            }
+
+            override fun onPause(session: GeckoSession, mediaSession: MediaSession) {
+                if (activeMediaSession == mediaSession) {
+                    syncMediaPlaybackState(isPlaying = false)
+                }
+            }
+
+            override fun onStop(session: GeckoSession, mediaSession: MediaSession) {
+                if (activeMediaSession == mediaSession) {
+                    clearActiveMediaPlayback()
                 }
             }
         }
