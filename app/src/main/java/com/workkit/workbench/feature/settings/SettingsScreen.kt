@@ -61,8 +61,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.workkit.workbench.BuildConfig
 import com.workkit.workbench.core.designsystem.component.CompactTopAppBar
+import com.workkit.workbench.core.designsystem.component.SettingsInlineInputRow
 import com.workkit.workbench.core.designsystem.component.WorkBenchCompactTextField
-import com.workkit.workbench.core.designsystem.component.WorkBenchInlineInputRow
 import com.workkit.workbench.core.designsystem.theme.WorkBenchColors
 import com.workkit.workbench.domain.model.DohConfig
 import com.workkit.workbench.domain.model.DohProviderId
@@ -205,7 +205,7 @@ fun SettingsScreen(
                             SettingSwitchRow("Unduh Hanya via Wi-Fi", preferences.wifiOnlyDownloads, onSetWifiOnly)
                             SettingSwitchRow("Daftar Otomatis ke Galeri", preferences.autoRegisterGallery, onSetAutoRegisterGallery)
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                            WorkBenchInlineInputRow(
+                            SettingsInlineInputRow(
                                 icon = Icons.Outlined.Downloading,
                                 label = "Maks. Unduhan Bersamaan",
                                 description = "Rentang 1 – 6 antrean paralel",
