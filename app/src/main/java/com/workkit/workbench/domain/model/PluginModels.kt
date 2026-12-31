@@ -16,15 +16,20 @@ object WorkBenchPluginContract {
     const val HEALTH_API_PACKAGE_NAME = "com.workkit.workbench.plugin.health"
     const val ACTION_OPEN_HEALTH_API = "com.workkit.workbench.action.OPEN_HEALTH_API"
 
+    const val MEDIA_PLUGIN_ID = "media"
+    const val MEDIA_PACKAGE_NAME = "com.workkit.workbench.plugin.media"
+    const val ACTION_OPEN_MEDIA_STUDIO = "com.workkit.workbench.action.OPEN_MEDIA_STUDIO"
+
     const val EXTRA_INITIAL_URL = "initial_url"
+    const val EXTRA_MEDIA_MODE = "media_mode"
+    const val MEDIA_MODE_COMPRESSOR = "compressor"
+    const val MEDIA_MODE_EDITOR = "editor"
     const val EXTRA_VIDEO_OUTPUT_DIR = "video_output_dir"
     const val EXTRA_AUDIO_OUTPUT_DIR = "audio_output_dir"
     const val EXTRA_AUTO_REGISTER_GALLERY = "auto_register_gallery"
     const val EXTRA_DARK_THEME = "dark_theme"
 
     val TOGGLEABLE_BUILTIN_MODULES: List<ToolId> = listOf(
-        ToolId.COMPRESSOR,
-        ToolId.EDITOR,
         ToolId.IMAGE_CONVERTER,
         ToolId.DOWNLOAD_MANAGER,
     )
@@ -117,6 +122,18 @@ object PluginManifestHelper {
             name = "SATUSEHAT & JKN",
             packageName = WorkBenchPluginContract.HEALTH_API_PACKAGE_NAME,
             description = "Eksplorasi API FHIR R4 SATUSEHAT (193 op) & BPJS VClaim (87 endpoint) dengan dekripsi AES-256.",
+            versionName = "—",
+            versionCode = 0L,
+            downloadUrl = "",
+            sizeBytes = 0L,
+            sha256 = "",
+            minCoreVersionCode = 1,
+        ),
+        RemotePluginEntry(
+            id = WorkBenchPluginContract.MEDIA_PLUGIN_ID,
+            name = "Media Studio",
+            packageName = WorkBenchPluginContract.MEDIA_PACKAGE_NAME,
+            description = "Kompresor & Editor video lokal berbasis Media3 Transformer (H.264/HEVC, potong, gabung, preset ukuran).",
             versionName = "—",
             versionCode = 0L,
             downloadUrl = "",

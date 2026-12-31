@@ -22,7 +22,7 @@ concurrency:
 
 jobs:
   build-native-compose:
-    name: Build WorkBench Core, Video Grab & Health Plugin APKs
+    name: Build WorkBench Core, Video Grab, Health & Media Studio APKs
     runs-on: ubuntu-latest
 
     steps:
@@ -83,6 +83,8 @@ jobs:
           echo "PLUGIN_VIDEOGRAB_VERSION_NAME=$PLUGIN_VERSION_NAME" >> "$GITHUB_ENV"
           echo "PLUGIN_HEALTH_VERSION_CODE=$PLUGIN_VERSION_CODE" >> "$GITHUB_ENV"
           echo "PLUGIN_HEALTH_VERSION_NAME=$PLUGIN_VERSION_NAME" >> "$GITHUB_ENV"
+          echo "PLUGIN_MEDIA_VERSION_CODE=$PLUGIN_VERSION_CODE" >> "$GITHUB_ENV"
+          echo "PLUGIN_MEDIA_VERSION_NAME=$PLUGIN_VERSION_NAME" >> "$GITHUB_ENV"
           echo "Core version: versionName=$VERSION_NAME, versionCode=$VERSION_CODE"
           echo "Plugins version: versionName=$PLUGIN_VERSION_NAME, versionCode=$PLUGIN_VERSION_CODE"
 
@@ -128,15 +130,15 @@ jobs:
             fi
           fi
 
-      - name: Run Unit Tests (Core, Video Grab Plugin & Health Plugin)
-        run: gradle :app:testDebugUnitTest :plugin-videograb:testDebugUnitTest :plugin-health:testDebugUnitTest --no-daemon
+      - name: Run Unit Tests (Core, Video Grab, Health & Media Studio Plugins)
+        run: gradle :app:testDebugUnitTest :plugin-videograb:testDebugUnitTest :plugin-health:testDebugUnitTest :plugin-media:testDebugUnitTest --no-daemon
 
       - name: Build Debug & Release APKs (Core & Companion Plugins)
         env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: gradle :app:assembleDebug :app:assembleRelease :plugin-videograb:assembleDebug :plugin-videograb:assembleRelease :plugin-health:assembleDebug :plugin-health:assembleRelease --no-daemon
+        run: gradle :app:assembleDebug :app:assembleRelease :plugin-videograb:assembleDebug :plugin-videograb:assembleRelease :plugin-health:assembleDebug :plugin-health:assembleRelease :plugin-media:assembleDebug :plugin-media:assembleRelease --no-daemon
 
       - name: Prepare APK outputs, verify signatures & generate plugins.json
         run: |
@@ -147,6 +149,8 @@ jobs:
           cp plugin-videograb/build/outputs/apk/release/plugin-videograb-release.apk releases/WorkBench-VideoGrab-release.apk
           cp plugin-health/build/outputs/apk/debug/plugin-health-debug.apk releases/WorkBench-Health-debug.apk
           cp plugin-health/build/outputs/apk/release/plugin-health-release.apk releases/WorkBench-Health-release.apk
+          cp plugin-media/build/outputs/apk/debug/plugin-media-debug.apk releases/WorkBench-Media-debug.apk
+          cp plugin-media/build/outputs/apk/release/plugin-media-release.apk releases/WorkBench-Media-release.apk
           rm -f android_ci_release.keystore
 
           DEBUG_BYTES=$(wc -c < releases/WorkBench-debug.apk | tr -d ' ')
@@ -157,11 +161,14 @@ jobs:
           VG_REL_MB=$(( VG_REL_BYTES / 1024 / 1024 ))
           HEALTH_REL_BYTES=$(wc -c < releases/WorkBench-Health-release.apk | tr -d ' ')
           HEALTH_REL_MB=$(( HEALTH_REL_BYTES / 1024 / 1024 ))
+          MEDIA_REL_BYTES=$(wc -c < releases/WorkBench-Media-release.apk | tr -d ' ')
+          MEDIA_REL_MB=$(( MEDIA_REL_BYTES / 1024 / 1024 ))
 
           DEBUG_SHA256=$(keytool -printcert -jarfile releases/WorkBench-debug.apk | grep -m1 "SHA256:" | xargs || true)
           RELEASE_SHA256=$(keytool -printcert -jarfile releases/WorkBench-release.apk | grep -m1 "SHA256:" | xargs || true)
           VG_CERT_SHA256=$(keytool -printcert -jarfile releases/WorkBench-VideoGrab-release.apk | grep -m1 "SHA256:" | xargs || true)
           HEALTH_CERT_SHA256=$(keytool -printcert -jarfile releases/WorkBench-Health-release.apk | grep -m1 "SHA256:" | xargs || true)
+          MEDIA_CERT_SHA256=$(keytool -printcert -jarfile releases/WorkBench-Media-release.apk | grep -m1 "SHA256:" | xargs || true)
 
           RELEASE_TAG="latest"
           if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
@@ -186,6 +193,7 @@ jobs:
           core_sha, core_size = file_info("releases/WorkBench-release.apk")
           vg_sha, vg_size = file_info("releases/WorkBench-VideoGrab-release.apk")
           health_sha, health_size = file_info("releases/WorkBench-Health-release.apk")
+          media_sha, media_size = file_info("releases/WorkBench-Media-release.apk")
 
           manifest = {
               "schemaVersion": 2,
@@ -224,6 +232,19 @@ jobs:
                       "sha256": health_sha,
                       "minCoreVersionCode": 1,
                       "releaseNotes": f"Build otomatis plugin SATUSEHAT & JKN dari {repo} ({tag}) — arm64-v8a."
+                  },
+                  {
+                      "id": "media",
+                      "name": "Media Studio",
+                      "packageName": "com.workkit.workbench.plugin.media",
+                      "description": "Kompresor & Editor video lokal berbasis Media3 Transformer (H.264/HEVC, potong, gabung, preset ukuran).",
+                      "versionName": os.environ.get("PLUGIN_MEDIA_VERSION_NAME", "1.0.0"),
+                      "versionCode": int(os.environ.get("PLUGIN_MEDIA_VERSION_CODE", "20000001")),
+                      "downloadUrl": f"{base_dl}/WorkBench-Media-release.apk",
+                      "sizeBytes": media_size,
+                      "sha256": media_sha,
+                      "minCoreVersionCode": 1,
+                      "releaseNotes": f"Build otomatis plugin Media Studio dari {repo} ({tag}) — arm64-v8a."
                   }
               ]
           }
@@ -237,14 +258,17 @@ jobs:
           echo "RELEASE_APK_MB=$RELEASE_MB" >> "$GITHUB_ENV"
           echo "PLUGIN_VG_MB=$VG_REL_MB" >> "$GITHUB_ENV"
           echo "PLUGIN_HEALTH_MB=$HEALTH_REL_MB" >> "$GITHUB_ENV"
+          echo "PLUGIN_MEDIA_MB=$MEDIA_REL_MB" >> "$GITHUB_ENV"
           echo "DEBUG_CERT_SHA256=$DEBUG_SHA256" >> "$GITHUB_ENV"
           echo "RELEASE_CERT_SHA256=$RELEASE_SHA256" >> "$GITHUB_ENV"
           echo "VG_CERT_SHA256=$VG_CERT_SHA256" >> "$GITHUB_ENV"
           echo "HEALTH_CERT_SHA256=$HEALTH_CERT_SHA256" >> "$GITHUB_ENV"
+          echo "MEDIA_CERT_SHA256=$MEDIA_CERT_SHA256" >> "$GITHUB_ENV"
 
           echo "Core Release APK: ${RELEASE_MB} MB ($RELEASE_SHA256)"
           echo "Video Grab Release APK: ${VG_REL_MB} MB ($VG_CERT_SHA256)"
           echo "Health Release APK: ${HEALTH_REL_MB} MB ($HEALTH_CERT_SHA256)"
+          echo "Media Studio Release APK: ${MEDIA_REL_MB} MB ($MEDIA_CERT_SHA256)"
 
       - name: Write APK build summary
         run: |
@@ -260,6 +284,7 @@ jobs:
             echo "- **Core Debug APK**: \`${{ env.DEBUG_APK_MB }} MB\` (\`${{ env.DEBUG_CERT_SHA256 }}\`)"
             echo "- **Video Grab Plugin Release**: \`${{ env.PLUGIN_VG_MB }} MB\` (\`${{ env.VG_CERT_SHA256 }}\`)"
             echo "- **SATUSEHAT & JKN Plugin Release**: \`${{ env.PLUGIN_HEALTH_MB }} MB\` (\`${{ env.HEALTH_CERT_SHA256 }}\`)"
+            echo "- **Media Studio Plugin Release**: \`${{ env.PLUGIN_MEDIA_MB }} MB\` (\`${{ env.MEDIA_CERT_SHA256 }}\`)"
             echo "- **Signing**: $SIGN_NOTE"
             echo "- **Catalog**: \`plugins.json\` (Core self-update + plugin catalog) attached to **GitHub Releases**"
           } >> "$GITHUB_STEP_SUMMARY"
@@ -322,14 +347,17 @@ jobs:
             releases/WorkBench-VideoGrab-debug.apk
             releases/WorkBench-Health-release.apk
             releases/WorkBench-Health-debug.apk
+            releases/WorkBench-Media-release.apk
+            releases/WorkBench-Media-debug.apk
             releases/plugins.json
           make_latest: true
           overwrite_files: true
           body: |
-            Automated WorkBench Core (`:app` — Smart Browser & built-in tools) + companion plugins (`:plugin-videograb`, `:plugin-health`) from `${{ github.ref_name }}` (commit `${{ github.sha }}`).
+            Automated WorkBench Core (`:app` — Smart Browser & built-in tools) + companion plugins (`:plugin-videograb`, `:plugin-health`, `:plugin-media`) from `${{ github.ref_name }}` (commit `${{ github.sha }}`).
             - **Core Version**: `${{ env.APP_VERSION_NAME }}` (`${{ env.RELEASE_APK_MB }} MB` release / `${{ env.DEBUG_APK_MB }} MB` debug)
             - **Video Grab Plugin**: `v${{ env.PLUGIN_VIDEOGRAB_VERSION_NAME }}` (`${{ env.PLUGIN_VG_MB }} MB` release)
             - **SATUSEHAT & JKN Plugin**: `v${{ env.PLUGIN_HEALTH_VERSION_NAME }}` (`${{ env.PLUGIN_HEALTH_MB }} MB` release)
+            - **Media Studio Plugin**: `v${{ env.PLUGIN_MEDIA_VERSION_NAME }}` (`${{ env.PLUGIN_MEDIA_MB }} MB` release)
             - **Catalog**: `plugins.json` (used for both Core self-update and on-demand plugins)
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -345,6 +373,8 @@ jobs:
             releases/WorkBench-VideoGrab-debug.apk
             releases/WorkBench-Health-release.apk
             releases/WorkBench-Health-debug.apk
+            releases/WorkBench-Media-release.apk
+            releases/WorkBench-Media-debug.apk
             releases/plugins.json
           overwrite_files: true
           generate_release_notes: true

@@ -1,4 +1,4 @@
-package com.workkit.workbench.feature.compressor
+package com.workkit.workbench.plugin.media
 
 import java.util.Locale
 import kotlin.math.max

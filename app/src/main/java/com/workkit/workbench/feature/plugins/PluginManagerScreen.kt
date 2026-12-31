@@ -22,8 +22,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.Compress
-import androidx.compose.material.icons.outlined.ContentCut
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Downloading
@@ -35,6 +33,7 @@ import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.SystemUpdateAlt
 import androidx.compose.material.icons.outlined.VerifiedUser
+import androidx.compose.material.icons.outlined.VideoSettings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -94,6 +93,7 @@ fun PluginManagerScreen(
     onSetModuleEnabled: (ToolId, Boolean) -> Unit,
     onOpenVideoGrab: () -> Unit,
     onOpenHealthPlugin: () -> Unit,
+    onOpenMediaPlugin: () -> Unit,
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -430,6 +430,7 @@ fun PluginManagerScreen(
                                         when (item.entry.packageName) {
                                             WorkBenchPluginContract.VIDEO_GRAB_PACKAGE_NAME -> onOpenVideoGrab()
                                             WorkBenchPluginContract.HEALTH_API_PACKAGE_NAME -> onOpenHealthPlugin()
+                                            WorkBenchPluginContract.MEDIA_PACKAGE_NAME -> onOpenMediaPlugin()
                                         }
                                     },
                                     onUninstall = {
@@ -802,10 +803,14 @@ private fun PluginEntryRow(
         PluginManifestHelper.validateDownloadUrl(entry.downloadUrl) &&
             PluginManifestHelper.isValidSha256Hex(entry.sha256)
 
-    val isHealth = entry.packageName == WorkBenchPluginContract.HEALTH_API_PACKAGE_NAME
-    val iconBg = if (isHealth) semantic.tileGreenBg else semantic.tileBlueBg
-    val iconFg = if (isHealth) semantic.tileGreenFg else semantic.tileBlueFg
-    val iconVector = if (isHealth) Icons.Outlined.HealthAndSafety else Icons.Outlined.Download
+    val (iconBg, iconFg, iconVector) = when (entry.packageName) {
+        WorkBenchPluginContract.HEALTH_API_PACKAGE_NAME ->
+            Triple(semantic.tileGreenBg, semantic.tileGreenFg, Icons.Outlined.HealthAndSafety)
+        WorkBenchPluginContract.MEDIA_PACKAGE_NAME ->
+            Triple(semantic.tileIndigoBg, semantic.tileIndigoFg, Icons.Outlined.VideoSettings)
+        else ->
+            Triple(semantic.tileBlueBg, semantic.tileBlueFg, Icons.Outlined.Download)
+    }
 
     val (badgeBg, badgeFg) = when (item.status) {
         PluginInstallStatus.INSTALLED -> semantic.successContainer to semantic.onSuccessContainer
@@ -1035,8 +1040,6 @@ private fun PluginEntryRow(
 }
 
 private fun builtinIcon(tool: ToolId) = when (tool) {
-    ToolId.COMPRESSOR -> Icons.Outlined.Compress
-    ToolId.EDITOR -> Icons.Outlined.ContentCut
     ToolId.IMAGE_CONVERTER -> Icons.Outlined.Image
     ToolId.DOWNLOAD_MANAGER -> Icons.Outlined.Downloading
     else -> Icons.AutoMirrored.Outlined.OpenInNew

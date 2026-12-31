@@ -6,8 +6,6 @@ sealed class WorkBenchDestination(val route: String) {
     data object Queue : WorkBenchDestination("queue")
     data object Logs : WorkBenchDestination("logs")
     data object SmartBrowser : WorkBenchDestination("smart_browser")
-    data object Compressor : WorkBenchDestination("compressor")
-    data object Editor : WorkBenchDestination("editor")
     data object ImageConverter : WorkBenchDestination("image_converter")
     data object Downloads : WorkBenchDestination("downloads")
     data object Plugins : WorkBenchDestination("plugins")

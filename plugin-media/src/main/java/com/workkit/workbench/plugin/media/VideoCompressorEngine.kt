@@ -1,4 +1,4 @@
-package com.workkit.workbench.feature.compressor
+package com.workkit.workbench.plugin.media
 
 import android.content.ContentValues
 import android.content.Context

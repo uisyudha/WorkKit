@@ -1,4 +1,4 @@
-package com.workkit.workbench.feature.editor
+package com.workkit.workbench.plugin.media
 
 import java.util.Locale
 import kotlin.math.floor

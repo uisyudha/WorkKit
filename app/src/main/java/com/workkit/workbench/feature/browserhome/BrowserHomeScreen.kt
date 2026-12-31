@@ -310,6 +310,8 @@ fun BrowserHomeScreen(
                 .filter { (meta, _) ->
                     meta.first == ToolId.VIDEO_GRAB ||
                         meta.first == ToolId.HEALTH_API ||
+                        meta.first == ToolId.COMPRESSOR ||
+                        meta.first == ToolId.EDITOR ||
                         !disabled.contains(meta.first.name)
                 }
                 .take(4)
@@ -317,6 +319,8 @@ fun BrowserHomeScreen(
                 tool == ToolId.SMART_BROWSER ||
                     tool == ToolId.VIDEO_GRAB ||
                     tool == ToolId.HEALTH_API ||
+                    tool == ToolId.COMPRESSOR ||
+                    tool == ToolId.EDITOR ||
                     !disabled.contains(tool.name)
             }
 

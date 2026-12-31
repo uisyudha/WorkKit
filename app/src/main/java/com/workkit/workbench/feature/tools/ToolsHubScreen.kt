@@ -87,6 +87,7 @@ fun ToolsHubScreen(
     onOpenTool: (ToolId) -> Unit,
     isVideoGrabInstalled: Boolean = false,
     isHealthPluginInstalled: Boolean = false,
+    isMediaPluginInstalled: Boolean = false,
     onOpenPluginManager: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -131,22 +132,22 @@ fun ToolsHubScreen(
             ToolCardMeta(
                 id = ToolId.COMPRESSOR,
                 category = ToolCategory.MEDIA,
-                description = "Perkecil ukuran video lokal dengan kualitas tetap terjaga",
-                keywords = "kompres video ukuran kecil h264 hevc lokal",
-                defaultBadge = "Lokal",
-                badgeTone = BadgeTone.NEUTRAL,
+                description = "Plugin Media Studio (Media3) — perkecil ukuran video lokal H.264/HEVC",
+                keywords = "kompres video ukuran kecil h264 hevc lokal media studio plugin",
+                defaultBadge = "Plugin",
+                badgeTone = BadgeTone.ACCENT,
                 icon = Icons.Outlined.Compress,
-                iconTinted = false,
+                iconTinted = true,
             ),
             ToolCardMeta(
                 id = ToolId.EDITOR,
                 category = ToolCategory.MEDIA,
-                description = "Potong presisi dan gabungkan klip video lokal",
-                keywords = "edit trim split merge gabung klip video lokal",
-                defaultBadge = "Lokal",
-                badgeTone = BadgeTone.NEUTRAL,
+                description = "Plugin Media Studio (Media3) — potong presisi & gabung klip video lokal",
+                keywords = "edit trim split merge gabung klip video lokal media studio plugin",
+                defaultBadge = "Plugin",
+                badgeTone = BadgeTone.ACCENT,
                 icon = Icons.Outlined.ContentCut,
-                iconTinted = false,
+                iconTinted = true,
             ),
             ToolCardMeta(
                 id = ToolId.IMAGE_CONVERTER,
@@ -187,6 +188,8 @@ fun ToolsHubScreen(
             mod.id == ToolId.SMART_BROWSER ||
                 mod.id == ToolId.VIDEO_GRAB ||
                 mod.id == ToolId.HEALTH_API ||
+                mod.id == ToolId.COMPRESSOR ||
+                mod.id == ToolId.EDITOR ||
                 !disabledModules.contains(mod.id.name)
         }
     }
@@ -262,8 +265,12 @@ fun ToolsHubScreen(
                         )
                         Text(
                             text = buildString {
-                                val installedCount = listOf(isVideoGrabInstalled, isHealthPluginInstalled).count { it }
-                                append("$installedCount/2 plugin terpasang · cek update WorkBench & atur modul")
+                                val installedCount = listOf(
+                                    isVideoGrabInstalled,
+                                    isHealthPluginInstalled,
+                                    isMediaPluginInstalled,
+                                ).count { it }
+                                append("$installedCount/3 plugin terpasang · cek update WorkBench & atur modul")
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -334,9 +341,21 @@ fun ToolsHubScreen(
                 val dynamicBadge = when (meta.id) {
                     ToolId.VIDEO_GRAB -> if (isVideoGrabInstalled) "Terpasang" to BadgeTone.SUCCESS else "Pasang" to BadgeTone.ACCENT
                     ToolId.HEALTH_API -> if (isHealthPluginInstalled) "Terpasang" to BadgeTone.SUCCESS else "Pasang" to BadgeTone.ACCENT
+                    ToolId.COMPRESSOR -> if (activeCompressorCount > 0) {
+                        "$activeCompressorCount aktif" to BadgeTone.WARNING
+                    } else if (isMediaPluginInstalled) {
+                        "Terpasang" to BadgeTone.SUCCESS
+                    } else {
+                        "Pasang" to BadgeTone.ACCENT
+                    }
+                    ToolId.EDITOR -> if (activeEditorCount > 0) {
+                        "$activeEditorCount aktif" to BadgeTone.WARNING
+                    } else if (isMediaPluginInstalled) {
+                        "Terpasang" to BadgeTone.SUCCESS
+                    } else {
+                        "Pasang" to BadgeTone.ACCENT
+                    }
                     ToolId.DOWNLOAD_MANAGER -> if (activeDownloadCount > 0) "$activeDownloadCount aktif" to BadgeTone.WARNING else meta.defaultBadge to meta.badgeTone
-                    ToolId.COMPRESSOR -> if (activeCompressorCount > 0) "$activeCompressorCount aktif" to BadgeTone.WARNING else meta.defaultBadge to meta.badgeTone
-                    ToolId.EDITOR -> if (activeEditorCount > 0) "$activeEditorCount aktif" to BadgeTone.WARNING else meta.defaultBadge to meta.badgeTone
                     else -> meta.defaultBadge to meta.badgeTone
                 }
 

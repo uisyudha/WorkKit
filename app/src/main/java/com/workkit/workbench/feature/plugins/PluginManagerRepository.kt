@@ -58,6 +58,9 @@ class PluginManagerRepository @Inject constructor(
     fun isHealthPluginInstalled(): Boolean =
         inspectInstalledPlugin(WorkBenchPluginContract.HEALTH_API_PACKAGE_NAME) != null
 
+    fun isMediaPluginInstalled(): Boolean =
+        inspectInstalledPlugin(WorkBenchPluginContract.MEDIA_PACKAGE_NAME) != null
+
     fun inspectInstalledPlugin(packageName: String): InstalledPluginInfo? {
         return runCatching {
             val info = getPackageInfoCompat(packageName)
@@ -344,6 +347,26 @@ class PluginManagerRepository @Inject constructor(
             if (callerActivity == null) {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
+            putExtra(WorkBenchPluginContract.EXTRA_DARK_THEME, darkTheme)
+        }
+        return launchPluginIntent(intent, callerActivity)
+    }
+
+    fun openMediaPlugin(
+        mode: String,
+        videoOutputDir: String,
+        autoRegisterGallery: Boolean,
+        darkTheme: Boolean,
+        callerActivity: Activity? = null,
+    ): Boolean {
+        val intent = Intent(WorkBenchPluginContract.ACTION_OPEN_MEDIA_STUDIO).apply {
+            setPackage(WorkBenchPluginContract.MEDIA_PACKAGE_NAME)
+            if (callerActivity == null) {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            putExtra(WorkBenchPluginContract.EXTRA_MEDIA_MODE, mode)
+            putExtra(WorkBenchPluginContract.EXTRA_VIDEO_OUTPUT_DIR, videoOutputDir)
+            putExtra(WorkBenchPluginContract.EXTRA_AUTO_REGISTER_GALLERY, autoRegisterGallery)
             putExtra(WorkBenchPluginContract.EXTRA_DARK_THEME, darkTheme)
         }
         return launchPluginIntent(intent, callerActivity)

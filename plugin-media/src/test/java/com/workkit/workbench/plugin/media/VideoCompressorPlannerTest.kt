@@ -1,4 +1,4 @@
-package com.workkit.workbench.feature.compressor
+package com.workkit.workbench.plugin.media
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

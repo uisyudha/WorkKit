@@ -158,4 +158,24 @@ class PluginManifestHelperTest {
         assertEquals("512 B", PluginManifestHelper.formatBytes(512L))
         assertEquals("4.0 MB", PluginManifestHelper.formatBytes(4L * 1024L * 1024L))
     }
+
+    @Test
+    fun defaultFallbackEntries_and_toggleableBuiltins_matchCurrentSplit() {
+        val ids = PluginManifestHelper.defaultFallbackEntries().map { it.id }
+        assertEquals(
+            listOf(
+                WorkBenchPluginContract.VIDEO_GRAB_PLUGIN_ID,
+                WorkBenchPluginContract.HEALTH_API_PLUGIN_ID,
+                WorkBenchPluginContract.MEDIA_PLUGIN_ID,
+            ),
+            ids,
+        )
+        assertEquals(
+            listOf(
+                ToolId.IMAGE_CONVERTER,
+                ToolId.DOWNLOAD_MANAGER,
+            ),
+            WorkBenchPluginContract.TOGGLEABLE_BUILTIN_MODULES,
+        )
+    }
 }

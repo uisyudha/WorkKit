@@ -1,4 +1,4 @@
-package com.workkit.workbench.feature.editor
+package com.workkit.workbench.plugin.media
 
 import android.content.Context
 import android.graphics.Bitmap

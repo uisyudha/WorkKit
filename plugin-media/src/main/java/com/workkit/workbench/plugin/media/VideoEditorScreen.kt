@@ -1,4 +1,4 @@
-package com.workkit.workbench.feature.editor
+package com.workkit.workbench.plugin.media
 
 import android.content.Intent
 import android.graphics.Bitmap
@@ -104,16 +104,6 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
-import com.workkit.workbench.core.common.AppLogger
-import com.workkit.workbench.core.database.MediaTaskDao
-import com.workkit.workbench.core.database.MediaTaskEntity
-import com.workkit.workbench.core.designsystem.component.CompactTopAppBar
-import com.workkit.workbench.core.designsystem.theme.WorkBenchColors
-import com.workkit.workbench.domain.model.LogLevel
-import com.workkit.workbench.domain.model.TaskStatus
-import com.workkit.workbench.feature.compressor.SavedCompressedVideo
-import com.workkit.workbench.feature.compressor.VideoCompressorEngine
-import com.workkit.workbench.feature.compressor.VideoCompressorPlanner
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch

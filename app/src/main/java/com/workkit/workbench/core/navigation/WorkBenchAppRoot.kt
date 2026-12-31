@@ -68,13 +68,12 @@ import com.workkit.workbench.core.designsystem.component.CompactTopAppBar
 import com.workkit.workbench.core.designsystem.theme.WorkBenchTheme
 import com.workkit.workbench.domain.model.HomeTab
 import com.workkit.workbench.domain.model.ToolId
+import com.workkit.workbench.domain.model.WorkBenchPluginContract
 import com.workkit.workbench.feature.browser.BrowserTabManager
 import com.workkit.workbench.feature.browser.SmartBrowserScreen
 import com.workkit.workbench.feature.browserhome.BrowserHomeScreen
-import com.workkit.workbench.feature.compressor.VideoCompressorScreen
 import com.workkit.workbench.feature.downloads.DownloadManagerController
 import com.workkit.workbench.feature.downloads.DownloadManagerScreen
-import com.workkit.workbench.feature.editor.VideoEditorScreen
 import com.workkit.workbench.feature.imageconverter.ImageConverterScreen
 import com.workkit.workbench.feature.logs.LogsScreen
 import com.workkit.workbench.feature.main.MainViewModel
@@ -111,12 +110,16 @@ fun WorkBenchAppRoot(
     var isHealthPluginInstalled by remember {
         mutableStateOf(pluginManagerRepository.isHealthPluginInstalled())
     }
+    var isMediaPluginInstalled by remember {
+        mutableStateOf(pluginManagerRepository.isMediaPluginInstalled())
+    }
 
     DisposableEffect(lifecycleOwner, pluginManagerRepository) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 isVideoGrabInstalled = pluginManagerRepository.isVideoGrabInstalled()
                 isHealthPluginInstalled = pluginManagerRepository.isHealthPluginInstalled()
+                isMediaPluginInstalled = pluginManagerRepository.isMediaPluginInstalled()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -181,8 +184,42 @@ fun WorkBenchAppRoot(
                     openPluginManager()
                 }
             }
-            ToolId.COMPRESSOR -> navController.navigate(WorkBenchDestination.Compressor.route) { launchSingleTop = true }
-            ToolId.EDITOR -> navController.navigate(WorkBenchDestination.Editor.route) { launchSingleTop = true }
+            ToolId.COMPRESSOR -> {
+                val launched = pluginManagerRepository.openMediaPlugin(
+                    mode = WorkBenchPluginContract.MEDIA_MODE_COMPRESSOR,
+                    videoOutputDir = uiState.preferences.videoOutputDir,
+                    autoRegisterGallery = uiState.preferences.autoRegisterGallery,
+                    darkTheme = uiState.preferences.darkTheme,
+                    callerActivity = context.findActivity(),
+                )
+                isMediaPluginInstalled = pluginManagerRepository.isMediaPluginInstalled()
+                if (!launched) {
+                    Toast.makeText(
+                        context,
+                        "Pasang plugin Media Studio terlebih dahulu",
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                    openPluginManager()
+                }
+            }
+            ToolId.EDITOR -> {
+                val launched = pluginManagerRepository.openMediaPlugin(
+                    mode = WorkBenchPluginContract.MEDIA_MODE_EDITOR,
+                    videoOutputDir = uiState.preferences.videoOutputDir,
+                    autoRegisterGallery = uiState.preferences.autoRegisterGallery,
+                    darkTheme = uiState.preferences.darkTheme,
+                    callerActivity = context.findActivity(),
+                )
+                isMediaPluginInstalled = pluginManagerRepository.isMediaPluginInstalled()
+                if (!launched) {
+                    Toast.makeText(
+                        context,
+                        "Pasang plugin Media Studio terlebih dahulu",
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                    openPluginManager()
+                }
+            }
             ToolId.IMAGE_CONVERTER -> navController.navigate(WorkBenchDestination.ImageConverter.route) { launchSingleTop = true }
             ToolId.HEALTH_API -> {
                 val launched = pluginManagerRepository.openHealthPlugin(
@@ -410,6 +447,7 @@ fun WorkBenchAppRoot(
                         uiState = uiState,
                         isVideoGrabInstalled = isVideoGrabInstalled,
                         isHealthPluginInstalled = isHealthPluginInstalled,
+                        isMediaPluginInstalled = isMediaPluginInstalled,
                         onOpenTool = openTool,
                         onOpenPluginManager = openPluginManager,
                     )
@@ -533,24 +571,7 @@ fun WorkBenchAppRoot(
                         onSetModuleEnabled = viewModel::setModuleEnabled,
                         onOpenVideoGrab = { openTool(ToolId.VIDEO_GRAB) },
                         onOpenHealthPlugin = { openTool(ToolId.HEALTH_API) },
-                        onBack = { navController.popBackStack() },
-                    )
-                }
-                composable(WorkBenchDestination.Compressor.route) {
-                    VideoCompressorScreen(
-                        mediaTaskDao = mediaTaskDao,
-                        appLogger = appLogger,
-                        videoOutputDir = uiState.preferences.videoOutputDir,
-                        autoRegisterGallery = uiState.preferences.autoRegisterGallery,
-                        onBack = { navController.popBackStack() },
-                    )
-                }
-                composable(WorkBenchDestination.Editor.route) {
-                    VideoEditorScreen(
-                        mediaTaskDao = mediaTaskDao,
-                        appLogger = appLogger,
-                        videoOutputDir = uiState.preferences.videoOutputDir,
-                        autoRegisterGallery = uiState.preferences.autoRegisterGallery,
+                        onOpenMediaPlugin = { openTool(ToolId.COMPRESSOR) },
                         onBack = { navController.popBackStack() },
                     )
                 }
