@@ -3,11 +3,13 @@ package com.workkit.workbench.feature.browser
 import android.content.Context
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 import java.nio.file.Files
 
 class AdBlockDecisionTest {
@@ -93,6 +95,69 @@ class AdBlockDecisionTest {
                 adShieldEnabled = true,
                 exceptions = whitelist,
             ),
+        )
+    }
+
+    @Test
+    fun parseRemoteRuleSets_ignoresPathAndModifierRulesAndProtectsRootDomains() {
+        val engine = createEngine()
+        val raw = """
+            ! EasyList / AdGuard sample
+            ||google.com/pagead/
+            ||google.com/recaptcha/api.js
+            ||google.com^${'$'}third-party,script
+            ||youtube.com/api/stats/ads
+            ||youtube.com^${'$'}domain=example.com
+            ||google.com^
+            ||pure-adserver.example^
+            ||allowed-tracker.example^
+            @@||allowed-tracker.example^
+            0.0.0.0 host-ad.example
+            127.0.0.1 host-tracker.example # comment
+            0.0.0.0 localhost
+            ||*.wildcard.example^
+            ||example.com##.ad-box
+        """.trimIndent()
+
+        val (blocked, allowed) = engine.parseRemoteRuleSets(raw)
+        val effective = blocked - allowed
+
+        assertFalse("google.com" in effective)
+        assertFalse("youtube.com" in effective)
+        assertFalse("allowed-tracker.example" in effective)
+        assertFalse("localhost" in effective)
+        assertFalse("example.com" in effective)
+        assertTrue("pure-adserver.example" in effective)
+        assertTrue("host-ad.example" in effective)
+        assertTrue("host-tracker.example" in effective)
+        assertTrue("allowed-tracker.example" in allowed)
+    }
+
+    @Test
+    fun ensureInitialized_deletesLegacyPoisonedCacheAndAllowsGoogle() = runBlocking {
+        val tempDir = Files.createTempDirectory("adblock_legacy_test").toFile()
+        val adblockDir = File(tempDir, "adblock").apply { mkdirs() }
+        val legacyFile = File(adblockDir, "blocked_domains.txt").apply {
+            writeText("google.com\nyoutube.com\ndoubleclick.net\n")
+        }
+        val ctx = mockk<Context>(relaxed = true)
+        every { ctx.filesDir } returns tempDir
+
+        val engine = AdBlockEngine(ctx, OkHttpClient())
+        engine.ensureInitialized()
+
+        assertFalse(legacyFile.exists())
+        assertEquals(
+            NavigationDecision.ALLOW,
+            engine.evaluateNavigation("https://www.google.com/search?q=workbench", null, true, false, true),
+        )
+        assertEquals(
+            NavigationDecision.ALLOW,
+            engine.evaluateNavigation("https://m.youtube.com/watch?v=dQw4w9WgXcQ", null, true, false, true),
+        )
+        assertEquals(
+            NavigationDecision.BLOCK_AD,
+            engine.evaluateNavigation("https://doubleclick.net/ad", "https://example.com", true, false, false),
         )
     }
 }

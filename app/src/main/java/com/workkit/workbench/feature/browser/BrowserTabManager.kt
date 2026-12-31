@@ -197,6 +197,7 @@ class BrowserTabManager @Inject constructor(
     private fun installMediaBridgeCallbacks() {
         BrowserMediaBridge.onPlay = {
             scope.launch {
+                activeMediaTabId?.let { sessions[it]?.setActive(true) }
                 runCatching { activeMediaSession?.play() }
                 syncMediaPlaybackState(isPlaying = true)
             }
@@ -209,6 +210,7 @@ class BrowserTabManager @Inject constructor(
         }
         BrowserMediaBridge.onNext = {
             scope.launch {
+                activeMediaTabId?.let { sessions[it]?.setActive(true) }
                 val ms = activeMediaSession
                 if (ms != null) {
                     runCatching { ms.nextTrack() }
@@ -219,6 +221,7 @@ class BrowserTabManager @Inject constructor(
         }
         BrowserMediaBridge.onPrevious = {
             scope.launch {
+                activeMediaTabId?.let { sessions[it]?.setActive(true) }
                 val ms = activeMediaSession
                 if (ms != null) {
                     runCatching { ms.previousTrack() }
@@ -879,8 +882,15 @@ class BrowserTabManager @Inject constructor(
 
         session.mediaSessionDelegate = object : MediaSession.Delegate {
             override fun onActivated(session: GeckoSession, mediaSession: MediaSession) {
+                val tabChanged = activeMediaTabId != tabId
                 activeMediaSession = mediaSession
                 activeMediaTabId = tabId
+                if (tabChanged) {
+                    activeMediaTitle = ""
+                    activeMediaArtist = ""
+                    activeMediaDurationMs = -1L
+                    activeMediaPositionMs = 0L
+                }
                 val tab = _state.value.tabs.firstOrNull { it.id == tabId }
                 if (activeMediaTitle.isBlank()) {
                     activeMediaTitle = tab?.title.orEmpty()
