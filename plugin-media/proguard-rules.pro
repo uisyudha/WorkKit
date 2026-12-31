@@ -8,3 +8,7 @@
 # Kotlinx Serialization
 -keepclassmembers class kotlinx.serialization.** { *; }
 -keepattributes RuntimeVisibleAnnotations,AnnotationDefault
+
+# Compile-only annotations referenced by Media3/Guava
+-dontwarn com.google.errorprone.annotations.**
+-dontwarn javax.annotation.**
