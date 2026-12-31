@@ -69,24 +69,33 @@ jobs:
           VERSION_CODE=$(( MAJ * 10000000 + MIN * 100000 + PAT * 1000 + RUN_NUM ))
           VERSION_NAME="${BASE_VERSION}+${RUN_NUM}"
 
-          # Monotonic UTC epoch-minute code since 2025-01-01 so full & plugin-only workflows never downgrade each other.
-          PLUGIN_EPOCH_MIN=$(( ( $(date -u +%s) - 1735689600 ) / 60 ))
-          if [ "$PLUGIN_EPOCH_MIN" -lt 1 ]; then
-            PLUGIN_EPOCH_MIN=1
-          fi
-          PLUGIN_VERSION_CODE=$(( 20000000 + PLUGIN_EPOCH_MIN ))
-          PLUGIN_VERSION_NAME="1.0.${PLUGIN_EPOCH_MIN}"
+          # Compute each plugin's version strictly from the last commit touching its own directory
+          # so rebuilding Core or another plugin never triggers a false update for unchanged plugins.
+          compute_plugin_version() {
+            local dir="$1"
+            local prefix="$2"
+            local ts
+            ts=$(git log -1 --format=%ct -- "$dir" 2>/dev/null || true)
+            if [ -z "$ts" ]; then
+              ts=$(date -u +%s)
+            fi
+            local epoch_min=$(( ( ts - 1735689600 ) / 60 ))
+            if [ "$epoch_min" -lt 1 ]; then
+              epoch_min=1
+            fi
+            local vcode=$(( 20000000 + epoch_min ))
+            local vname="1.0.${epoch_min}"
+            echo "${prefix}_VERSION_CODE=$vcode" >> "$GITHUB_ENV"
+            echo "${prefix}_VERSION_NAME=$vname" >> "$GITHUB_ENV"
+            echo "$dir version: versionName=$vname, versionCode=$vcode (commit_ts=$ts)"
+          }
 
           echo "APP_VERSION_CODE=$VERSION_CODE" >> "$GITHUB_ENV"
           echo "APP_VERSION_NAME=$VERSION_NAME" >> "$GITHUB_ENV"
-          echo "PLUGIN_VIDEOGRAB_VERSION_CODE=$PLUGIN_VERSION_CODE" >> "$GITHUB_ENV"
-          echo "PLUGIN_VIDEOGRAB_VERSION_NAME=$PLUGIN_VERSION_NAME" >> "$GITHUB_ENV"
-          echo "PLUGIN_HEALTH_VERSION_CODE=$PLUGIN_VERSION_CODE" >> "$GITHUB_ENV"
-          echo "PLUGIN_HEALTH_VERSION_NAME=$PLUGIN_VERSION_NAME" >> "$GITHUB_ENV"
-          echo "PLUGIN_MEDIA_VERSION_CODE=$PLUGIN_VERSION_CODE" >> "$GITHUB_ENV"
-          echo "PLUGIN_MEDIA_VERSION_NAME=$PLUGIN_VERSION_NAME" >> "$GITHUB_ENV"
           echo "Core version: versionName=$VERSION_NAME, versionCode=$VERSION_CODE"
-          echo "Plugins version: versionName=$PLUGIN_VERSION_NAME, versionCode=$PLUGIN_VERSION_CODE"
+          compute_plugin_version "plugin-videograb" "PLUGIN_VIDEOGRAB"
+          compute_plugin_version "plugin-health" "PLUGIN_HEALTH"
+          compute_plugin_version "plugin-media" "PLUGIN_MEDIA"
 
       - name: Restore cached debug keystore backup (if not yet committed)
         uses: actions/cache@v4

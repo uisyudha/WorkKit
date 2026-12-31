@@ -44,7 +44,15 @@ jobs:
 
       - name: Compute Health plugin version
         run: |
-          PLUGIN_EPOCH_MIN=$(( ( $(date -u +%s) - 1735689600 ) / 60 ))
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            PLUGIN_TS=$(date -u +%s)
+          else
+            PLUGIN_TS=$(git log -1 --format=%ct -- plugin-health 2>/dev/null || true)
+            if [ -z "$PLUGIN_TS" ]; then
+              PLUGIN_TS=$(date -u +%s)
+            fi
+          fi
+          PLUGIN_EPOCH_MIN=$(( ( PLUGIN_TS - 1735689600 ) / 60 ))
           if [ "$PLUGIN_EPOCH_MIN" -lt 1 ]; then
             PLUGIN_EPOCH_MIN=1
           fi
@@ -52,7 +60,7 @@ jobs:
           PLUGIN_VERSION_NAME="1.0.${PLUGIN_EPOCH_MIN}"
           echo "PLUGIN_HEALTH_VERSION_CODE=$PLUGIN_VERSION_CODE" >> "$GITHUB_ENV"
           echo "PLUGIN_HEALTH_VERSION_NAME=$PLUGIN_VERSION_NAME" >> "$GITHUB_ENV"
-          echo "Health plugin version: versionName=$PLUGIN_VERSION_NAME, versionCode=$PLUGIN_VERSION_CODE"
+          echo "Health plugin version: versionName=$PLUGIN_VERSION_NAME, versionCode=$PLUGIN_VERSION_CODE (ts=$PLUGIN_TS)"
 
       - name: Restore cached debug keystore backup (if not yet committed)
         uses: actions/cache@v4
