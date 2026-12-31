@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -37,6 +38,7 @@ import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Send
 import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material.icons.outlined.StarBorder
+import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.outlined.ZoomIn
@@ -50,9 +52,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -69,6 +69,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -138,15 +139,15 @@ fun DeviceDetailsScreen(
                         if (device.lastKnownIp.isNotBlank() && device.lastKnownIp != device.currentIp) {
                             DetailRow("IP Sebelumnya", device.lastKnownIp, mono = true)
                         }
-                        DetailRow("MAC Address", device.macAddress?.takeIf { it.isNotBlank() } ?: "Terbatas oleh Android", mono = true)
+                        DetailRow("Alamat MAC", device.macAddress?.takeIf { it.isNotBlank() } ?: "Terbatas oleh Android", mono = true)
                         DetailRow("Hostname", device.hostname.ifBlank { "—" })
-                        DetailRow("Manufacturer", device.manufacturer.ifBlank { "Tidak diketahui" })
+                        DetailRow("Produsen", device.manufacturer.ifBlank { "Tidak diketahui" })
                         DetailRow("Tipe", device.deviceType.label)
-                        DetailRow("Port VNC", device.vncPort.toString(), mono = true)
+                        DetailRow("Port VNC", if (device.vncPort > 0) device.vncPort.toString() else "Non-VNC", mono = device.vncPort > 0)
                         if (device.vncBanner.isNotBlank()) {
                             DetailRow("Protokol VNC", device.vncBanner, mono = true)
                         }
-                        DetailRow("Last Seen", formatTimestamp(device.lastSeen))
+                        DetailRow("Terakhir Terlihat", formatTimestamp(device.lastSeen))
                         DetailRow("Kredensial", if (device.passwordRef != null) "Tersimpan (AES-256)" else "Belum disimpan")
                     }
                 }
@@ -179,7 +180,7 @@ fun DeviceDetailsScreen(
                     ) {
                         Icon(Icons.Outlined.DesktopWindows, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Connect VNC")
+                        Text("Hubungkan VNC")
                     }
                     OutlinedButton(
                         enabled = !pinging,
@@ -193,7 +194,7 @@ fun DeviceDetailsScreen(
                             Icon(Icons.Outlined.NetworkCheck, contentDescription = null, modifier = Modifier.size(18.dp))
                         }
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text(if (pinging) "Menguji Koneksi..." else "Ping / Test Connection")
+                        Text(if (pinging) "Menguji Koneksi..." else "Uji Koneksi")
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(
@@ -203,7 +204,7 @@ fun DeviceDetailsScreen(
                         ) {
                             Icon(Icons.Outlined.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Edit Device")
+                            Text("Edit")
                         }
                         OutlinedButton(
                             onClick = onDeleteDevice,
@@ -213,7 +214,7 @@ fun DeviceDetailsScreen(
                         ) {
                             Icon(Icons.Outlined.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Delete Device")
+                            Text("Hapus")
                         }
                     }
                 }
@@ -394,17 +395,21 @@ fun VncConnectionScreen(
                             },
                             modifier = Modifier.fillMaxWidth(),
                         )
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = "Connection Timeout: ${timeoutSec} detik",
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                            Slider(
-                                value = timeoutSec.toFloat(),
-                                onValueChange = { timeoutSec = it.toInt() },
-                                valueRange = 3f..25f,
-                            )
-                        }
+                        NetVncInlineInputRow(
+                            icon = Icons.Outlined.Timer,
+                            label = "Batas Waktu Koneksi",
+                            description = "Rentang 3 – 25 detik",
+                            value = timeoutSec.toString(),
+                            onValueChange = { raw ->
+                                val parsed = raw.filter(Char::isDigit).toIntOrNull()
+                                if (parsed != null) timeoutSec = parsed.coerceIn(3, 25)
+                            },
+                            placeholder = "8",
+                            suffix = "dtk",
+                            isMonospace = true,
+                            keyboardType = KeyboardType.Number,
+                            inputWidth = 72.dp,
+                        )
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -633,7 +638,7 @@ fun RemoteDesktopScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    IconButton(onClick = onExitFullscreen, modifier = Modifier.size(36.dp)) {
+                    IconButton(onClick = onExitFullscreen) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Keluar fullscreen", tint = Color.White)
                     }
                     Box(
@@ -649,8 +654,7 @@ fun RemoteDesktopScreen(
                         Text(
                             text = connectedInfo?.desktopName ?: device.deviceName,
                             color = Color.White,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -661,15 +665,15 @@ fun RemoteDesktopScreen(
                                 "Terputus"
                             },
                             color = Color.White.copy(alpha = 0.72f),
-                            fontSize = 10.sp,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
                             maxLines = 1,
                         )
                     }
-                    IconButton(onClick = onRefreshFrame, modifier = Modifier.size(34.dp)) {
-                        Icon(Icons.Outlined.Refresh, contentDescription = "Refresh layar", tint = Color.White, modifier = Modifier.size(18.dp))
+                    IconButton(onClick = onRefreshFrame) {
+                        Icon(Icons.Outlined.Refresh, contentDescription = "Muat ulang layar", tint = Color.White, modifier = Modifier.size(20.dp))
                     }
-                    IconButton(onClick = onDisconnect, modifier = Modifier.size(34.dp)) {
-                        Icon(Icons.Outlined.Close, contentDescription = "Disconnect", tint = Color(0xFFEA6E6A), modifier = Modifier.size(20.dp))
+                    IconButton(onClick = onDisconnect) {
+                        Icon(Icons.Outlined.Close, contentDescription = "Putuskan", tint = Color(0xFFEA6E6A), modifier = Modifier.size(20.dp))
                     }
                 }
             }
@@ -696,13 +700,39 @@ fun RemoteDesktopScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                OutlinedTextField(
-                                    value = textDraft,
-                                    onValueChange = { textDraft = it },
-                                    placeholder = { Text("Ketik teks ke PC...", color = Color.White.copy(alpha = 0.6f)) },
-                                    singleLine = true,
-                                    modifier = Modifier.weight(1f),
-                                )
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = Color.White.copy(alpha = 0.12f),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(40.dp),
+                                ) {
+                                    Box(
+                                        contentAlignment = Alignment.CenterStart,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(horizontal = 12.dp),
+                                    ) {
+                                        if (textDraft.isEmpty()) {
+                                            Text(
+                                                text = "Ketik teks ke PC...",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = Color.White.copy(alpha = 0.55f),
+                                                maxLines = 1,
+                                            )
+                                        }
+                                        BasicTextField(
+                                            value = textDraft,
+                                            onValueChange = { textDraft = it },
+                                            singleLine = true,
+                                            textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                                color = Color.White,
+                                            ),
+                                            cursorBrush = SolidColor(Color(0xFF83C5F4)),
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
+                                    }
+                                }
                                 IconButton(
                                     onClick = {
                                         val payload = textDraft
@@ -765,10 +795,10 @@ fun RemoteDesktopScreen(
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        IconButton(onClick = { scale = (scale - 0.25f).coerceAtLeast(0.5f) }, modifier = Modifier.size(38.dp)) {
+                        IconButton(onClick = { scale = (scale - 0.25f).coerceAtLeast(0.5f) }) {
                             Icon(Icons.Outlined.ZoomOut, contentDescription = "Perkecil", tint = Color.White)
                         }
-                        IconButton(onClick = { scale = (scale + 0.25f).coerceAtMost(5f) }, modifier = Modifier.size(38.dp)) {
+                        IconButton(onClick = { scale = (scale + 0.25f).coerceAtMost(5f) }) {
                             Icon(Icons.Outlined.ZoomIn, contentDescription = "Perbesar", tint = Color.White)
                         }
                         IconButton(
@@ -777,17 +807,15 @@ fun RemoteDesktopScreen(
                                 scale = 1f
                                 offset = Offset.Zero
                             },
-                            modifier = Modifier.size(38.dp),
                         ) {
                             Icon(
                                 imageVector = if (fitToScreen) Icons.Outlined.ZoomOutMap else Icons.Outlined.FitScreen,
-                                contentDescription = if (fitToScreen) "Original 1:1" else "Fit to Screen",
+                                contentDescription = if (fitToScreen) "Asli 1:1" else "Sesuaikan Layar",
                                 tint = Color.White,
                             )
                         }
                         IconButton(
                             onClick = { showKeyboardBar = !showKeyboardBar },
-                            modifier = Modifier.size(38.dp),
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.Keyboard,

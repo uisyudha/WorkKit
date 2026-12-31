@@ -195,6 +195,7 @@ fun NetworkVncManagerModule(
                     vncPorts = ports,
                     timeoutMs = scanSettings.timeoutMs,
                     concurrency = scanSettings.concurrency,
+                    vncOnly = scanSettings.vncOnlyScan,
                     onProgress = { scanned, total, found ->
                         scanProgress = scanProgress.copy(
                             isScanning = scanned < total,
@@ -202,7 +203,11 @@ fun NetworkVncManagerModule(
                             totalHosts = total,
                             foundCount = found,
                             statusMessage = if (scanned >= total) {
-                                "Pemindaian selesai: $found perangkat aktif."
+                                if (scanSettings.vncOnlyScan) {
+                                    "Pemindaian selesai: $found server VNC (RFB) aktif."
+                                } else {
+                                    "Pemindaian selesai: $found perangkat aktif."
+                                }
                             } else {
                                 "Memindai jaringan..."
                             },
@@ -225,10 +230,10 @@ fun NetworkVncManagerModule(
     }
 
     val topBarTitle = when (currentTab) {
-        VncDestination.DASHBOARD -> "Network VNC Manager"
-        VncDestination.SCAN -> "Network Scanner"
-        VncDestination.DEVICES -> "Saved Devices"
-        VncDestination.SETTINGS -> "Settings"
+        VncDestination.DASHBOARD -> "VNC Manager"
+        VncDestination.SCAN -> "Pindai Jaringan"
+        VncDestination.DEVICES -> "Perangkat Tersimpan"
+        VncDestination.SETTINGS -> "Pengaturan"
     }
 
     NetworkVncTheme(
@@ -364,13 +369,11 @@ fun NetworkVncManagerModule(
                 Scaffold(
                     containerColor = MaterialTheme.colorScheme.background,
                     topBar = {
-                        Box(modifier = Modifier.statusBarsPadding()) {
-                            WorkBenchModuleTopBar(
-                                title = topBarTitle,
-                                subtitle = "WorkBench • Alat",
-                                onBackToWorkBench = onExitToWorkBench,
-                            )
-                        }
+                        WorkBenchModuleTopBar(
+                            title = topBarTitle,
+                            onBackToWorkBench = onExitToWorkBench,
+                            modifier = Modifier.statusBarsPadding(),
+                        )
                     },
                     bottomBar = {
                         NavigationBar(
@@ -418,10 +421,16 @@ fun NetworkVncManagerModule(
                                 networkStatus = networkStatus,
                                 scanRangeInput = scanRangeInput,
                                 altPortsInput = altPortsInput,
+                                vncOnlyScan = scanSettings.vncOnlyScan,
                                 scanProgress = scanProgress,
                                 discoveredDevices = devices.filter { it.isOnline },
                                 onRangeChange = { scanRangeInput = it },
                                 onAltPortsChange = { altPortsInput = it },
+                                onVncOnlyScanChange = { enabled ->
+                                    val updated = scanSettings.copy(vncOnlyScan = enabled)
+                                    scanSettings = updated
+                                    credentialsStore.saveScanSettings(updated)
+                                },
                                 onUseAutoSubnet = {
                                     networkStatus = scanner.inspectCurrentNetwork()
                                     if (networkStatus.suggestedRange.isNotBlank()) {

@@ -200,7 +200,6 @@ fun DeviceCard(
                             Text(
                                 text = if (device.isOnline) "Online" else "Offline",
                                 style = MaterialTheme.typography.labelSmall.copy(
-                                    fontSize = 10.sp,
                                     fontWeight = FontWeight.SemiBold,
                                 ),
                                 color = statusFg,
@@ -212,8 +211,13 @@ fun DeviceCard(
                     Text(
                         text = buildString {
                             append(device.currentIp)
-                            append(" · Port ${device.vncPort}")
-                            if (device.vncBanner.isNotBlank()) append(" (${device.vncBanner})")
+                            if (device.vncPort > 0 && device.vncBanner.isNotBlank()) {
+                                append(" · Port ${device.vncPort} (${device.vncBanner})")
+                            } else if (device.vncPort > 0 && device.isSaved) {
+                                append(" · Port ${device.vncPort}")
+                            } else {
+                                append(" · Non-VNC")
+                            }
                         },
                         style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                         color = MaterialTheme.colorScheme.onSurface,
@@ -237,10 +241,7 @@ fun DeviceCard(
                 }
 
                 if (onToggleFavorite != null) {
-                    IconButton(
-                        onClick = onToggleFavorite,
-                        modifier = Modifier.size(34.dp),
-                    ) {
+                    IconButton(onClick = onToggleFavorite) {
                         Icon(
                             imageVector = if (device.isFavorite) Icons.Outlined.Star else Icons.Outlined.StarBorder,
                             contentDescription = "Favorit",
@@ -297,7 +298,7 @@ fun DeviceCard(
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                     modifier = Modifier.weight(1f).height(36.dp),
                 ) {
-                    Text("Connect", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                    Text("Hubungkan", style = MaterialTheme.typography.labelMedium, maxLines = 1)
                 }
             }
         }
@@ -528,9 +529,9 @@ fun NetVncInlineInputRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 52.dp)
+            .heightIn(min = 56.dp)
             .clickable(enabled = enabled) { focusRequester.requestFocus() }
-            .padding(vertical = 6.dp),
+            .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -538,13 +539,12 @@ fun NetVncInlineInputRow(
             imageVector = icon,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(18.dp),
+            modifier = Modifier.size(20.dp),
         )
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = label,
                 style = MaterialTheme.typography.bodyMedium.copy(
-                    fontSize = 13.5.sp,
                     fontWeight = FontWeight.Medium,
                 ),
                 color = MaterialTheme.colorScheme.onSurface,
@@ -554,7 +554,7 @@ fun NetVncInlineInputRow(
             if (!description.isNullOrBlank()) {
                 Text(
                     text = description,
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
@@ -565,7 +565,7 @@ fun NetVncInlineInputRow(
         Surface(
             modifier = Modifier
                 .width(inputWidth)
-                .height(34.dp),
+                .height(32.dp),
             shape = RoundedCornerShape(8.dp),
             color = containerColor,
             border = BorderStroke(1.2.dp, borderColor),
@@ -642,7 +642,8 @@ fun NetVncCompactTextField(
     errorText: String? = null,
     isMonospace: Boolean = false,
     enabled: Boolean = true,
-    fieldHeight: Dp = 40.dp,
+    fieldHeight: Dp = 42.dp,
+    cornerRadius: Dp = 10.dp,
     keyboardType: KeyboardType = KeyboardType.Text,
     imeAction: ImeAction = ImeAction.Done,
     visualTransformation: VisualTransformation = VisualTransformation.None,
@@ -679,7 +680,6 @@ fun NetVncCompactTextField(
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall.copy(
-                    fontSize = 11.5.sp,
                     fontWeight = FontWeight.SemiBold,
                 ),
                 color = if (isFocused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -694,7 +694,7 @@ fun NetVncCompactTextField(
                 .fillMaxWidth()
                 .height(fieldHeight)
                 .clickable(enabled = enabled) { focusRequester.requestFocus() },
-            shape = RoundedCornerShape(10.dp),
+            shape = RoundedCornerShape(cornerRadius),
             color = containerColor,
             border = BorderStroke(1.2.dp, borderColor),
         ) {
@@ -780,7 +780,8 @@ fun NetVncSearchField(
         onValueChange = onQueryChange,
         placeholder = placeholder,
         leadingIcon = Icons.Outlined.Search,
-        fieldHeight = 42.dp,
+        fieldHeight = 44.dp,
+        cornerRadius = 12.dp,
         imeAction = ImeAction.Search,
         modifier = modifier,
         trailingContent = if (query.isNotEmpty()) {

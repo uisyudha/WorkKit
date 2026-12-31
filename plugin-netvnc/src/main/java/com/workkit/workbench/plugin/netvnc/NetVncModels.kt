@@ -9,10 +9,10 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import java.util.Locale
 
 enum class VncDestination(val label: String, val icon: ImageVector) {
-    DASHBOARD("Dashboard", Icons.Outlined.Dashboard),
-    SCAN("Scanner", Icons.Outlined.Radar),
-    DEVICES("Devices", Icons.Outlined.Devices),
-    SETTINGS("Settings", Icons.Outlined.Settings),
+    DASHBOARD("Beranda", Icons.Outlined.Dashboard),
+    SCAN("Pindai", Icons.Outlined.Radar),
+    DEVICES("Perangkat", Icons.Outlined.Devices),
+    SETTINGS("Setelan", Icons.Outlined.Settings),
 }
 
 enum class DeviceType(val label: String) {
@@ -78,6 +78,7 @@ data class ScanSettings(
     val concurrency: Int = 32,
     val altVncPorts: String = "5901, 5902, 5903",
     val useDynamicColor: Boolean = false,
+    val vncOnlyScan: Boolean = true,
 )
 
 data class ScanProgressState(

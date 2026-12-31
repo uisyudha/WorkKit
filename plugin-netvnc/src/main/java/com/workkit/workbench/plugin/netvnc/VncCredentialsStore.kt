@@ -62,6 +62,7 @@ class VncCredentialsStore(context: Context) {
         concurrency = settingsPrefs.getInt("scan_concurrency", 32).coerceIn(8, 64),
         altVncPorts = settingsPrefs.getString("alt_vnc_ports", "5901, 5902, 5903").orEmpty(),
         useDynamicColor = settingsPrefs.getBoolean("use_dynamic_color", false),
+        vncOnlyScan = settingsPrefs.getBoolean("vnc_only_scan", true),
     )
 
     fun saveScanSettings(settings: ScanSettings) {
@@ -70,6 +71,7 @@ class VncCredentialsStore(context: Context) {
             .putInt("scan_concurrency", settings.concurrency)
             .putString("alt_vnc_ports", settings.altVncPorts)
             .putBoolean("use_dynamic_color", settings.useDynamicColor)
+            .putBoolean("vnc_only_scan", settings.vncOnlyScan)
             .apply()
     }
 }

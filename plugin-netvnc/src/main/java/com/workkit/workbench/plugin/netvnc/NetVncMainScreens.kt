@@ -21,13 +21,18 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Radar
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.Stop
+import androidx.compose.material.icons.outlined.Timer
+import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.material.icons.outlined.WifiOff
 import androidx.compose.material3.Button
@@ -40,7 +45,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -54,8 +58,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 @Composable
 fun DashboardScreen(
@@ -263,10 +269,12 @@ fun NetworkScannerScreen(
     networkStatus: WifiNetworkStatus,
     scanRangeInput: String,
     altPortsInput: String,
+    vncOnlyScan: Boolean,
     scanProgress: ScanProgressState,
     discoveredDevices: List<NetworkDevice>,
     onRangeChange: (String) -> Unit,
     onAltPortsChange: (String) -> Unit,
+    onVncOnlyScanChange: (Boolean) -> Unit,
     onUseAutoSubnet: () -> Unit,
     onStartScan: () -> Unit,
     onStopScan: () -> Unit,
@@ -321,8 +329,8 @@ fun NetworkScannerScreen(
                         if (networkStatus.suggestedRange.isNotBlank()) {
                             OutlinedButton(
                                 onClick = onUseAutoSubnet,
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                modifier = Modifier.height(34.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                shape = RoundedCornerShape(10.dp),
                             ) {
                                 Text("Auto", style = MaterialTheme.typography.labelSmall)
                             }
@@ -333,7 +341,7 @@ fun NetworkScannerScreen(
                         value = scanRangeInput,
                         onValueChange = onRangeChange,
                         enabled = !scanProgress.isScanning,
-                        label = "IP Range / CIDR",
+                        label = "Rentang IP / CIDR",
                         placeholder = "192.168.1.1 - 192.168.1.254",
                         isMonospace = true,
                         modifier = Modifier.fillMaxWidth(),
@@ -348,6 +356,29 @@ fun NetworkScannerScreen(
                         modifier = Modifier.fillMaxWidth(),
                     )
 
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text(
+                                text = "Hanya Server VNC (RFB)",
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                            )
+                            Text(
+                                text = "Abaikan router/HP yang tidak menjalankan VNC",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = vncOnlyScan,
+                            enabled = !scanProgress.isScanning,
+                            onCheckedChange = onVncOnlyScanChange,
+                        )
+                    }
+
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (scanProgress.isScanning) {
                             Button(
@@ -361,7 +392,7 @@ fun NetworkScannerScreen(
                             ) {
                                 Icon(Icons.Outlined.Stop, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Stop Scan")
+                                Text("Hentikan")
                             }
                         } else {
                             Button(
@@ -371,7 +402,7 @@ fun NetworkScannerScreen(
                             ) {
                                 Icon(Icons.Outlined.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Start Scan")
+                                Text("Mulai Pindai")
                             }
                         }
                     }
@@ -601,123 +632,229 @@ fun VncSettingsScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item {
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "Tampilan & Tema",
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Mode Gelap", style = MaterialTheme.typography.bodyMedium)
-                            Text(
-                                text = "Otomatis mengikuti tema WorkBench saat dibuka",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Switch(checked = darkTheme, onCheckedChange = { onToggleTheme() })
-                    }
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "TAMPILAN & TEMA",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.6.sp,
+                    ),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
+                            Icon(
+                                imageVector = Icons.Outlined.DarkMode,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp),
+                            )
                             Column(modifier = Modifier.weight(1f)) {
-                                Text("Material 3 Dynamic Color", style = MaterialTheme.typography.bodyMedium)
                                 Text(
-                                    text = "Gunakan warna dinamis wallpaper (Android 12+)",
+                                    text = "Mode Gelap",
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                )
+                                Text(
+                                    text = "Otomatis mengikuti tema WorkBench saat dibuka",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Switch(checked = darkTheme, onCheckedChange = { onToggleTheme() })
+                        }
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            HorizontalDivider(
+                                modifier = Modifier.padding(start = 48.dp, end = 16.dp),
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Palette,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Warna Dinamis M3",
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                    )
+                                    Text(
+                                        text = "Ikuti warna wallpaper (Android 12+)",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Switch(
+                                    checked = settings.useDynamicColor,
+                                    onCheckedChange = { onUpdateSettings(settings.copy(useDynamicColor = it)) },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "PARAMETER PEMINDAIAN LAN",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.6.sp,
+                    ),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.VerifiedUser,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Hanya Server VNC (RFB)",
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                )
+                                Text(
+                                    text = "Saring host tanpa respons banner RFB",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                             Switch(
-                                checked = settings.useDynamicColor,
-                                onCheckedChange = { onUpdateSettings(settings.copy(useDynamicColor = it)) },
+                                checked = settings.vncOnlyScan,
+                                onCheckedChange = { onUpdateSettings(settings.copy(vncOnlyScan = it)) },
                             )
                         }
+                        HorizontalDivider(
+                            modifier = Modifier.padding(start = 48.dp, end = 16.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                        )
+                        NetVncInlineInputRow(
+                            icon = Icons.Outlined.Timer,
+                            label = "Timeout Probe TCP",
+                            description = "Rentang 200 – 2500 ms",
+                            value = settings.timeoutMs.toString(),
+                            onValueChange = { raw ->
+                                val parsed = raw.filter(Char::isDigit).toIntOrNull()
+                                if (parsed != null) {
+                                    onUpdateSettings(settings.copy(timeoutMs = parsed.coerceIn(200, 2500)))
+                                }
+                            },
+                            placeholder = "450",
+                            suffix = "ms",
+                            isMonospace = true,
+                            keyboardType = KeyboardType.Number,
+                            inputWidth = 76.dp,
+                        )
+                        HorizontalDivider(
+                            modifier = Modifier.padding(start = 48.dp, end = 16.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                        )
+                        NetVncInlineInputRow(
+                            icon = Icons.Outlined.Speed,
+                            label = "Konkurensi Scan",
+                            description = "Host paralel (8 – 64)",
+                            value = settings.concurrency.toString(),
+                            onValueChange = { raw ->
+                                val parsed = raw.filter(Char::isDigit).toIntOrNull()
+                                if (parsed != null) {
+                                    onUpdateSettings(settings.copy(concurrency = parsed.coerceIn(8, 64)))
+                                }
+                            },
+                            placeholder = "32",
+                            suffix = "thread",
+                            isMonospace = true,
+                            keyboardType = KeyboardType.Number,
+                            inputWidth = 88.dp,
+                        )
+                        HorizontalDivider(
+                            modifier = Modifier.padding(start = 48.dp, end = 16.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                        )
+                        NetVncInlineInputRow(
+                            icon = Icons.Outlined.Dns,
+                            label = "Port VNC Alternatif",
+                            description = "Default 5900 selalu dicek",
+                            value = settings.altVncPorts,
+                            onValueChange = { onUpdateSettings(settings.copy(altVncPorts = it)) },
+                            placeholder = "5901,5902",
+                            isMonospace = true,
+                            inputWidth = 118.dp,
+                        )
                     }
                 }
             }
         }
 
         item {
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "Parameter Pemindaian LAN",
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                    )
-                    Text(
-                        text = "Timeout Probe TCP: ${settings.timeoutMs} ms",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    Slider(
-                        value = settings.timeoutMs.toFloat(),
-                        onValueChange = { onUpdateSettings(settings.copy(timeoutMs = it.toInt())) },
-                        valueRange = 200f..1500f,
-                    )
-                    Text(
-                        text = "Konkurensi Scan: ${settings.concurrency} host paralel",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    Slider(
-                        value = settings.concurrency.toFloat(),
-                        onValueChange = { onUpdateSettings(settings.copy(concurrency = it.toInt())) },
-                        valueRange = 8f..64f,
-                    )
-                    NetVncInlineInputRow(
-                        icon = Icons.Outlined.Dns,
-                        label = "Port VNC Alternatif",
-                        description = "Default 5900 selalu dicek",
-                        value = settings.altVncPorts,
-                        onValueChange = { onUpdateSettings(settings.copy(altVncPorts = it)) },
-                        placeholder = "5901,5902",
-                        isMonospace = true,
-                        inputWidth = 118.dp,
-                    )
-                }
-            }
-        }
-
-        item {
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "Keamanan & Data Lokal",
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                    )
-                    Text(
-                        text = "Sandi VNC tidak pernah disimpan plaintext di Room Database — hanya kunci referensi terenkripsi melalui Android Keystore (AES-256-GCM).",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    OutlinedButton(
-                        onClick = onClearScanCache,
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth(),
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "KEAMANAN & DATA LOKAL",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.6.sp,
+                    ),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Icon(Icons.Outlined.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Bersihkan Cache Hasil Scan (Belum Disimpan)")
+                        Text(
+                            text = "Sandi VNC tidak pernah disimpan plaintext di Room Database — hanya kunci referensi terenkripsi melalui Android Keystore (AES-256-GCM).",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        OutlinedButton(
+                            onClick = onClearScanCache,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Icon(Icons.Outlined.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Bersihkan Cache Hasil Scan (Belum Disimpan)")
+                        }
                     }
                 }
             }

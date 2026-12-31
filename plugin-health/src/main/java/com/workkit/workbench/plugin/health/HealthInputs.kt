@@ -64,7 +64,8 @@ fun HealthCompactTextField(
     singleLine: Boolean = true,
     minLines: Int = 1,
     maxLines: Int = if (singleLine) 1 else Int.MAX_VALUE,
-    fieldHeight: Dp = 40.dp,
+    fieldHeight: Dp = 42.dp,
+    cornerRadius: Dp = 10.dp,
     keyboardType: KeyboardType = KeyboardType.Text,
     imeAction: ImeAction = if (singleLine) ImeAction.Done else ImeAction.Default,
     visualTransformation: VisualTransformation = VisualTransformation.None,
@@ -101,7 +102,6 @@ fun HealthCompactTextField(
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall.copy(
-                    fontSize = 11.5.sp,
                     fontWeight = FontWeight.SemiBold,
                 ),
                 color = when {
@@ -123,7 +123,7 @@ fun HealthCompactTextField(
 
         Surface(
             modifier = sizeMod.clickable(enabled = enabled && !readOnly) { focusRequester.requestFocus() },
-            shape = RoundedCornerShape(10.dp),
+            shape = RoundedCornerShape(cornerRadius),
             color = containerColor,
             border = BorderStroke(1.2.dp, borderColor),
         ) {
@@ -217,7 +217,8 @@ fun HealthSearchField(
         onValueChange = onQueryChange,
         placeholder = placeholder,
         leadingIcon = Icons.Outlined.Search,
-        fieldHeight = 42.dp,
+        fieldHeight = 44.dp,
+        cornerRadius = 12.dp,
         imeAction = ImeAction.Search,
         modifier = modifier,
         trailingContent = if (query.isNotEmpty()) {

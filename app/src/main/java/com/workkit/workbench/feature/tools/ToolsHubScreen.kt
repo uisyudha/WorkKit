@@ -44,6 +44,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -223,12 +224,24 @@ fun ToolsHubScreen(
     ) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "Modul & Alat",
+                        style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                    )
+                    Text(
+                        text = "${enabledModules.size} modul",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = FontFamily.Monospace,
+                        ),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 Text(
-                    text = "Modul & Alat",
-                    style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
-                )
-                Text(
-                    text = "${enabledModules.size} modul aktif untuk browser, media lokal, unduhan, dan API kesehatan.",
+                    text = "Browser, media lokal, unduhan, jaringan & API kesehatan.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -283,7 +296,7 @@ fun ToolsHubScreen(
                                 ).count { it }
                                 append("$installedCount/4 plugin terpasang · cek update WorkBench & atur modul")
                             },
-                            style = MaterialTheme.typography.bodySmall,
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -339,31 +352,28 @@ fun ToolsHubScreen(
             }
         } else {
             items(filtered, key = { it.id.name }) { meta ->
-                val dynamicBadge = when (meta.id) {
-                    ToolId.VIDEO_GRAB -> if (isVideoGrabInstalled) "Terpasang" to BadgeTone.SUCCESS else "Pasang" to BadgeTone.ACCENT
-                    ToolId.HEALTH_API -> if (isHealthPluginInstalled) "Terpasang" to BadgeTone.SUCCESS else "Pasang" to BadgeTone.ACCENT
-                    ToolId.NET_VNC -> if (isNetVncPluginInstalled) "Terpasang" to BadgeTone.SUCCESS else "Pasang" to BadgeTone.ACCENT
-                    ToolId.COMPRESSOR -> if (activeCompressorCount > 0) {
-                        "$activeCompressorCount aktif" to BadgeTone.WARNING
-                    } else if (isMediaPluginInstalled) {
-                        "Terpasang" to BadgeTone.SUCCESS
-                    } else {
-                        "Pasang" to BadgeTone.ACCENT
+                // Anti-slop: only display status pill for actionable states (active tasks or uninstalled plugin)
+                val dynamicBadge: Pair<String, BadgeTone>? = when (meta.id) {
+                    ToolId.VIDEO_GRAB -> if (!isVideoGrabInstalled) "Pasang" to BadgeTone.ACCENT else null
+                    ToolId.HEALTH_API -> if (!isHealthPluginInstalled) "Pasang" to BadgeTone.ACCENT else null
+                    ToolId.NET_VNC -> if (!isNetVncPluginInstalled) "Pasang" to BadgeTone.ACCENT else null
+                    ToolId.COMPRESSOR -> when {
+                        activeCompressorCount > 0 -> "$activeCompressorCount aktif" to BadgeTone.WARNING
+                        !isMediaPluginInstalled -> "Pasang" to BadgeTone.ACCENT
+                        else -> null
                     }
-                    ToolId.EDITOR -> if (activeEditorCount > 0) {
-                        "$activeEditorCount aktif" to BadgeTone.WARNING
-                    } else if (isMediaPluginInstalled) {
-                        "Terpasang" to BadgeTone.SUCCESS
-                    } else {
-                        "Pasang" to BadgeTone.ACCENT
+                    ToolId.EDITOR -> when {
+                        activeEditorCount > 0 -> "$activeEditorCount aktif" to BadgeTone.WARNING
+                        !isMediaPluginInstalled -> "Pasang" to BadgeTone.ACCENT
+                        else -> null
                     }
-                    ToolId.DOWNLOAD_MANAGER -> if (activeDownloadCount > 0) "$activeDownloadCount aktif" to BadgeTone.WARNING else meta.defaultBadge to meta.badgeTone
-                    else -> meta.defaultBadge to meta.badgeTone
+                    ToolId.DOWNLOAD_MANAGER -> if (activeDownloadCount > 0) "$activeDownloadCount aktif" to BadgeTone.WARNING else null
+                    else -> null
                 }
 
                 val badgeBg: Color
                 val badgeFg: Color
-                when (dynamicBadge.second) {
+                when (dynamicBadge?.second) {
                     BadgeTone.SUCCESS -> {
                         badgeBg = semantic.successContainer
                         badgeFg = semantic.onSuccessContainer
@@ -376,7 +386,7 @@ fun ToolsHubScreen(
                         badgeBg = MaterialTheme.colorScheme.primaryContainer
                         badgeFg = MaterialTheme.colorScheme.onPrimaryContainer
                     }
-                    BadgeTone.NEUTRAL -> {
+                    else -> {
                         badgeBg = MaterialTheme.colorScheme.surfaceContainer
                         badgeFg = MaterialTheme.colorScheme.onSurfaceVariant
                     }
@@ -438,19 +448,20 @@ fun ToolsHubScreen(
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f, fill = false),
                                 )
-                                Surface(
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = badgeBg,
-                                ) {
-                                    Text(
-                                        text = dynamicBadge.first,
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                        ),
-                                        color = badgeFg,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                                    )
+                                if (dynamicBadge != null) {
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = badgeBg,
+                                    ) {
+                                        Text(
+                                            text = dynamicBadge.first,
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontWeight = FontWeight.SemiBold,
+                                            ),
+                                            color = badgeFg,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                        )
+                                    }
                                 }
                             }
                             Text(

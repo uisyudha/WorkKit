@@ -91,7 +91,6 @@ fun VideoGrabCompactTextField(
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall.copy(
-                    fontSize = 11.5.sp,
                     fontWeight = FontWeight.SemiBold,
                 ),
                 color = if (isFocused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,

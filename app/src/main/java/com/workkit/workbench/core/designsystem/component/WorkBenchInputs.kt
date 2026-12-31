@@ -95,9 +95,9 @@ fun SettingsInlineInputRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 52.dp)
+            .heightIn(min = 56.dp)
             .clickable(enabled = enabled) { focusRequester.requestFocus() }
-            .padding(vertical = 6.dp),
+            .padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -105,13 +105,12 @@ fun SettingsInlineInputRow(
             imageVector = icon,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(18.dp),
+            modifier = Modifier.size(20.dp),
         )
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = label,
                 style = MaterialTheme.typography.bodyMedium.copy(
-                    fontSize = 13.5.sp,
                     fontWeight = FontWeight.Medium,
                 ),
                 color = MaterialTheme.colorScheme.onSurface,
@@ -121,7 +120,7 @@ fun SettingsInlineInputRow(
             if (!description.isNullOrBlank()) {
                 Text(
                     text = description,
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
@@ -132,7 +131,7 @@ fun SettingsInlineInputRow(
         Surface(
             modifier = Modifier
                 .width(inputWidth)
-                .height(34.dp),
+                .height(32.dp),
             shape = RoundedCornerShape(8.dp),
             color = containerColor,
             border = BorderStroke(1.2.dp, borderColor),
@@ -255,7 +254,6 @@ fun WorkBenchCompactTextField(
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall.copy(
-                    fontSize = 11.5.sp,
                     fontWeight = FontWeight.SemiBold,
                 ),
                 color = if (isFocused) {
@@ -387,7 +385,7 @@ fun WorkBenchSearchField(
         onValueChange = onQueryChange,
         placeholder = placeholder,
         leadingIcon = Icons.Outlined.Search,
-        fieldHeight = 42.dp,
+        fieldHeight = 44.dp,
         imeAction = ImeAction.Search,
         modifier = modifier,
         trailingContent = if (query.isNotEmpty()) {

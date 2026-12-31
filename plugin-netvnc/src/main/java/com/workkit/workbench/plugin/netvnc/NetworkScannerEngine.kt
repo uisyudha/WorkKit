@@ -101,19 +101,15 @@ class NetworkScannerEngine(private val context: Context) {
     suspend fun pingAndProbeVnc(ip: String, vncPort: Int, timeoutMs: Int = 1200): PingResult =
         withContext(Dispatchers.IO) {
             val startNs = System.nanoTime()
-            val vncProbe = probeVncBanner(ip, vncPort, timeoutMs)
+            val vncProbe = if (vncPort in 1..65535) probeVncBanner(ip, vncPort, timeoutMs) else false to ""
             val elapsedMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(1L)
-            if (vncProbe.first) {
+            if (vncProbe.first && vncProbe.second.isNotBlank()) {
                 return@withContext PingResult(
                     reachable = true,
                     vncOpen = true,
                     vncBanner = vncProbe.second,
                     latencyMs = elapsedMs,
-                    message = if (vncProbe.second.isNotBlank()) {
-                        "Online · VNC aktif ($vncPort) · ${vncProbe.second} (${elapsedMs} ms)"
-                    } else {
-                        "Online · Port VNC $vncPort terbuka (${elapsedMs} ms)"
-                    },
+                    message = "Online · VNC aktif ($vncPort) · ${vncProbe.second} (${elapsedMs} ms)",
                 )
             }
             val tcpFallback = listOf(80, 443, 22, 445).any { p ->
@@ -128,7 +124,11 @@ class NetworkScannerEngine(private val context: Context) {
                     reachable = true,
                     vncOpen = false,
                     latencyMs = totalMs,
-                    message = "Host online (${totalMs} ms), namun port VNC $vncPort tidak merespons.",
+                    message = if (vncPort > 0) {
+                        "Host online (${totalMs} ms), namun tidak ada layanan VNC/RFB pada port $vncPort."
+                    } else {
+                        "Host online (${totalMs} ms), tanpa layanan VNC/RFB terdeteksi."
+                    },
                 )
             } else {
                 PingResult(
@@ -145,6 +145,7 @@ class NetworkScannerEngine(private val context: Context) {
         vncPorts: List<Int>,
         timeoutMs: Int,
         concurrency: Int,
+        vncOnly: Boolean = true,
         onProgress: (scanned: Int, total: Int, found: Int) -> Unit,
         onHostFound: suspend (DiscoveredHost) -> Unit,
     ) = withContext(Dispatchers.IO) {
@@ -159,14 +160,14 @@ class NetworkScannerEngine(private val context: Context) {
                 launch {
                     semaphore.withPermit {
                         val hostStart = System.nanoTime()
-                        var detectedVncPort = 5900
+                        var detectedVncPort = 0
                         var detectedBanner = ""
                         var anyReachable = false
 
-                        // Check VNC ports first and read RFB banner when open
+                        // Check VNC ports and strictly verify an RFB handshake banner
                         for (port in vncPorts) {
-                            val (open, banner) = probeVncBanner(ip, port, timeoutMs)
-                            if (open) {
+                            val (isVnc, banner) = probeVncBanner(ip, port, timeoutMs)
+                            if (isVnc && banner.isNotBlank()) {
                                 detectedVncPort = port
                                 detectedBanner = banner
                                 anyReachable = true
@@ -174,7 +175,7 @@ class NetworkScannerEngine(private val context: Context) {
                             }
                         }
 
-                        if (!anyReachable) {
+                        if (!anyReachable && !vncOnly) {
                             for (p in commonPorts) {
                                 if (isTcpOpen(ip, p, (timeoutMs / 2).coerceAtLeast(180))) {
                                     anyReachable = true
@@ -183,7 +184,7 @@ class NetworkScannerEngine(private val context: Context) {
                             }
                         }
 
-                        if (!anyReachable) {
+                        if (!anyReachable && !vncOnly) {
                             anyReachable = runCatching {
                                 InetAddress.getByName(ip).isReachable((timeoutMs / 2).coerceAtLeast(220))
                             }.getOrDefault(false)
@@ -273,13 +274,12 @@ class NetworkScannerEngine(private val context: Context) {
     private fun probeVncBanner(ip: String, port: Int, timeoutMs: Int): Pair<Boolean, String> = runCatching {
         Socket().use { socket ->
             socket.connect(InetSocketAddress(ip, port), timeoutMs)
-            socket.soTimeout = (timeoutMs).coerceAtLeast(350)
+            socket.soTimeout = maxOf(timeoutMs, 800)
             val input = socket.getInputStream()
             val buf = ByteArray(12)
             val read = runCatching { input.read(buf) }.getOrDefault(0)
             val text = if (read > 0) String(buf, 0, read, Charsets.US_ASCII).trim() else ""
-            val banner = if (text.startsWith("RFB ")) text else ""
-            true to banner
+            if (text.startsWith("RFB ")) true to text else false to ""
         }
     }.getOrDefault(false to "")
 

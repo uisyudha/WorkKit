@@ -24,6 +24,7 @@ import androidx.compose.material.icons.outlined.AudioFile
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Dns
+import androidx.compose.material.icons.outlined.Downloading
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.Public
@@ -38,7 +39,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.PrimaryTabRow
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
@@ -62,6 +62,7 @@ import androidx.compose.ui.unit.sp
 import com.workkit.workbench.BuildConfig
 import com.workkit.workbench.core.designsystem.component.CompactTopAppBar
 import com.workkit.workbench.core.designsystem.component.WorkBenchCompactTextField
+import com.workkit.workbench.core.designsystem.component.WorkBenchInlineInputRow
 import com.workkit.workbench.core.designsystem.theme.WorkBenchColors
 import com.workkit.workbench.domain.model.DohConfig
 import com.workkit.workbench.domain.model.DohProviderId
@@ -69,7 +70,6 @@ import com.workkit.workbench.domain.model.FilterListId
 import com.workkit.workbench.domain.model.SearchEngineId
 import com.workkit.workbench.domain.model.UserPreferences
 import com.workkit.workbench.feature.browser.DohTestOutcome
-import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -139,10 +139,11 @@ fun SettingsScreen(
                     ) {
                         Text(
                             text = "v${BuildConfig.VERSION_NAME}",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Medium,
+                            ),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontSize = 10.sp,
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Medium,
                             maxLines = 1,
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
                         )
@@ -150,10 +151,7 @@ fun SettingsScreen(
                 }
             },
             navigationIcon = {
-                IconButton(
-                    onClick = onBack,
-                    modifier = Modifier.size(36.dp),
-                ) {
+                IconButton(onClick = onBack) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
                         contentDescription = "Kembali",
@@ -162,10 +160,7 @@ fun SettingsScreen(
                 }
             },
             actions = {
-                IconButton(
-                    onClick = onToggleDarkTheme,
-                    modifier = Modifier.size(36.dp),
-                ) {
+                IconButton(onClick = onToggleDarkTheme) {
                     Icon(
                         imageVector = if (preferences.darkTheme) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
                         contentDescription = "Ubah tema",
@@ -209,16 +204,20 @@ fun SettingsScreen(
                             SettingSwitchRow("Mode Gelap", preferences.darkTheme) { onToggleDarkTheme() }
                             SettingSwitchRow("Unduh Hanya via Wi-Fi", preferences.wifiOnlyDownloads, onSetWifiOnly)
                             SettingSwitchRow("Daftar Otomatis ke Galeri", preferences.autoRegisterGallery, onSetAutoRegisterGallery)
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(
-                                text = "Maks. Unduhan Bersamaan: ${preferences.maxConcurrentDownloads}",
-                                style = MaterialTheme.typography.bodyMedium,
-                            )
-                            Slider(
-                                value = preferences.maxConcurrentDownloads.toFloat(),
-                                onValueChange = { onSetMaxConcurrent(it.roundToInt()) },
-                                valueRange = 1f..6f,
-                                steps = 4,
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                            WorkBenchInlineInputRow(
+                                icon = Icons.Outlined.Downloading,
+                                label = "Maks. Unduhan Bersamaan",
+                                description = "Rentang 1 – 6 antrean paralel",
+                                value = preferences.maxConcurrentDownloads.toString(),
+                                onValueChange = { raw ->
+                                    val parsed = raw.filter(Char::isDigit).toIntOrNull()
+                                    if (parsed != null) onSetMaxConcurrent(parsed.coerceIn(1, 6))
+                                },
+                                placeholder = "3",
+                                isMonospace = true,
+                                keyboardType = KeyboardType.Number,
+                                inputWidth = 68.dp,
                             )
                         }
                     }
@@ -510,7 +509,7 @@ fun SettingsScreen(
                                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
                                     modifier = Modifier.height(40.dp),
                                 ) {
-                                    Text("Tambah", fontSize = 13.sp)
+                                    Text("Tambah", style = MaterialTheme.typography.labelLarge)
                                 }
                             }
                             if (preferences.adBlockExceptions.isEmpty()) {
@@ -578,26 +577,29 @@ private fun SettingsSectionCard(
     title: String,
     content: @Composable () -> Unit,
 ) {
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        shadowElevation = if (WorkBenchColors.isDark) 0.dp else 1.dp,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            text = title.uppercase(),
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.6.sp,
+            ),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 4.dp),
+        )
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            shadowElevation = if (WorkBenchColors.isDark) 0.dp else 1.dp,
+            modifier = Modifier.fillMaxWidth(),
         ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall.copy(
-                    fontSize = 14.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                ),
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            content()
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                content()
+            }
         }
     }
 }
