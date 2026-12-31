@@ -402,38 +402,44 @@ class RfbVncClient : VncClient {
         }
     }
 
-    override suspend fun sendPointerEvent(x: Int, y: Int, buttonMask: Int) = withContext(Dispatchers.IO) {
-        val out = output ?: return@withContext
-        val cx = x.coerceIn(0, (fbWidth - 1).coerceAtLeast(0))
-        val cy = y.coerceIn(0, (fbHeight - 1).coerceAtLeast(0))
-        runCatching {
-            synchronized(writeLock) {
-                out.writeByte(5) // PointerEvent
-                out.writeByte(buttonMask and 0xFF)
-                out.writeShort(cx)
-                out.writeShort(cy)
-                out.flush()
+    override suspend fun sendPointerEvent(x: Int, y: Int, buttonMask: Int) {
+        withContext(Dispatchers.IO) {
+            val out = output ?: return@withContext
+            val cx = x.coerceIn(0, (fbWidth - 1).coerceAtLeast(0))
+            val cy = y.coerceIn(0, (fbHeight - 1).coerceAtLeast(0))
+            runCatching {
+                synchronized(writeLock) {
+                    out.writeByte(5) // PointerEvent
+                    out.writeByte(buttonMask and 0xFF)
+                    out.writeShort(cx)
+                    out.writeShort(cy)
+                    out.flush()
+                }
             }
         }
     }
 
-    override suspend fun sendKeyEvent(keysym: Int, pressed: Boolean) = withContext(Dispatchers.IO) {
-        val out = output ?: return@withContext
-        runCatching {
-            synchronized(writeLock) {
-                out.writeByte(4) // KeyEvent
-                out.writeByte(if (pressed) 1 else 0)
-                out.writeShort(0) // padding
-                out.writeInt(keysym)
-                out.flush()
+    override suspend fun sendKeyEvent(keysym: Int, pressed: Boolean) {
+        withContext(Dispatchers.IO) {
+            val out = output ?: return@withContext
+            runCatching {
+                synchronized(writeLock) {
+                    out.writeByte(4) // KeyEvent
+                    out.writeByte(if (pressed) 1 else 0)
+                    out.writeShort(0) // padding
+                    out.writeInt(keysym)
+                    out.flush()
+                }
             }
         }
     }
 
-    override suspend fun requestFullRefresh() = withContext(Dispatchers.IO) {
-        val out = output ?: return@withContext
-        if (fbWidth > 0 && fbHeight > 0) {
-            runCatching { sendFramebufferUpdateRequest(out, incremental = false, 0, 0, fbWidth, fbHeight) }
+    override suspend fun requestFullRefresh() {
+        withContext(Dispatchers.IO) {
+            val out = output ?: return@withContext
+            if (fbWidth > 0 && fbHeight > 0) {
+                runCatching { sendFramebufferUpdateRequest(out, incremental = false, 0, 0, fbWidth, fbHeight) }
+            }
         }
     }
 
