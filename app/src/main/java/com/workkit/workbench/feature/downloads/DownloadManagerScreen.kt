@@ -37,7 +37,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -57,7 +56,9 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.input.KeyboardType
 import com.workkit.workbench.core.designsystem.component.CompactTopAppBar
+import com.workkit.workbench.core.designsystem.component.WorkBenchCompactTextField
 import com.workkit.workbench.core.designsystem.theme.WorkBenchColors
 import com.workkit.workbench.domain.model.DownloadItem
 import com.workkit.workbench.domain.model.DownloadStatus
@@ -307,26 +308,26 @@ fun DownloadManagerScreen(
             title = { Text("Tambah Unduhan / Magnet") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(
+                    WorkBenchCompactTextField(
                         value = urlInput,
                         onValueChange = {
                             urlInput = it
                             addError = null
                         },
-                        label = { Text("URL HTTP/HTTPS atau magnet:?") },
-                        singleLine = true,
+                        label = "URL HTTP/HTTPS atau magnet:?",
+                        placeholder = "https://... atau magnet:?xt=...",
+                        errorText = addError,
+                        isMonospace = true,
+                        keyboardType = KeyboardType.Uri,
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    OutlinedTextField(
+                    WorkBenchCompactTextField(
                         value = nameInput,
                         onValueChange = { nameInput = it },
-                        label = { Text("Nama berkas (opsional)") },
-                        singleLine = true,
+                        label = "Nama berkas (opsional)",
+                        placeholder = "Otomatis dari URL",
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    if (addError != null) {
-                        Text(addError!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                    }
                 }
             },
             confirmButton = {

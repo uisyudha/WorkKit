@@ -21,8 +21,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.AudioFile
@@ -51,7 +49,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
@@ -361,17 +358,21 @@ fun VideoGrabScreen(
                             }
                         }
 
-                        OutlinedTextField(
+                        VideoGrabCompactTextField(
                             value = urlInput,
                             onValueChange = {
                                 urlInput = it
                                 errorMsg = null
                                 errorNeedsWebView = false
                             },
-                            placeholder = { Text("https://youtube.com/watch?v=...") },
-                            leadingIcon = { Icon(Icons.Outlined.Link, contentDescription = null) },
-                            trailingIcon = {
-                                if (urlInput.isNotEmpty()) {
+                            placeholder = "https://youtube.com/watch?v=...",
+                            leadingIcon = Icons.Outlined.Link,
+                            isMonospace = true,
+                            keyboardType = KeyboardType.Uri,
+                            imeAction = ImeAction.Search,
+                            onImeAction = { if (!inspecting) runInspect(urlInput) },
+                            trailingContent = if (urlInput.isNotEmpty()) {
+                                {
                                     IconButton(
                                         onClick = {
                                             urlInput = ""
@@ -379,19 +380,16 @@ fun VideoGrabScreen(
                                             errorNeedsWebView = false
                                         },
                                     ) {
-                                        Icon(Icons.Outlined.Close, contentDescription = "Hapus URL")
+                                        Icon(
+                                            imageVector = Icons.Outlined.Close,
+                                            contentDescription = "Hapus URL",
+                                            modifier = Modifier.size(18.dp),
+                                        )
                                     }
                                 }
+                            } else {
+                                null
                             },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(
-                                keyboardType = KeyboardType.Uri,
-                                imeAction = ImeAction.Search,
-                            ),
-                            keyboardActions = KeyboardActions(
-                                onSearch = { if (!inspecting) runInspect(urlInput) },
-                            ),
-                            shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.fillMaxWidth(),
                         )
 

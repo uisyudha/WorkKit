@@ -62,7 +62,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -87,10 +86,12 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.workkit.workbench.core.designsystem.component.WorkBenchCompactTextField
 import com.workkit.workbench.core.designsystem.theme.WorkBenchColors
 import com.workkit.workbench.domain.model.BrowserHistoryItem
 import com.workkit.workbench.domain.model.ToolId
@@ -546,27 +547,23 @@ fun BrowserHomeScreen(
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    OutlinedTextField(
+                    WorkBenchCompactTextField(
                         value = draftLabel,
                         onValueChange = { draftLabel = it; formError = null },
-                        label = { Text("Nama pintasan") },
-                        singleLine = true,
+                        label = "Nama pintasan",
+                        placeholder = "Wikipedia",
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    OutlinedTextField(
+                    WorkBenchCompactTextField(
                         value = draftUrl,
                         onValueChange = { draftUrl = it; formError = null },
-                        label = { Text("URL situs (mis. wikipedia.org)") },
-                        singleLine = true,
+                        label = "URL situs",
+                        placeholder = "wikipedia.org",
+                        errorText = formError,
+                        isMonospace = true,
+                        keyboardType = KeyboardType.Uri,
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    if (!formError.isNullOrBlank()) {
-                        Text(
-                            text = formError!!,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
                             onClick = {

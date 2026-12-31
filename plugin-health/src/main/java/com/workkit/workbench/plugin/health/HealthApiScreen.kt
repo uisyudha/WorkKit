@@ -30,7 +30,6 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AutoFixHigh
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.ExpandMore
@@ -38,7 +37,6 @@ import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.automirrored.outlined.ManageSearch
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.RestartAlt
-import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
@@ -59,7 +57,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
@@ -82,6 +79,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -922,19 +920,10 @@ private fun SatuSehatWorkspace(
 
     // Search bar with live dropdown results
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        OutlinedTextField(
-            value = searchQuery,
-            onValueChange = onSearchQueryChange,
-            placeholder = { Text("Cari endpoint SATUSEHAT (Patient, NIK, Encounter...)") },
-            leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
-            trailingIcon = {
-                if (searchQuery.isNotEmpty()) {
-                    IconButton(onClick = { onSearchQueryChange("") }) {
-                        Icon(Icons.Outlined.Close, contentDescription = "Bersihkan")
-                    }
-                }
-            },
-            singleLine = true,
+        HealthSearchField(
+            query = searchQuery,
+            onQueryChange = onSearchQueryChange,
+            placeholder = "Cari endpoint SATUSEHAT (Patient, NIK, Encounter...)",
             modifier = Modifier.fillMaxWidth(),
         )
         if (searchResults.isNotEmpty()) {
@@ -1190,12 +1179,12 @@ private fun SatuSehatWorkspace(
                 if (op.pathVars.isNotEmpty()) {
                     SectionCardTitle("Path Variables")
                     op.pathVars.forEach { pv ->
-                        OutlinedTextField(
+                        HealthCompactTextField(
                             value = pathVars[pv.key].orEmpty(),
                             onValueChange = { pathVars[pv.key] = it },
-                            label = { Text(":${pv.key}") },
-                            supportingText = pv.description.takeIf { it.isNotBlank() }?.let { { Text(it) } },
-                            singleLine = true,
+                            label = ":${pv.key}",
+                            supportingText = pv.description.takeIf { it.isNotBlank() },
+                            isMonospace = true,
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
@@ -1365,42 +1354,43 @@ private fun SatuSehatWorkspace(
                                         }
                                     }
                                 }
-                                "date" -> OutlinedTextField(
+                                "date" -> HealthCompactTextField(
                                     value = field.value,
                                     onValueChange = {
                                         onBodyChange(HealthCatalogHelper.updateJsonAtPath(bodyText, field.path, it))
                                     },
-                                    label = { Text(field.label) },
-                                    singleLine = true,
-                                    trailingIcon = {
+                                    label = field.label,
+                                    placeholder = "yyyy-MM-dd",
+                                    isMonospace = true,
+                                    trailingContent = {
                                         IconButton(onClick = {
                                             openDatePickerDialog(context, field.value) { picked ->
                                                 onBodyChange(HealthCatalogHelper.updateJsonAtPath(bodyText, field.path, picked))
                                             }
                                         }) {
-                                            Icon(Icons.Outlined.CalendarMonth, contentDescription = "Pilih tanggal")
+                                            Icon(Icons.Outlined.CalendarMonth, contentDescription = "Pilih tanggal", modifier = Modifier.size(18.dp))
                                         }
                                     },
                                     modifier = Modifier.fillMaxWidth(),
                                 )
-                                else -> OutlinedTextField(
+                                else -> HealthCompactTextField(
                                     value = field.value,
                                     onValueChange = {
                                         onBodyChange(HealthCatalogHelper.updateJsonAtPath(bodyText, field.path, it))
                                     },
-                                    label = { Text(field.label) },
-                                    singleLine = true,
+                                    label = field.label,
                                     modifier = Modifier.fillMaxWidth(),
                                 )
                             }
                         }
                     }
                 } else {
-                    OutlinedTextField(
+                    HealthCompactTextField(
                         value = bodyText,
                         onValueChange = onBodyChange,
-                        label = { Text("JSON Payload") },
-                        textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                        label = "JSON Payload",
+                        isMonospace = true,
+                        singleLine = false,
                         minLines = 10,
                         maxLines = 20,
                         modifier = Modifier.fillMaxWidth(),
@@ -1454,11 +1444,11 @@ private fun FhirQueryRowEditor(
                     onCheckedChange = { onChange(row.copy(enabled = it)) },
                 )
                 if (row.isCustom) {
-                    OutlinedTextField(
+                    HealthCompactTextField(
                         value = row.key,
                         onValueChange = { onChange(row.copy(key = it)) },
-                        label = { Text("Key") },
-                        singleLine = true,
+                        label = "Key",
+                        isMonospace = true,
                         modifier = Modifier.weight(1f),
                     )
                 } else {
@@ -1527,15 +1517,15 @@ private fun FhirQueryRowEditor(
                     }
                 }
             } else {
-                OutlinedTextField(
+                HealthCompactTextField(
                     value = row.value,
                     onValueChange = { onChange(row.copy(value = it)) },
-                    label = { Text(if (isIdentifier) "Nilai Identifier" else "Nilai") },
-                    singleLine = true,
-                    trailingIcon = if (isDate) {
+                    label = if (isIdentifier) "Nilai Identifier" else "Nilai",
+                    isMonospace = isIdentifier || isDate,
+                    trailingContent = if (isDate) {
                         {
                             IconButton(onClick = onPickDate) {
-                                Icon(Icons.Outlined.CalendarMonth, contentDescription = "Pilih tanggal")
+                                Icon(Icons.Outlined.CalendarMonth, contentDescription = "Pilih tanggal", modifier = Modifier.size(18.dp))
                             }
                         }
                     } else {
@@ -1752,12 +1742,12 @@ private fun BpjsWorkspace(
                                     expanded = expanded,
                                     onExpandedChange = { expanded = !expanded },
                                 ) {
-                                    OutlinedTextField(
+                                    HealthCompactTextField(
                                         value = selectedOpt?.let { "${it.value} — ${it.label}" } ?: valStr,
                                         onValueChange = {},
                                         readOnly = true,
-                                        label = { Text(displayLabel) },
-                                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) },
+                                        label = displayLabel,
+                                        trailingContent = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) },
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .menuAnchor(MenuAnchorType.PrimaryNotEditable),
@@ -1779,19 +1769,19 @@ private fun BpjsWorkspace(
                                 }
                             }
                             param.kind == "date" -> {
-                                OutlinedTextField(
+                                HealthCompactTextField(
                                     value = valStr,
                                     onValueChange = { paramValues[param.key] = it },
-                                    label = { Text(displayLabel) },
-                                    placeholder = { Text(param.placeholder.ifBlank { "yyyy-MM-dd" }) },
-                                    singleLine = true,
-                                    trailingIcon = {
+                                    label = displayLabel,
+                                    placeholder = param.placeholder.ifBlank { "yyyy-MM-dd" },
+                                    isMonospace = true,
+                                    trailingContent = {
                                         IconButton(onClick = {
                                             openDatePickerDialog(context, valStr) { picked ->
                                                 paramValues[param.key] = picked
                                             }
                                         }) {
-                                            Icon(Icons.Outlined.CalendarMonth, contentDescription = "Pilih tanggal")
+                                            Icon(Icons.Outlined.CalendarMonth, contentDescription = "Pilih tanggal", modifier = Modifier.size(18.dp))
                                         }
                                     },
                                     modifier = Modifier.fillMaxWidth(),
@@ -1801,15 +1791,20 @@ private fun BpjsWorkspace(
                                 val isPpk = param.key.equals("kodePpk", true) ||
                                     param.key.equals("kdPpk", true) ||
                                     param.key.equals("ppkPelayanan", true)
-                                OutlinedTextField(
+                                val showPpkButton = isPpk && bpjsCreds.kodePpk.isNotBlank()
+                                HealthCompactTextField(
                                     value = valStr,
                                     onValueChange = { paramValues[param.key] = it },
-                                    label = { Text(displayLabel) },
-                                    placeholder = param.placeholder.takeIf { it.isNotBlank() }?.let { { Text(it) } },
-                                    singleLine = true,
-                                    trailingIcon = if (isPpk && bpjsCreds.kodePpk.isNotBlank()) {
+                                    label = displayLabel,
+                                    placeholder = param.placeholder,
+                                    isMonospace = true,
+                                    fieldHeight = if (showPpkButton) 44.dp else 40.dp,
+                                    trailingContent = if (showPpkButton) {
                                         {
-                                            TextButton(onClick = { paramValues[param.key] = bpjsCreds.kodePpk }) {
+                                            TextButton(
+                                                onClick = { paramValues[param.key] = bpjsCreds.kodePpk },
+                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                            ) {
                                                 Text("PPK", style = MaterialTheme.typography.labelSmall)
                                             }
                                         }
@@ -1863,33 +1858,33 @@ private fun BpjsWorkspace(
                     )
                 }
 
-                OutlinedTextField(
+                HealthCompactTextField(
                     value = overrideConsId,
                     onValueChange = onOverrideConsIdChange,
-                    label = { Text("X-cons-id (opsional override)") },
-                    placeholder = { Text(bpjsCreds.consId.ifBlank { "Dari Keys" }) },
-                    singleLine = true,
+                    label = "X-cons-id (opsional override)",
+                    placeholder = bpjsCreds.consId.ifBlank { "Dari Keys" },
+                    isMonospace = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                OutlinedTextField(
+                HealthCompactTextField(
                     value = timestamp,
                     onValueChange = {},
                     readOnly = true,
-                    label = { Text("X-timestamp (epoch detik)") },
-                    singleLine = true,
-                    trailingIcon = {
+                    label = "X-timestamp (epoch detik)",
+                    isMonospace = true,
+                    trailingContent = {
                         IconButton(onClick = onRefreshTimestamp) {
-                            Icon(Icons.Outlined.Refresh, contentDescription = "Perbarui timestamp")
+                            Icon(Icons.Outlined.Refresh, contentDescription = "Perbarui timestamp", modifier = Modifier.size(18.dp))
                         }
                     },
                     modifier = Modifier.fillMaxWidth(),
                 )
-                OutlinedTextField(
+                HealthCompactTextField(
                     value = overrideUserKey,
                     onValueChange = onOverrideUserKeyChange,
-                    label = { Text("user_key (opsional override)") },
-                    placeholder = { Text(if (effUserKey.isNotBlank()) "Tersimpan (${effUserKey.take(6)}...)" else "Dari Keys") },
-                    singleLine = true,
+                    label = "user_key (opsional override)",
+                    placeholder = if (effUserKey.isNotBlank()) "Tersimpan (${effUserKey.take(6)}...)" else "Dari Keys",
+                    isMonospace = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Surface(
@@ -1963,11 +1958,12 @@ private fun BpjsWorkspace(
                         )
                     }
                 }
-                OutlinedTextField(
+                HealthCompactTextField(
                     value = bodyText,
                     onValueChange = onBodyChange,
-                    label = { Text("JSON Body (${ep.method})") },
-                    textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    label = "JSON Body (${ep.method})",
+                    isMonospace = true,
+                    singleLine = false,
                     minLines = 10,
                     maxLines = 22,
                     modifier = Modifier.fillMaxWidth(),
@@ -2011,19 +2007,22 @@ private fun CustomEndpointWorkspace(
             )
         }
     }
-    OutlinedTextField(
+    HealthCompactTextField(
         value = url,
         onValueChange = onUrlChange,
-        label = { Text("URL Endpoint") },
-        singleLine = true,
+        label = "URL Endpoint",
+        placeholder = "https://...",
+        isMonospace = true,
+        keyboardType = KeyboardType.Uri,
         modifier = Modifier.fillMaxWidth(),
     )
     if (method != "GET") {
-        OutlinedTextField(
+        HealthCompactTextField(
             value = body,
             onValueChange = onBodyChange,
-            label = { Text("JSON Body (opsional)") },
-            textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+            label = "JSON Body (opsional)",
+            isMonospace = true,
+            singleLine = false,
             minLines = 5,
             maxLines = 12,
             modifier = Modifier.fillMaxWidth(),
@@ -2178,55 +2177,111 @@ private fun CredentialsDialog(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 if (platform == "SATUSEHAT") {
-                    OutlinedTextField(ssState.baseUrl, { ssState = ssState.copy(baseUrl = it) }, label = { Text("Base URL FHIR") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(ssState.authUrl, { ssState = ssState.copy(authUrl = it) }, label = { Text("Auth URL OAuth2") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(ssState.organizationId, { ssState = ssState.copy(organizationId = it) }, label = { Text("Organization ID") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(ssState.clientId, { ssState = ssState.copy(clientId = it) }, label = { Text("Client ID") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(
+                    HealthCompactTextField(
+                        value = ssState.baseUrl,
+                        onValueChange = { ssState = ssState.copy(baseUrl = it) },
+                        label = "Base URL FHIR",
+                        isMonospace = true,
+                        keyboardType = KeyboardType.Uri,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    HealthCompactTextField(
+                        value = ssState.authUrl,
+                        onValueChange = { ssState = ssState.copy(authUrl = it) },
+                        label = "Auth URL OAuth2",
+                        isMonospace = true,
+                        keyboardType = KeyboardType.Uri,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    HealthCompactTextField(
+                        value = ssState.organizationId,
+                        onValueChange = { ssState = ssState.copy(organizationId = it) },
+                        label = "Organization ID",
+                        isMonospace = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    HealthCompactTextField(
+                        value = ssState.clientId,
+                        onValueChange = { ssState = ssState.copy(clientId = it) },
+                        label = "Client ID",
+                        isMonospace = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    HealthCompactTextField(
                         value = ssState.clientSecret,
                         onValueChange = { ssState = ssState.copy(clientSecret = it) },
-                        label = { Text("Client Secret") },
-                        singleLine = true,
+                        label = "Client Secret",
+                        isMonospace = true,
+                        keyboardType = KeyboardType.Password,
                         visualTransformation = secretTransform,
-                        trailingIcon = {
+                        trailingContent = {
                             IconButton(onClick = { showSecrets = !showSecrets }) {
                                 Icon(
                                     imageVector = if (showSecrets) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
                                     contentDescription = if (showSecrets) "Sembunyikan" else "Tampilkan",
+                                    modifier = Modifier.size(18.dp),
                                 )
                             }
                         },
                         modifier = Modifier.fillMaxWidth(),
                     )
                 } else {
-                    OutlinedTextField(bpjsState.baseUrl, { bpjsState = bpjsState.copy(baseUrl = it) }, label = { Text("Base URL VClaim") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(bpjsState.consId, { bpjsState = bpjsState.copy(consId = it) }, label = { Text("Cons ID") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(
+                    HealthCompactTextField(
+                        value = bpjsState.baseUrl,
+                        onValueChange = { bpjsState = bpjsState.copy(baseUrl = it) },
+                        label = "Base URL VClaim",
+                        isMonospace = true,
+                        keyboardType = KeyboardType.Uri,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    HealthCompactTextField(
+                        value = bpjsState.consId,
+                        onValueChange = { bpjsState = bpjsState.copy(consId = it) },
+                        label = "Cons ID",
+                        isMonospace = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    HealthCompactTextField(
                         value = bpjsState.secretKey,
                         onValueChange = { bpjsState = bpjsState.copy(secretKey = it) },
-                        label = { Text("Secret Key") },
-                        singleLine = true,
+                        label = "Secret Key",
+                        isMonospace = true,
+                        keyboardType = KeyboardType.Password,
                         visualTransformation = secretTransform,
-                        trailingIcon = {
+                        trailingContent = {
                             IconButton(onClick = { showSecrets = !showSecrets }) {
                                 Icon(
                                     imageVector = if (showSecrets) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
                                     contentDescription = if (showSecrets) "Sembunyikan" else "Tampilkan",
+                                    modifier = Modifier.size(18.dp),
                                 )
                             }
                         },
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    OutlinedTextField(
+                    HealthCompactTextField(
                         value = bpjsState.userKey,
                         onValueChange = { bpjsState = bpjsState.copy(userKey = it) },
-                        label = { Text("User Key") },
-                        singleLine = true,
+                        label = "User Key",
+                        isMonospace = true,
+                        keyboardType = KeyboardType.Password,
                         visualTransformation = secretTransform,
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    OutlinedTextField(bpjsState.kodePpk, { bpjsState = bpjsState.copy(kodePpk = it) }, label = { Text("Default Kode PPK") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(bpjsState.userWs, { bpjsState = bpjsState.copy(userWs = it) }, label = { Text("Default User WS") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    HealthCompactTextField(
+                        value = bpjsState.kodePpk,
+                        onValueChange = { bpjsState = bpjsState.copy(kodePpk = it) },
+                        label = "Default Kode PPK",
+                        isMonospace = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    HealthCompactTextField(
+                        value = bpjsState.userWs,
+                        onValueChange = { bpjsState = bpjsState.copy(userWs = it) },
+                        label = "Default User WS",
+                        isMonospace = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 }
             }
         },

@@ -44,7 +44,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -71,6 +70,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.workkit.workbench.core.designsystem.component.CompactTopAppBar
+import com.workkit.workbench.core.designsystem.component.WorkBenchCompactTextField
 import com.workkit.workbench.core.designsystem.theme.WorkBenchColors
 import com.workkit.workbench.domain.model.CoreAppReleaseInfo
 import com.workkit.workbench.domain.model.CoreUpdateStatus
@@ -599,23 +599,18 @@ fun PluginManagerScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    OutlinedTextField(
+                    WorkBenchCompactTextField(
                         value = sourceDraft,
                         onValueChange = {
                             sourceDraft = it
                             sourceError = null
                         },
-                        label = { Text("owner/repo atau URL plugins.json") },
-                        singleLine = true,
+                        label = "owner/repo atau URL plugins.json",
+                        placeholder = "namauser/WorkKit",
+                        errorText = sourceError,
+                        isMonospace = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    if (!sourceError.isNullOrBlank()) {
-                        Text(
-                            text = sourceError!!,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
                 }
             },
             confirmButton = {

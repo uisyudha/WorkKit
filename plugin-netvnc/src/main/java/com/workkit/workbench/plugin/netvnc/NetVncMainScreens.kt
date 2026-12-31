@@ -21,13 +21,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Radar
 import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.material.icons.outlined.WifiOff
@@ -41,7 +40,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -331,22 +329,22 @@ fun NetworkScannerScreen(
                         }
                     }
 
-                    OutlinedTextField(
+                    NetVncCompactTextField(
                         value = scanRangeInput,
                         onValueChange = onRangeChange,
                         enabled = !scanProgress.isScanning,
-                        label = { Text("IP Range / CIDR") },
-                        placeholder = { Text("192.168.1.1 - 192.168.1.254") },
-                        singleLine = true,
+                        label = "IP Range / CIDR",
+                        placeholder = "192.168.1.1 - 192.168.1.254",
+                        isMonospace = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    OutlinedTextField(
+                    NetVncCompactTextField(
                         value = altPortsInput,
                         onValueChange = onAltPortsChange,
                         enabled = !scanProgress.isScanning,
-                        label = { Text("Port VNC Alternatif (5900 selalu dicek)") },
-                        placeholder = { Text("5901, 5902, 5903") },
-                        singleLine = true,
+                        label = "Port VNC Alternatif (5900 selalu dicek)",
+                        placeholder = "5901, 5902, 5903",
+                        isMonospace = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
 
@@ -513,20 +511,10 @@ fun SavedDevicesScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item {
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    placeholder = { Text("Cari nama, IP, MAC, atau hostname...") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
-                    trailingIcon = {
-                        if (query.isNotEmpty()) {
-                            IconButton(onClick = { query = "" }) {
-                                Icon(Icons.Outlined.Close, contentDescription = "Bersihkan")
-                            }
-                        }
-                    },
+                NetVncSearchField(
+                    query = query,
+                    onQueryChange = { query = it },
+                    placeholder = "Cari nama, IP, MAC, atau hostname...",
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
@@ -692,12 +680,15 @@ fun VncSettingsScreen(
                         onValueChange = { onUpdateSettings(settings.copy(concurrency = it.toInt())) },
                         valueRange = 8f..64f,
                     )
-                    OutlinedTextField(
+                    NetVncInlineInputRow(
+                        icon = Icons.Outlined.Dns,
+                        label = "Port VNC Alternatif",
+                        description = "Default 5900 selalu dicek",
                         value = settings.altVncPorts,
                         onValueChange = { onUpdateSettings(settings.copy(altVncPorts = it)) },
-                        label = { Text("Port VNC Alternatif Default") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
+                        placeholder = "5901,5902",
+                        isMonospace = true,
+                        inputWidth = 118.dp,
                     )
                 }
             }

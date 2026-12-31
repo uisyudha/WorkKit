@@ -31,7 +31,6 @@ import androidx.compose.material.icons.outlined.Medication
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Analytics
 import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
-import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -40,7 +39,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -182,19 +180,10 @@ fun FhirResourcePickerSheet(
                 }
             }
 
-            OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
-                placeholder = { Text("Cari resource (mis. Patient, Encounter)...") },
-                leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
-                trailingIcon = {
-                    if (query.isNotEmpty()) {
-                        IconButton(onClick = { query = "" }) {
-                            Icon(Icons.Outlined.Close, contentDescription = "Bersihkan")
-                        }
-                    }
-                },
-                singleLine = true,
+            HealthSearchField(
+                query = query,
+                onQueryChange = { query = it },
+                placeholder = "Cari resource (mis. Patient, Encounter)...",
                 modifier = Modifier.fillMaxWidth(),
             )
 
@@ -350,12 +339,10 @@ fun FhirOperationPickerSheet(
                 }
             }
 
-            OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
-                placeholder = { Text("Cari metode, nama, atau path...") },
-                leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
-                singleLine = true,
+            HealthSearchField(
+                query = query,
+                onQueryChange = { query = it },
+                placeholder = "Cari metode, nama, atau path...",
                 modifier = Modifier.fillMaxWidth(),
             )
 
@@ -627,19 +614,10 @@ fun BpjsEndpointPickerSheet(
                 }
             }
 
-            OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
-                placeholder = { Text("Cari endpoint, path, atau metode...") },
-                leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
-                trailingIcon = {
-                    if (query.isNotEmpty()) {
-                        IconButton(onClick = { query = "" }) {
-                            Icon(Icons.Outlined.Close, contentDescription = "Bersihkan")
-                        }
-                    }
-                },
-                singleLine = true,
+            HealthSearchField(
+                query = query,
+                onQueryChange = { query = it },
+                placeholder = "Cari endpoint, path, atau metode...",
                 modifier = Modifier.fillMaxWidth(),
             )
 
@@ -772,17 +750,19 @@ fun SessionVarsDialog(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 HealthCatalogHelper.SESSION_VAR_KEYS.forEach { (key, label) ->
-                    OutlinedTextField(
+                    HealthCompactTextField(
                         value = editable[key].orEmpty(),
                         onValueChange = { editable[key] = it },
-                        label = { Text(label) },
-                        singleLine = true,
-                        trailingIcon = {
-                            if (!editable[key].isNullOrBlank()) {
+                        label = label,
+                        isMonospace = true,
+                        trailingContent = if (!editable[key].isNullOrBlank()) {
+                            {
                                 IconButton(onClick = { editable[key] = "" }) {
                                     Icon(Icons.Outlined.Close, contentDescription = "Kosongkan", modifier = Modifier.size(18.dp))
                                 }
                             }
+                        } else {
+                            null
                         },
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -796,12 +776,12 @@ fun SessionVarsDialog(
                         color = MaterialTheme.colorScheme.primary,
                     )
                     extraKeys.forEach { key ->
-                        OutlinedTextField(
+                        HealthCompactTextField(
                             value = editable[key].orEmpty(),
                             onValueChange = { editable[key] = it },
-                            label = { Text("{{$key}}") },
-                            singleLine = true,
-                            trailingIcon = {
+                            label = "{{$key}}",
+                            isMonospace = true,
+                            trailingContent = {
                                 IconButton(onClick = { editable.remove(key) }) {
                                     Icon(Icons.Outlined.DeleteOutline, contentDescription = "Hapus", modifier = Modifier.size(18.dp))
                                 }

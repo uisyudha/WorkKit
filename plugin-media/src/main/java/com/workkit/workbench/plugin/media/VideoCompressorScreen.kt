@@ -25,7 +25,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.CheckCircle
@@ -45,7 +44,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -668,19 +666,19 @@ fun VideoCompressorScreen(
                             }
 
                             if (preset == CompressorPreset.CUSTOM) {
-                                OutlinedTextField(
+                                MediaCompactTextField(
                                     value = customTargetMb,
                                     onValueChange = { next ->
                                         if (next.length <= 6 && next.all { it.isDigit() || it == '.' || it == ',' }) {
                                             customTargetMb = next
                                         }
                                     },
-                                    label = { Text("Target Ukuran (MB)") },
-                                    suffix = { Text("MB") },
-                                    singleLine = true,
+                                    label = "Target Ukuran",
+                                    placeholder = "25",
+                                    suffix = "MB",
+                                    isMonospace = true,
                                     enabled = !processing,
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                    shape = RoundedCornerShape(12.dp),
+                                    keyboardType = KeyboardType.Decimal,
                                     modifier = Modifier.fillMaxWidth(),
                                 )
                             }

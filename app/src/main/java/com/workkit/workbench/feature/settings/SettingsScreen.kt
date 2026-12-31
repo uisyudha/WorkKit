@@ -20,9 +20,14 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.AudioFile
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Dns
+import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.LightMode
+import androidx.compose.material.icons.outlined.Public
+import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -32,7 +37,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
@@ -51,11 +55,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.workkit.workbench.BuildConfig
 import com.workkit.workbench.core.designsystem.component.CompactTopAppBar
+import com.workkit.workbench.core.designsystem.component.WorkBenchCompactTextField
 import com.workkit.workbench.core.designsystem.theme.WorkBenchColors
 import com.workkit.workbench.domain.model.DohConfig
 import com.workkit.workbench.domain.model.DohProviderId
@@ -233,25 +239,31 @@ fun SettingsScreen(
                     }
                     item {
                         SettingsSectionCard("Folder Output Lokal") {
-                            OutlinedTextField(
+                            WorkBenchCompactTextField(
                                 value = downloadDir,
                                 onValueChange = { downloadDir = it },
-                                label = { Text("Folder Unduhan") },
-                                singleLine = true,
+                                label = "Folder Unduhan",
+                                placeholder = "Download/WorkBench",
+                                leadingIcon = Icons.Outlined.Folder,
+                                isMonospace = true,
                                 modifier = Modifier.fillMaxWidth(),
                             )
-                            OutlinedTextField(
+                            WorkBenchCompactTextField(
                                 value = videoDir,
                                 onValueChange = { videoDir = it },
-                                label = { Text("Folder Output Video") },
-                                singleLine = true,
+                                label = "Folder Output Video",
+                                placeholder = "Movies/WorkBench",
+                                leadingIcon = Icons.Outlined.VideoLibrary,
+                                isMonospace = true,
                                 modifier = Modifier.fillMaxWidth(),
                             )
-                            OutlinedTextField(
+                            WorkBenchCompactTextField(
                                 value = audioDir,
                                 onValueChange = { audioDir = it },
-                                label = { Text("Folder Output Audio") },
-                                singleLine = true,
+                                label = "Folder Output Audio",
+                                placeholder = "Music/WorkBench",
+                                leadingIcon = Icons.Outlined.AudioFile,
+                                isMonospace = true,
                                 modifier = Modifier.fillMaxWidth(),
                             )
                             Button(
@@ -259,6 +271,7 @@ fun SettingsScreen(
                                     onSaveOutputDirs(downloadDir, videoDir, audioDir)
                                     Toast.makeText(context, "Folder output disimpan", Toast.LENGTH_SHORT).show()
                                 },
+                                shape = RoundedCornerShape(10.dp),
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 Text("Simpan Folder Output")
@@ -312,14 +325,17 @@ fun SettingsScreen(
                                 }
                             }
                             if (preferences.dohConfig.provider == DohProviderId.CUSTOM) {
-                                OutlinedTextField(
+                                WorkBenchCompactTextField(
                                     value = customDohUrl,
                                     onValueChange = {
                                         customDohUrl = it
                                         onUpdateDohConfig(preferences.dohConfig.copy(customUrl = it))
                                     },
-                                    label = { Text("URL DoH HTTPS") },
-                                    singleLine = true,
+                                    label = "URL DoH HTTPS",
+                                    placeholder = "https://dns.example.com/dns-query",
+                                    leadingIcon = Icons.Outlined.Dns,
+                                    isMonospace = true,
+                                    keyboardType = KeyboardType.Uri,
                                     modifier = Modifier.fillMaxWidth(),
                                 )
                             }
@@ -460,14 +476,25 @@ fun SettingsScreen(
                             )
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
+                                verticalAlignment = Alignment.Top,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                OutlinedTextField(
+                                WorkBenchCompactTextField(
                                     value = exceptionInput,
                                     onValueChange = { exceptionInput = it; exceptionError = null },
-                                    placeholder = { Text("contoh.com") },
-                                    singleLine = true,
+                                    placeholder = "contoh.com",
+                                    leadingIcon = Icons.Outlined.Public,
+                                    errorText = exceptionError,
+                                    isMonospace = true,
+                                    keyboardType = KeyboardType.Uri,
+                                    onImeAction = {
+                                        if (onAddException(exceptionInput)) {
+                                            exceptionInput = ""
+                                            exceptionError = null
+                                        } else {
+                                            exceptionError = "Domain tidak valid"
+                                        }
+                                    },
                                     modifier = Modifier.weight(1f),
                                 )
                                 Button(
@@ -479,16 +506,12 @@ fun SettingsScreen(
                                             exceptionError = "Domain tidak valid"
                                         }
                                     },
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                                    modifier = Modifier.height(40.dp),
                                 ) {
-                                    Text("Tambah")
+                                    Text("Tambah", fontSize = 13.sp)
                                 }
-                            }
-                            if (!exceptionError.isNullOrBlank()) {
-                                Text(
-                                    text = exceptionError!!,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.error,
-                                )
                             }
                             if (preferences.adBlockExceptions.isEmpty()) {
                                 Text(
@@ -568,7 +591,11 @@ private fun SettingsSectionCard(
         ) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                style = MaterialTheme.typography.titleSmall.copy(
+                    fontSize = 14.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                ),
+                color = MaterialTheme.colorScheme.onSurface,
             )
             content()
         }

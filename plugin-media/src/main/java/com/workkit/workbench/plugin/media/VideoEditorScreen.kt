@@ -34,7 +34,6 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
@@ -65,7 +64,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -1473,17 +1471,18 @@ fun VideoEditorScreen(
                         if (resolution == EditorResolution.CUSTOM) {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Row(
-                                    verticalAlignment = Alignment.CenterVertically,
+                                    verticalAlignment = Alignment.Bottom,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
-                                    OutlinedTextField(
+                                    MediaCompactTextField(
                                         value = customWidth,
                                         onValueChange = { if (it.length <= 4 && it.all(Char::isDigit)) customWidth = it },
-                                        label = { Text("Lebar (px)") },
-                                        singleLine = true,
+                                        label = "Lebar",
+                                        placeholder = "1920",
+                                        suffix = "px",
+                                        isMonospace = true,
                                         enabled = !processing,
-                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                        shape = RoundedCornerShape(10.dp),
+                                        keyboardType = KeyboardType.Number,
                                         modifier = Modifier.weight(1f),
                                     )
                                     IconButton(
@@ -1496,14 +1495,15 @@ fun VideoEditorScreen(
                                     ) {
                                         Icon(Icons.Outlined.SwapHoriz, contentDescription = "Tukar lebar dan tinggi")
                                     }
-                                    OutlinedTextField(
+                                    MediaCompactTextField(
                                         value = customHeight,
                                         onValueChange = { if (it.length <= 4 && it.all(Char::isDigit)) customHeight = it },
-                                        label = { Text("Tinggi (px)") },
-                                        singleLine = true,
+                                        label = "Tinggi",
+                                        placeholder = "1080",
+                                        suffix = "px",
+                                        isMonospace = true,
                                         enabled = !processing,
-                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                        shape = RoundedCornerShape(10.dp),
+                                        keyboardType = KeyboardType.Number,
                                         modifier = Modifier.weight(1f),
                                     )
                                 }
@@ -1562,27 +1562,27 @@ fun VideoEditorScreen(
                         }
 
                         if (bitrateMode == EditorBitrateMode.TARGET_SIZE) {
-                            OutlinedTextField(
+                            MediaCompactTextField(
                                 value = customTargetMb,
                                 onValueChange = { if (it.length <= 6 && it.all { ch -> ch.isDigit() || ch == '.' || ch == ',' }) customTargetMb = it },
-                                label = { Text("Target Ukuran File (MB)") },
-                                suffix = { Text("MB") },
-                                singleLine = true,
+                                label = "Target Ukuran File",
+                                placeholder = "25",
+                                suffix = "MB",
+                                isMonospace = true,
                                 enabled = !processing,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                shape = RoundedCornerShape(12.dp),
+                                keyboardType = KeyboardType.Decimal,
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         } else if (bitrateMode == EditorBitrateMode.CUSTOM_BITRATE) {
-                            OutlinedTextField(
+                            MediaCompactTextField(
                                 value = customBitrateKbps,
                                 onValueChange = { if (it.length <= 5 && it.all(Char::isDigit)) customBitrateKbps = it },
-                                label = { Text("Video Bitrate (kbps)") },
-                                suffix = { Text("kbps") },
-                                singleLine = true,
+                                label = "Video Bitrate",
+                                placeholder = "2500",
+                                suffix = "kbps",
+                                isMonospace = true,
                                 enabled = !processing,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                shape = RoundedCornerShape(12.dp),
+                                keyboardType = KeyboardType.Number,
                                 modifier = Modifier.fillMaxWidth(),
                             )
                             Slider(

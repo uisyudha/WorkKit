@@ -352,40 +352,43 @@ fun VncConnectionScreen(
                 ) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedTextField(
+                            NetVncCompactTextField(
                                 value = host,
                                 onValueChange = { host = it; formError = null },
-                                label = { Text("IP Address / Host") },
-                                singleLine = true,
+                                label = "IP Address / Host",
+                                placeholder = "192.168.1.10",
+                                isMonospace = true,
                                 modifier = Modifier.weight(1f),
                             )
-                            OutlinedTextField(
+                            NetVncCompactTextField(
                                 value = portStr,
                                 onValueChange = { portStr = it.filter(Char::isDigit).take(5) },
-                                label = { Text("Port") },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                singleLine = true,
+                                label = "Port",
+                                placeholder = "5900",
+                                isMonospace = true,
+                                keyboardType = KeyboardType.Number,
                                 modifier = Modifier.width(100.dp),
                             )
                         }
-                        OutlinedTextField(
+                        NetVncCompactTextField(
                             value = username,
                             onValueChange = { username = it },
-                            label = { Text("Username (opsional)") },
-                            singleLine = true,
+                            label = "Username (opsional)",
+                            placeholder = "admin",
                             modifier = Modifier.fillMaxWidth(),
                         )
-                        OutlinedTextField(
+                        NetVncCompactTextField(
                             value = password,
                             onValueChange = { password = it },
-                            label = { Text("Password VNC") },
-                            singleLine = true,
+                            label = "Password VNC",
+                            placeholder = "••••••••",
                             visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
-                            trailingIcon = {
+                            trailingContent = {
                                 IconButton(onClick = { showPassword = !showPassword }) {
                                     Icon(
                                         imageVector = if (showPassword) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
                                         contentDescription = "Tampilkan sandi",
+                                        modifier = Modifier.size(18.dp),
                                     )
                                 }
                             },

@@ -49,7 +49,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -85,6 +84,7 @@ import com.workkit.workbench.core.common.AppLogger
 import com.workkit.workbench.core.database.MediaTaskDao
 import com.workkit.workbench.core.database.MediaTaskEntity
 import com.workkit.workbench.core.designsystem.component.CompactTopAppBar
+import com.workkit.workbench.core.designsystem.component.WorkBenchCompactTextField
 import com.workkit.workbench.core.designsystem.theme.WorkBenchColors
 import com.workkit.workbench.domain.model.LogLevel
 import com.workkit.workbench.domain.model.TaskStatus
@@ -899,23 +899,27 @@ fun ImageConverterScreen(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
-                                    OutlinedTextField(
+                                    WorkBenchCompactTextField(
                                         value = maxWidthInput,
                                         enabled = !converting,
                                         onValueChange = { next -> maxWidthInput = next.filter { it.isDigit() }.take(4) },
-                                        label = { Text(if (maintainAspectRatio) "Lebar Maksimal (px)" else "Lebar (px)") },
-                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                        singleLine = true,
+                                        label = if (maintainAspectRatio) "Lebar Maksimal" else "Lebar",
+                                        placeholder = "1920",
+                                        suffix = "px",
+                                        isMonospace = true,
+                                        keyboardType = KeyboardType.Number,
                                         modifier = Modifier.weight(1f),
                                     )
                                     if (!maintainAspectRatio) {
-                                        OutlinedTextField(
+                                        WorkBenchCompactTextField(
                                             value = maxHeightInput,
                                             enabled = !converting,
                                             onValueChange = { next -> maxHeightInput = next.filter { it.isDigit() }.take(4) },
-                                            label = { Text("Tinggi (px)") },
-                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                            singleLine = true,
+                                            label = "Tinggi",
+                                            placeholder = "1080",
+                                            suffix = "px",
+                                            isMonospace = true,
+                                            keyboardType = KeyboardType.Number,
                                             modifier = Modifier.weight(1f),
                                         )
                                     }
