@@ -107,6 +107,15 @@
   }
 
   let observer = null;
+  let overlayScanTimer = null;
+
+  function scheduleOverlayScan() {
+    if (overlayScanTimer !== null) return;
+    overlayScanTimer = setTimeout(function () {
+      overlayScanTimer = null;
+      hideAggressiveOverlays();
+    }, 250);
+  }
 
   function syncShield() {
     const host = normalizeHost(location.hostname);
@@ -116,8 +125,14 @@
       applyStyle();
       hideAggressiveOverlays();
       if (!observer && typeof MutationObserver !== "undefined") {
-        observer = new MutationObserver(function () {
-          hideAggressiveOverlays();
+        observer = new MutationObserver(function (mutations) {
+          for (let i = 0; i < mutations.length; i++) {
+            const added = mutations[i].addedNodes;
+            if (added && added.length > 0) {
+              scheduleOverlayScan();
+              return;
+            }
+          }
         });
         const root = document.documentElement || document.body;
         if (root) {
@@ -126,6 +141,10 @@
       }
     } else {
       removeStyle();
+      if (overlayScanTimer !== null) {
+        clearTimeout(overlayScanTimer);
+        overlayScanTimer = null;
+      }
       if (observer) {
         observer.disconnect();
         observer = null;

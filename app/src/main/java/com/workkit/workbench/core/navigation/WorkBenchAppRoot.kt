@@ -5,6 +5,8 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -489,7 +491,13 @@ fun WorkBenchAppRoot(
                         onClearLogs = viewModel::clearLogs,
                     )
                 }
-                composable(WorkBenchDestination.SmartBrowser.route) {
+                composable(
+                    route = WorkBenchDestination.SmartBrowser.route,
+                    enterTransition = { EnterTransition.None },
+                    exitTransition = { ExitTransition.None },
+                    popEnterTransition = { EnterTransition.None },
+                    popExitTransition = { ExitTransition.None },
+                ) {
                     val activeTab = tabsSnapshot.activeTab
                     val activeSession = remember(activeTab?.id, tabsSnapshot.sessionVersion) {
                         browserTabManager.getSession(activeTab?.id)

@@ -840,25 +840,29 @@ fun SmartBrowserScreen(
         }
         }
 
-        // Full-Screen GeckoView Viewport (SurfaceView for low-latency hardware-composited smooth scrolling)
+        // Full-Screen GeckoView Viewport (TextureView ensures reliable compositing inside Compose NavHost/overlays)
         if (activeSession != null && activeSession.isOpen) {
-            val coverColor = if (isDarkTheme || isPrivateActive) 0xFF18181B.toInt() else 0xFFFFFFFF.toInt()
+            val bgColor = if (isDarkTheme || isPrivateActive) 0xFF18181B.toInt() else 0xFFFFFFFF.toInt()
             AndroidView(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
                 factory = { ctx ->
                     GeckoView(ctx).apply {
-                        setViewBackend(GeckoView.BACKEND_SURFACE_VIEW)
-                        coverUntilFirstPaint(coverColor)
+                        setViewBackend(GeckoView.BACKEND_TEXTURE_VIEW)
+                        setBackgroundColor(bgColor)
+                        coverUntilFirstPaint(android.graphics.Color.TRANSPARENT)
                         setSession(activeSession)
+                        activeSession.setActive(true)
                     }
                 },
                 update = { view ->
-                    if (view.session != activeSession) {
-                        view.coverUntilFirstPaint(coverColor)
+                    view.setBackgroundColor(bgColor)
+                    if (view.session !== activeSession) {
+                        view.coverUntilFirstPaint(android.graphics.Color.TRANSPARENT)
                         view.releaseSession()
                         view.setSession(activeSession)
+                        activeSession.setActive(true)
                     }
                 },
                 onRelease = { view ->
