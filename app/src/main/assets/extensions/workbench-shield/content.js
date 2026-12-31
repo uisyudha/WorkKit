@@ -162,7 +162,9 @@
     syncShield();
   }
 
-  // Keep YouTube / YouTube Music audio & video alive when minimized to background / Dynamic Island
+  // Keep YouTube / YouTube Music audio & video alive when minimized to background / Dynamic Island.
+  // GeckoView content scripts run in an isolated world; page scripts (m.youtube.com) must be
+  // patched via wrappedJSObject + exportFunction to bypass both sandbox isolation and CSP.
   try {
     const mediaHost = normalizeHost(location.hostname);
     const isYouTubeFamily =
@@ -170,20 +172,60 @@
       mediaHost.endsWith(".youtube.com") ||
       mediaHost === "youtu.be";
     if (isYouTubeFamily) {
-      Object.defineProperty(document, "hidden", {
-        get: function () { return false; },
-        configurable: true
-      });
-      Object.defineProperty(document, "visibilityState", {
-        get: function () { return "visible"; },
-        configurable: true
-      });
-      const stopHiddenEvent = function (ev) {
-        ev.stopImmediatePropagation();
+      const targetWin = (typeof window !== "undefined" && window.wrappedJSObject) ? window.wrappedJSObject : window;
+      const targetDoc = (typeof document !== "undefined" && document.wrappedJSObject) ? document.wrappedJSObject : document;
+      const exportFn = (typeof exportFunction === "function")
+        ? function (fn) { return exportFunction(fn, targetWin); }
+        : function (fn) { return fn; };
+
+      const defineGetter = function (obj, prop, getterFn) {
+        if (!obj) return;
+        try {
+          Object.defineProperty(obj, prop, {
+            get: exportFn(getterFn),
+            enumerable: true,
+            configurable: true
+          });
+        } catch (_) {}
       };
-      document.addEventListener("visibilitychange", stopHiddenEvent, true);
-      window.addEventListener("visibilitychange", stopHiddenEvent, true);
-      window.addEventListener("pagehide", stopHiddenEvent, true);
+
+      const docProto = (targetWin && targetWin.Document && targetWin.Document.prototype)
+        ? targetWin.Document.prototype
+        : null;
+
+      [docProto, targetDoc].forEach(function (target) {
+        defineGetter(target, "hidden", function () { return false; });
+        defineGetter(target, "mozHidden", function () { return false; });
+        defineGetter(target, "webkitHidden", function () { return false; });
+        defineGetter(target, "visibilityState", function () { return "visible"; });
+        defineGetter(target, "webkitVisibilityState", function () { return "visible"; });
+      });
+
+      if (docProto) {
+        try {
+          docProto.hasFocus = exportFn(function () { return true; });
+        } catch (_) {}
+      }
+      if (targetDoc) {
+        try {
+          targetDoc.hasFocus = exportFn(function () { return true; });
+        } catch (_) {}
+      }
+
+      const stopHiddenEvent = function (ev) {
+        try {
+          ev.stopImmediatePropagation();
+        } catch (_) {}
+      };
+
+      ["visibilitychange", "webkitvisibilitychange", "mozvisibilitychange", "pagehide", "freeze"].forEach(function (evt) {
+        try {
+          document.addEventListener(evt, stopHiddenEvent, true);
+        } catch (_) {}
+        try {
+          window.addEventListener(evt, stopHiddenEvent, true);
+        } catch (_) {}
+      });
     }
   } catch (_) {}
 })();

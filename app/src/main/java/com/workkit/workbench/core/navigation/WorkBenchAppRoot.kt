@@ -491,9 +491,12 @@ fun WorkBenchAppRoot(
                 }
                 composable(WorkBenchDestination.SmartBrowser.route) {
                     val activeTab = tabsSnapshot.activeTab
-                    val activeSession = browserTabManager.getSession(activeTab?.id)
-                    LaunchedEffect(activeTab?.id) {
-                        if (activeTab != null && browserTabManager.getSession(activeTab.id) == null) {
+                    val activeSession = remember(activeTab?.id, tabsSnapshot.sessionVersion) {
+                        browserTabManager.getSession(activeTab?.id)
+                    }
+                    LaunchedEffect(activeTab?.id, tabsSnapshot.sessionVersion) {
+                        val current = activeTab?.id?.let(browserTabManager::getSession)
+                        if (activeTab != null && (current == null || !current.isOpen)) {
                             browserTabManager.ensureSessionOpened(activeTab.id)
                         }
                     }
@@ -581,6 +584,7 @@ fun WorkBenchAppRoot(
                         onEnterPip = onEnterPip,
                         isInPipMode = isInPipMode,
                         onExitFullScreen = browserTabManager::exitFullScreen,
+                        onResumeBrowser = browserTabManager::onBrowserResumed,
                         onCloseToHome = { navController.popBackStack() },
                         onClearNotice = browserTabManager::clearNotice,
                     )

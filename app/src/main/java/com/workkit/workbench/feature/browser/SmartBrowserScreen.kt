@@ -134,6 +134,9 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.zIndex
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.workkit.workbench.core.designsystem.theme.WorkBenchColors
 import com.workkit.workbench.domain.model.BookmarkItem
 import com.workkit.workbench.domain.model.BrowserHistoryItem
@@ -199,6 +202,7 @@ fun SmartBrowserScreen(
     onEnterPip: () -> Unit = {},
     isInPipMode: Boolean = false,
     onExitFullScreen: () -> Unit = {},
+    onResumeBrowser: () -> Unit = {},
     onCloseToHome: () -> Unit,
     onClearNotice: () -> Unit,
     modifier: Modifier = Modifier,
@@ -349,6 +353,19 @@ fun SmartBrowserScreen(
             }
         } else {
             onDispose { }
+        }
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                onResumeBrowser()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
         }
     }
 
@@ -823,19 +840,23 @@ fun SmartBrowserScreen(
         }
         }
 
-        // Full-Screen GeckoView Viewport
-        if (activeSession != null) {
+        // Full-Screen GeckoView Viewport (TextureView avoids SurfaceView black frames after long minimize)
+        if (activeSession != null && activeSession.isOpen) {
+            val coverColor = if (isDarkTheme || isPrivateActive) 0xFF18181B.toInt() else 0xFFFFFFFF.toInt()
             AndroidView(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
                 factory = { ctx ->
                     GeckoView(ctx).apply {
+                        setViewBackend(GeckoView.BACKEND_TEXTURE_VIEW)
+                        coverUntilFirstPaint(coverColor)
                         setSession(activeSession)
                     }
                 },
                 update = { view ->
                     if (view.session != activeSession) {
+                        view.coverUntilFirstPaint(coverColor)
                         view.releaseSession()
                         view.setSession(activeSession)
                     }

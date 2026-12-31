@@ -88,6 +88,7 @@ data class BrowserTabsSnapshot(
     val isFullscreen: Boolean = false,
     val fullscreenTabId: String? = null,
     val isMediaPlaying: Boolean = false,
+    val sessionVersion: Int = 0,
 ) {
     val activeTab: BrowserTabUiState?
         get() = tabs.firstOrNull { it.id == activeTabId } ?: tabs.firstOrNull()
@@ -111,7 +112,9 @@ class BrowserTabManager @Inject constructor(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val sessions = LinkedHashMap<String, GeckoSession>()
+    private val autoRecoverTimestamps = HashMap<String, ArrayDeque<Long>>()
     private var persistJob: Job? = null
+    private var pendingClearMediaJob: Job? = null
 
     @Volatile
     private var activeMediaSession: MediaSession? = null
@@ -192,6 +195,40 @@ class BrowserTabManager @Inject constructor(
             }
         }
         installMediaBridgeCallbacks()
+        runtimeHolder.onRuntimeShutdown = {
+            scope.launch {
+                handleRuntimeShutdown()
+            }
+        }
+    }
+
+    private fun bumpSessionVersion() {
+        _state.update { it.copy(sessionVersion = it.sessionVersion + 1) }
+    }
+
+    private fun handleRuntimeShutdown() {
+        sessions.values.forEach { s -> runCatching { s.close() } }
+        sessions.clear()
+        clearActiveMediaPlayback()
+        _state.update {
+            it.copy(
+                isFullscreen = false,
+                fullscreenTabId = null,
+                sessionVersion = it.sessionVersion + 1,
+                statusNotice = "Mesin browser direset — membuka ulang halaman",
+            )
+        }
+        appLogger.log("Smart Browser", "RUNTIME_SHUTDOWN", "GeckoRuntime berhenti dan akan dibuat ulang", LogLevel.WARNING)
+    }
+
+    fun onBrowserResumed() {
+        val activeTab = _state.value.activeTab ?: return
+        val existing = sessions[activeTab.id]
+        if (existing == null || !existing.isOpen) {
+            ensureSessionOpened(activeTab.id, loadInitialUrl = true)
+        } else {
+            runCatching { existing.setActive(true) }
+        }
     }
 
     private fun installMediaBridgeCallbacks() {
@@ -268,8 +305,36 @@ class BrowserTabManager @Inject constructor(
             _state.value.activeTab
         } ?: return null
 
-        sessions[targetTab.id]?.let { return it }
+        val existing = sessions[targetTab.id]
+        if (existing != null && existing.isOpen) {
+            return existing
+        }
+        if (existing != null) {
+            runCatching { existing.close() }
+            sessions.remove(targetTab.id)
+        }
 
+        val created = runCatching {
+            openFreshSessionForTab(targetTab, loadInitialUrl)
+        }.getOrElse {
+            runtimeHolder.resetAfterFailure()
+            runCatching {
+                openFreshSessionForTab(targetTab, loadInitialUrl)
+            }.getOrNull()
+        }
+        if (created == null) {
+            _state.update {
+                it.copy(
+                    statusNotice = "Browser gagal diinisialisasi. Ketuk muat ulang untuk mencoba lagi.",
+                    sessionVersion = it.sessionVersion + 1,
+                )
+            }
+            appLogger.log("Smart Browser", "SESSION_OPEN_FAIL", "Gagal membuka GeckoSession untuk ${targetTab.url}", LogLevel.ERROR)
+        }
+        return created
+    }
+
+    private fun openFreshSessionForTab(targetTab: BrowserTabUiState, loadInitialUrl: Boolean): GeckoSession {
         val runtime = runtimeHolder.getOrCreateRuntime()
         val settings = GeckoSessionSettings.Builder()
             .usePrivateMode(targetTab.isPrivate)
@@ -291,6 +356,7 @@ class BrowserTabManager @Inject constructor(
             updateTab(targetTab.id) { it.copy(isLoading = true, progress = 5) }
             session.loadUri(targetTab.url.ifBlank { defaultHomeUrl(targetTab.isPrivate) })
         }
+        bumpSessionVersion()
         return session
     }
 
@@ -335,6 +401,7 @@ class BrowserTabManager @Inject constructor(
             snap.copy(
                 tabs = snap.tabs + initial,
                 activeTabId = tabId,
+                sessionVersion = snap.sessionVersion + 1,
             )
         }
         session.loadUri(url)
@@ -487,27 +554,51 @@ class BrowserTabManager @Inject constructor(
 
     fun navigateTab(tabId: String, url: String) {
         val current = _state.value.tabs.firstOrNull { it.id == tabId } ?: return
-        val session = sessions[tabId] ?: ensureSessionOpened(tabId, loadInitialUrl = false) ?: return
+        val existing = sessions[tabId]
+        val session = if (existing != null && existing.isOpen) {
+            existing
+        } else {
+            ensureSessionOpened(tabId, loadInitialUrl = false) ?: return
+        }
         updateTab(tabId) { it.copy(url = url, isLoading = true, progress = 5) }
         session.loadUri(url)
         if (!current.isPrivate) schedulePersist()
     }
 
     fun goBack(tabId: String) {
-        sessions[tabId]?.goBack()
+        val existing = sessions[tabId]
+        if (existing != null && existing.isOpen) {
+            existing.goBack()
+        } else {
+            ensureSessionOpened(tabId, loadInitialUrl = true)
+        }
     }
 
     fun goForward(tabId: String) {
-        sessions[tabId]?.goForward()
+        val existing = sessions[tabId]
+        if (existing != null && existing.isOpen) {
+            existing.goForward()
+        } else {
+            ensureSessionOpened(tabId, loadInitialUrl = true)
+        }
     }
 
     fun reload(tabId: String) {
-        val session = sessions[tabId] ?: ensureSessionOpened(tabId)
-        session?.reload()
+        autoRecoverTimestamps.remove(tabId)
+        val existing = sessions[tabId]
+        if (existing != null && existing.isOpen) {
+            runCatching { existing.setActive(true) }
+            existing.reload()
+        } else {
+            ensureSessionOpened(tabId, loadInitialUrl = true)
+        }
     }
 
     fun stop(tabId: String) {
-        sessions[tabId]?.stop()
+        val existing = sessions[tabId]
+        if (existing != null && existing.isOpen) {
+            existing.stop()
+        }
     }
 
     fun toggleDesktopMode(tabId: String) {
@@ -719,6 +810,8 @@ class BrowserTabManager @Inject constructor(
     }
 
     private fun clearActiveMediaPlayback() {
+        pendingClearMediaJob?.cancel()
+        pendingClearMediaJob = null
         activeMediaSession = null
         activeMediaTabId = null
         activeMediaTitle = ""
@@ -734,6 +827,48 @@ class BrowserTabManager @Inject constructor(
             snap.copy(isMediaPlaying = false, miniPlayer = updatedMini)
         }
         BrowserMediaPlaybackService.stop(context)
+    }
+
+    private fun scheduleDeferredMediaClear(expectedSession: MediaSession) {
+        pendingClearMediaJob?.cancel()
+        pendingClearMediaJob = scope.launch {
+            delay(1_200L)
+            if (activeMediaSession == expectedSession) {
+                clearActiveMediaPlayback()
+            }
+        }
+    }
+
+    private fun handleSessionTerminated(tabId: String, deadSession: GeckoSession, reason: String) {
+        if (sessions[tabId] === deadSession) {
+            sessions.remove(tabId)
+        }
+        runCatching { deadSession.close() }
+        if (activeMediaTabId == tabId) {
+            clearActiveMediaPlayback()
+        }
+        if (_state.value.fullscreenTabId == tabId) {
+            _state.update { it.copy(isFullscreen = false, fullscreenTabId = null) }
+        }
+        val isActive = _state.value.activeTabId == tabId
+        val now = System.currentTimeMillis()
+        val history = autoRecoverTimestamps.getOrPut(tabId) { ArrayDeque() }
+        while (history.isNotEmpty() && now - history.first() > 15_000L) {
+            history.removeFirst()
+        }
+        appLogger.log("Smart Browser", "SESSION_$reason", "Sesi tab $tabId berakhir ($reason)", LogLevel.WARNING)
+        if (isActive && history.size < 2) {
+            history.addLast(now)
+            ensureSessionOpened(tabId, loadInitialUrl = true)
+            _state.update { it.copy(statusNotice = "Halaman dipulihkan otomatis") }
+        } else {
+            bumpSessionVersion()
+            if (isActive) {
+                _state.update {
+                    it.copy(statusNotice = "Tab terhenti. Ketuk Muat Ulang untuk membuka kembali.")
+                }
+            }
+        }
     }
 
     fun refreshDomShieldStatus() {
@@ -878,10 +1013,23 @@ class BrowserTabManager @Inject constructor(
                     )
                 }
             }
+
+            override fun onCrash(session: GeckoSession) {
+                handleSessionTerminated(tabId, session, "CRASH")
+            }
+
+            override fun onKill(session: GeckoSession) {
+                handleSessionTerminated(tabId, session, "KILL")
+            }
+
+            override fun onCloseRequest(session: GeckoSession) {
+                closeTab(tabId)
+            }
         }
 
         session.mediaSessionDelegate = object : MediaSession.Delegate {
             override fun onActivated(session: GeckoSession, mediaSession: MediaSession) {
+                pendingClearMediaJob?.cancel()
                 val tabChanged = activeMediaTabId != tabId
                 activeMediaSession = mediaSession
                 activeMediaTabId = tabId
@@ -902,7 +1050,7 @@ class BrowserTabManager @Inject constructor(
 
             override fun onDeactivated(session: GeckoSession, mediaSession: MediaSession) {
                 if (activeMediaSession == mediaSession) {
-                    clearActiveMediaPlayback()
+                    scheduleDeferredMediaClear(mediaSession)
                 }
             }
 
@@ -911,11 +1059,22 @@ class BrowserTabManager @Inject constructor(
                 mediaSession: MediaSession,
                 meta: MediaSession.Metadata,
             ) {
+                pendingClearMediaJob?.cancel()
                 activeMediaSession = mediaSession
                 activeMediaTabId = tabId
-                if (!meta.title.isNullOrBlank()) activeMediaTitle = meta.title!!
-                if (!meta.artist.isNullOrBlank()) activeMediaArtist = meta.artist!!
-                else if (!meta.album.isNullOrBlank()) activeMediaArtist = meta.album!!
+                val tab = _state.value.tabs.firstOrNull { it.id == tabId }
+                if (!meta.title.isNullOrBlank()) {
+                    activeMediaTitle = meta.title!!
+                } else if (activeMediaTitle.isBlank()) {
+                    activeMediaTitle = tab?.title.orEmpty()
+                }
+                if (!meta.artist.isNullOrBlank()) {
+                    activeMediaArtist = meta.artist!!
+                } else if (!meta.album.isNullOrBlank()) {
+                    activeMediaArtist = meta.album!!
+                } else if (activeMediaArtist.isBlank()) {
+                    activeMediaArtist = tab?.url?.let(::hostOf).orEmpty()
+                }
                 syncMediaPlaybackState(isPlaying = _state.value.isMediaPlaying)
             }
 
@@ -942,8 +1101,12 @@ class BrowserTabManager @Inject constructor(
             }
 
             override fun onPlay(session: GeckoSession, mediaSession: MediaSession) {
+                pendingClearMediaJob?.cancel()
                 activeMediaSession = mediaSession
                 activeMediaTabId = tabId
+                val tab = _state.value.tabs.firstOrNull { it.id == tabId }
+                if (activeMediaTitle.isBlank()) activeMediaTitle = tab?.title.orEmpty()
+                if (activeMediaArtist.isBlank()) activeMediaArtist = tab?.url?.let(::hostOf).orEmpty()
                 session.setActive(true)
                 syncMediaPlaybackState(isPlaying = true)
             }
@@ -956,7 +1119,7 @@ class BrowserTabManager @Inject constructor(
 
             override fun onStop(session: GeckoSession, mediaSession: MediaSession) {
                 if (activeMediaSession == mediaSession) {
-                    clearActiveMediaPlayback()
+                    scheduleDeferredMediaClear(mediaSession)
                 }
             }
         }

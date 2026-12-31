@@ -166,6 +166,12 @@ class BrowserMediaPlaybackService : Service() {
         super.onDestroy()
     }
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        BrowserMediaBridge.onStop?.invoke()
+        stopAndDismiss()
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     private fun stopAndDismiss() {

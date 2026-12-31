@@ -46,6 +46,9 @@ class GeckoRuntimeHolder @Inject constructor(
     @Volatile
     private var lastShieldExceptions: Set<String> = emptySet()
 
+    @Volatile
+    var onRuntimeShutdown: (() -> Unit)? = null
+
     fun getAppliedDohConfig(): DohConfig? = appliedDohConfig
 
     fun isDomShieldInstalled(): Boolean = domShieldInstalled
@@ -91,11 +94,30 @@ class GeckoRuntimeHolder @Inject constructor(
 
                 appliedDohConfig = dohConfig
                 GeckoRuntime.create(context, builder.build()).also { created ->
+                    created.delegate = object : GeckoRuntime.Delegate {
+                        override fun onShutdown() {
+                            handleRuntimeShutdown()
+                        }
+                    }
                     runtime = created
                     installDomShieldExtension(created)
                 }
             }
         }
+    }
+
+    fun resetAfterFailure() {
+        handleRuntimeShutdown()
+    }
+
+    private fun handleRuntimeShutdown() {
+        synchronized(this) {
+            runtime = null
+            appliedDohConfig = null
+            shieldPort = null
+            domShieldInstalled = false
+        }
+        onRuntimeShutdown?.invoke()
     }
 
     fun pushShieldConfig(enabled: Boolean, exceptions: Set<String>) {
