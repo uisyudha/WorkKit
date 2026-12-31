@@ -123,6 +123,10 @@ fun PluginManagerScreen(
     var sourceDraft by remember(customManifestUrl) { mutableStateOf(customManifestUrl) }
     var sourceError by remember { mutableStateOf<String?>(null) }
 
+    var pendingCoreDownload by remember { mutableStateOf<CoreAppReleaseInfo?>(null) }
+    var pendingPluginDownload by remember { mutableStateOf<RemotePluginEntry?>(null) }
+    var showInstallPermissionDialog by remember { mutableStateOf(false) }
+
     val refreshInstalledStates: () -> Unit = {
         pluginItems = repository.buildItemStates(remoteEntries)
     }
@@ -152,29 +156,7 @@ fun PluginManagerScreen(
         }
     }
 
-    LaunchedEffect(activeManifestUrl) {
-        if (activeManifestUrl.isNotBlank()) {
-            loadManifest(activeManifestUrl)
-        } else {
-            refreshInstalledStates()
-        }
-    }
-
-    // Re-check PackageManager immediately after user returns from Android APK installer
-    DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                refreshInstalledStates()
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
-            downloadJob?.cancel()
-        }
-    }
-
-    val startCoreUpdateDownload: (CoreAppReleaseInfo) -> Unit = { release ->
+    val beginCoreUpdateDownload: (CoreAppReleaseInfo) -> Unit = { release ->
         if (downloadingId == null) {
             downloadPct = 0
             downloadNote = "Menghubungi GitHub Releases..."
@@ -200,7 +182,7 @@ fun PluginManagerScreen(
         }
     }
 
-    val startPluginDownload: (RemotePluginEntry) -> Unit = { entry ->
+    val beginPluginDownload: (RemotePluginEntry) -> Unit = { entry ->
         if (downloadingId == null) {
             downloadPct = 0
             downloadNote = "Menghubungi GitHub Releases..."
@@ -223,6 +205,69 @@ fun PluginManagerScreen(
                     Toast.makeText(context, err.message ?: "Gagal mengunduh plugin", Toast.LENGTH_LONG).show()
                 }
             }
+        }
+    }
+
+    val startCoreUpdateDownload: (CoreAppReleaseInfo) -> Unit = { release ->
+        if (!repository.canInstallPackages()) {
+            pendingCoreDownload = release
+            pendingPluginDownload = null
+            showInstallPermissionDialog = true
+        } else {
+            beginCoreUpdateDownload(release)
+        }
+    }
+
+    val startPluginDownload: (RemotePluginEntry) -> Unit = { entry ->
+        if (!repository.canInstallPackages()) {
+            pendingPluginDownload = entry
+            pendingCoreDownload = null
+            showInstallPermissionDialog = true
+        } else {
+            beginPluginDownload(entry)
+        }
+    }
+
+    LaunchedEffect(activeManifestUrl) {
+        scope.launch {
+            repository.cleanupInstalledOrStaleApks(activeDownloadId = downloadingId)
+        }
+        if (activeManifestUrl.isNotBlank()) {
+            loadManifest(activeManifestUrl)
+        } else {
+            refreshInstalledStates()
+        }
+    }
+
+    // Re-check PackageManager, clean installed APK installers, and auto-start pending download after granting permission
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                refreshInstalledStates()
+                scope.launch {
+                    repository.cleanupInstalledOrStaleApks(activeDownloadId = downloadingId)
+                }
+                if (repository.canInstallPackages() && downloadingId == null) {
+                    val coreTarget = pendingCoreDownload
+                    val pluginTarget = pendingPluginDownload
+                    if (coreTarget != null) {
+                        pendingCoreDownload = null
+                        pendingPluginDownload = null
+                        showInstallPermissionDialog = false
+                        beginCoreUpdateDownload(coreTarget)
+                    } else if (pluginTarget != null) {
+                        pendingPluginDownload = null
+                        pendingCoreDownload = null
+                        showInstallPermissionDialog = false
+                        beginPluginDownload(pluginTarget)
+                    }
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            downloadJob?.cancel()
         }
     }
 
@@ -596,6 +641,45 @@ fun PluginManagerScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showSourceDialog = false }) { Text("Batal") }
+            },
+        )
+    }
+
+    if (showInstallPermissionDialog) {
+        AlertDialog(
+            onDismissRequest = {
+                showInstallPermissionDialog = false
+                pendingCoreDownload = null
+                pendingPluginDownload = null
+            },
+            title = { Text("Izin Pasang Aplikasi") },
+            text = {
+                Text(
+                    text = "Aktifkan izin \"Izinkan dari sumber ini\" terlebih dahulu agar setelah unduhan selesai, pembaruan bisa langsung dipasang tanpa perlu mengunduh ulang. File installer juga otomatis dihapus setelah terpasang.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showInstallPermissionDialog = false
+                        repository.openInstallUnknownAppsSettings()
+                    },
+                ) {
+                    Text("Buka Pengaturan")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showInstallPermissionDialog = false
+                        pendingCoreDownload = null
+                        pendingPluginDownload = null
+                    },
+                ) {
+                    Text("Batal")
+                }
             },
         )
     }

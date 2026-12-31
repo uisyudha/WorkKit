@@ -840,7 +840,7 @@ fun SmartBrowserScreen(
         }
         }
 
-        // Full-Screen GeckoView Viewport (TextureView avoids SurfaceView black frames after long minimize)
+        // Full-Screen GeckoView Viewport (SurfaceView for low-latency hardware-composited smooth scrolling)
         if (activeSession != null && activeSession.isOpen) {
             val coverColor = if (isDarkTheme || isPrivateActive) 0xFF18181B.toInt() else 0xFFFFFFFF.toInt()
             AndroidView(
@@ -849,7 +849,7 @@ fun SmartBrowserScreen(
                     .weight(1f),
                 factory = { ctx ->
                     GeckoView(ctx).apply {
-                        setViewBackend(GeckoView.BACKEND_TEXTURE_VIEW)
+                        setViewBackend(GeckoView.BACKEND_SURFACE_VIEW)
                         coverUntilFirstPaint(coverColor)
                         setSession(activeSession)
                     }

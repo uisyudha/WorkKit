@@ -192,8 +192,11 @@ class AdBlockEngine @Inject constructor(
         if (SUSPICIOUS_PATH_KEYWORDS.any { lower.contains(it) }) {
             return if (isRedirect) NavigationDecision.BLOCK_REDIRECT else NavigationDecision.BLOCK_AD
         }
-        if (isRedirect && !hasUserGesture && currentHost != null && targetHost != currentHost) {
-            if (isSuspiciousCrossOriginRedirect(targetHost)) {
+        if (currentHost != null && !isSameSite(currentHost, targetHost)) {
+            if (isAffiliateRedirectHost(targetHost)) {
+                return NavigationDecision.BLOCK_REDIRECT
+            }
+            if (isRedirect && !hasUserGesture && isSuspiciousCrossOriginRedirect(targetHost)) {
                 return NavigationDecision.BLOCK_REDIRECT
             }
         }
@@ -217,8 +220,37 @@ class AdBlockEngine @Inject constructor(
         }
         if (isDomainBlocked(targetHost)) return true
         if (SUSPICIOUS_PATH_KEYWORDS.any { lower.contains(it) }) return true
-        if (openerHost != null && targetHost != openerHost && isSuspiciousCrossOriginRedirect(targetHost)) {
-            return true
+        if (openerHost != null && !isSameSite(openerHost, targetHost)) {
+            if (isSuspiciousCrossOriginRedirect(targetHost) || isPopupCommerceOrAffiliateHost(targetHost)) {
+                return true
+            }
+        }
+        return false
+    }
+
+    /**
+     * Checks whether a redirect inside an already-opened popup tab is actually an ad/affiliate/app
+     * hijack targeting a different origin than the opener page.
+     */
+    fun shouldCloseHijackedPopup(
+        targetUrl: String,
+        openerUrl: String?,
+        adShieldEnabled: Boolean,
+        exceptions: Set<String> = emptySet(),
+    ): Boolean {
+        val lower = targetUrl.trim().lowercase()
+        if (BLOCKED_INTENT_SCHEMES.any { lower.startsWith(it) }) return true
+        if (!adShieldEnabled) return false
+        val targetHost = extractHost(lower) ?: return false
+        val openerHost = openerUrl?.let { extractHost(it.lowercase()) }
+        if (exceptions.isNotEmpty() && (isHostMatch(openerHost, exceptions) || isHostMatch(targetHost, exceptions))) {
+            return false
+        }
+        if (isDomainBlocked(targetHost)) return true
+        if (openerHost != null && !isSameSite(openerHost, targetHost)) {
+            if (isSuspiciousCrossOriginRedirect(targetHost) || isPopupCommerceOrAffiliateHost(targetHost)) {
+                return true
+            }
         }
         return false
     }
@@ -226,6 +258,12 @@ class AdBlockEngine @Inject constructor(
     private fun isDomainBlocked(host: String): Boolean {
         val blocked = snapshot.blockedDomains
         return isHostMatch(host, blocked)
+    }
+
+    private fun isSameSite(hostA: String, hostB: String): Boolean {
+        val a = hostA.lowercase().removePrefix("www.")
+        val b = hostB.lowercase().removePrefix("www.")
+        return a == b || a.endsWith(".$b") || b.endsWith(".$a")
     }
 
     private fun isHostMatch(host: String?, set: Set<String>): Boolean {
@@ -241,6 +279,14 @@ class AdBlockEngine @Inject constructor(
 
     private fun isSuspiciousCrossOriginRedirect(host: String): Boolean {
         return SUSPICIOUS_HOST_KEYWORDS.any { host.contains(it) }
+    }
+
+    private fun isAffiliateRedirectHost(host: String): Boolean {
+        return isHostMatch(host, AFFILIATE_REDIRECT_DOMAINS)
+    }
+
+    private fun isPopupCommerceOrAffiliateHost(host: String): Boolean {
+        return isHostMatch(host, POPUP_COMMERCE_AND_AFFILIATE_DOMAINS)
     }
 
     internal fun parseStoredDomains(raw: String): Set<String> {
@@ -315,19 +361,39 @@ class AdBlockEngine @Inject constructor(
         }
 
         private val BLOCKED_INTENT_SCHEMES = listOf(
-            "intent:", "market:", "shopee:", "tokopedia:", "lazada:", "blibli:",
-            "bukalapak:", "gojek:", "grab:", "dana:", "ovo:", "whatsapp:", "tg:",
-            "fb:", "instagram:", "tiktok:", "snssdk",
+            "intent:", "android-app:", "market:", "itms-apps:", "appmarket:",
+            "shopee:", "shopeeid:", "shopeesg:", "shopeemy:", "shopeeph:",
+            "shopeeth:", "shopeetw:", "shopeevn:", "tokopedia:", "tkpd:",
+            "lazada:", "lazadaid:", "blibli:", "bukalapak:", "gojek:", "grab:",
+            "dana:", "ovo:", "whatsapp:", "tg:", "fb:", "instagram:", "tiktok:",
+            "snssdk", "bigo:", "kwai:", "alipays:",
         )
 
         private val SUSPICIOUS_PATH_KEYWORDS = listOf(
-            "/popunder", "/adserver", "vast.xml", "/clickunder",
+            "/popunder", "/adserver", "vast.xml", "/clickunder", "/afu.php", "/pop.php",
         )
 
         private val SUSPICIOUS_HOST_KEYWORDS = listOf(
             "popads", "popcash", "propellerads", "adsterra", "exoclick",
             "juicyads", "trafficjunky", "onclickalgo", "betteradsystem", "doubleclick",
+            "adcash", "hilltopads", "clickadu", "monetag", "yllix", "realsrv",
+            "magsrv", "tsyndicate", "popmyads", "adspyglass", "plugrush",
+            "bidvertiser", "zeroredirect", "onclkds", "dwin1", "prf.hn", "go2cloud",
         )
+
+        private val AFFILIATE_REDIRECT_DOMAINS: Set<String> = setOf(
+            "shope.ee", "shp.ee", "s.shopee.co.id", "tokopedia.link",
+            "s.lazada.co.id", "c.lazada.co.id", "invol.co", "involve.asia",
+            "accesstrade.co.id", "accesstrade.net",
+        )
+
+        private val POPUP_COMMERCE_AND_AFFILIATE_DOMAINS: Set<String> =
+            AFFILIATE_REDIRECT_DOMAINS + setOf(
+                "shopee.co.id", "shopee.com", "shopeemobile.com", "shopee.sg",
+                "shopee.com.my", "shopee.ph", "shopee.co.th", "shopee.vn",
+                "tokopedia.com", "lazada.co.id", "lazada.com", "blibli.com",
+                "bukalapak.com",
+            )
 
         private val VALID_DOMAIN_REGEX =
             Regex("""^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$""")

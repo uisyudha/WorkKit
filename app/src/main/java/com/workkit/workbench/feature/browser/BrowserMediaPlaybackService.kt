@@ -29,6 +29,8 @@ data class ActiveMediaNotificationState(
     val positionMs: Long = 0L,
     val playbackRate: Float = 1f,
     val canSeek: Boolean = true,
+    val canNext: Boolean = true,
+    val canPrevious: Boolean = true,
 )
 
 /**
@@ -201,9 +203,13 @@ class BrowserMediaPlaybackService : Service() {
         var actions = PlaybackState.ACTION_PLAY or
             PlaybackState.ACTION_PAUSE or
             PlaybackState.ACTION_PLAY_PAUSE or
-            PlaybackState.ACTION_SKIP_TO_NEXT or
-            PlaybackState.ACTION_SKIP_TO_PREVIOUS or
             PlaybackState.ACTION_STOP
+        if (state.canNext) {
+            actions = actions or PlaybackState.ACTION_SKIP_TO_NEXT
+        }
+        if (state.canPrevious) {
+            actions = actions or PlaybackState.ACTION_SKIP_TO_PREVIOUS
+        }
         if (state.canSeek && state.durationMs > 0L) {
             actions = actions or PlaybackState.ACTION_SEEK_TO
         }
@@ -236,9 +242,48 @@ class BrowserMediaPlaybackService : Service() {
         }
         val playPauseLabel = if (state.isPlaying) "Jeda" else "Putar"
 
+        val actionsList = ArrayList<Notification.Action>(4)
+        val compactIndices = ArrayList<Int>(3)
+
+        if (state.canPrevious) {
+            compactIndices.add(actionsList.size)
+            actionsList.add(
+                Notification.Action.Builder(
+                    android.R.drawable.ic_media_previous,
+                    "Sebelumnya",
+                    prevIntent,
+                ).build(),
+            )
+        }
+        compactIndices.add(actionsList.size)
+        actionsList.add(
+            Notification.Action.Builder(
+                playPauseIcon,
+                playPauseLabel,
+                toggleIntent,
+            ).build(),
+        )
+        if (state.canNext) {
+            compactIndices.add(actionsList.size)
+            actionsList.add(
+                Notification.Action.Builder(
+                    android.R.drawable.ic_media_next,
+                    "Berikutnya",
+                    nextIntent,
+                ).build(),
+            )
+        }
+        actionsList.add(
+            Notification.Action.Builder(
+                android.R.drawable.ic_menu_close_clear_cancel,
+                "Tutup",
+                stopIntent,
+            ).build(),
+        )
+
         val mediaStyle = Notification.MediaStyle()
             .setMediaSession(mediaSession?.sessionToken)
-            .setShowActionsInCompactView(0, 1, 2)
+            .setShowActionsInCompactView(*compactIndices.toIntArray())
 
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             Notification.Builder(this, CHANNEL_ID)
@@ -247,7 +292,7 @@ class BrowserMediaPlaybackService : Service() {
             Notification.Builder(this)
         }
 
-        return builder
+        builder
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(state.title.ifBlank { "Smart Browser" })
             .setContentText(state.artist.ifBlank { "WorkBench" })
@@ -257,36 +302,9 @@ class BrowserMediaPlaybackService : Service() {
             .setOnlyAlertOnce(true)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setCategory(Notification.CATEGORY_TRANSPORT)
-            .addAction(
-                Notification.Action.Builder(
-                    android.R.drawable.ic_media_previous,
-                    "Sebelumnya",
-                    prevIntent,
-                ).build(),
-            )
-            .addAction(
-                Notification.Action.Builder(
-                    playPauseIcon,
-                    playPauseLabel,
-                    toggleIntent,
-                ).build(),
-            )
-            .addAction(
-                Notification.Action.Builder(
-                    android.R.drawable.ic_media_next,
-                    "Berikutnya",
-                    nextIntent,
-                ).build(),
-            )
-            .addAction(
-                Notification.Action.Builder(
-                    android.R.drawable.ic_menu_close_clear_cancel,
-                    "Tutup",
-                    stopIntent,
-                ).build(),
-            )
             .setStyle(mediaStyle)
-            .build()
+        actionsList.forEach { builder.addAction(it) }
+        return builder.build()
     }
 
     private fun createContentIntent(): PendingIntent {

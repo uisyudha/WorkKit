@@ -160,4 +160,29 @@ class AdBlockDecisionTest {
             engine.evaluateNavigation("https://doubleclick.net/ad", "https://example.com", true, false, false),
         )
     }
+
+    @Test
+    fun shouldBlockPopupAndRedirects_blocksShopeeAffiliateHijacksButAllowsDirectVisit() {
+        val engine = createEngine()
+
+        assertTrue(engine.shouldBlockPopup("https://s.shopee.co.id/abc123", "https://streaming.example", true))
+        assertTrue(engine.shouldBlockPopup("https://shopee.co.id/promo", "https://streaming.example", true))
+        assertTrue(engine.shouldBlockPopup("https://shope.ee/xyz", "https://streaming.example", true))
+        assertTrue(engine.shouldCloseHijackedPopup("intent://home#Intent;scheme=shopeeid;package=com.shopee.id;end", "https://streaming.example", true))
+        assertTrue(engine.shouldCloseHijackedPopup("https://shopee.co.id/product", "https://streaming.example", true))
+        assertEquals(
+            NavigationDecision.BLOCK_REDIRECT,
+            engine.evaluateNavigation("https://s.shopee.co.id/abc123", "https://streaming.example", true, false, true),
+        )
+        assertEquals(
+            NavigationDecision.BLOCK_EXTERNAL_INTENT,
+            engine.evaluateNavigation("shopeeid://home", "https://streaming.example", true, false, true),
+        )
+        // Direct navigation / same-site browsing remains allowed
+        assertEquals(
+            NavigationDecision.ALLOW,
+            engine.evaluateNavigation("https://shopee.co.id/", null, true, false, true),
+        )
+        assertFalse(engine.shouldBlockPopup("https://shopee.co.id/cart", "https://shopee.co.id/product", true))
+    }
 }

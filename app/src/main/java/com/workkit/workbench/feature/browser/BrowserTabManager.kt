@@ -112,6 +112,7 @@ class BrowserTabManager @Inject constructor(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val sessions = LinkedHashMap<String, GeckoSession>()
+    private val popupOpenerUrls = HashMap<String, String>()
     private val autoRecoverTimestamps = HashMap<String, ArrayDeque<Long>>()
     private var persistJob: Job? = null
     private var pendingClearMediaJob: Job? = null
@@ -136,6 +137,21 @@ class BrowserTabManager @Inject constructor(
 
     @Volatile
     private var activeMediaRate: Float = 1f
+
+    @Volatile
+    private var activeMediaFeatures: Long = 0L
+
+    @Volatile
+    private var lastSyncedDurationMs: Long = -1L
+
+    @Volatile
+    private var lastSyncedPositionMs: Long = -1L
+
+    @Volatile
+    private var lastSyncedRate: Float = 1f
+
+    @Volatile
+    private var lastPositionSyncAtMs: Long = 0L
 
     @Volatile
     private var adShieldEnabled: Boolean = true
@@ -413,7 +429,11 @@ class BrowserTabManager @Inject constructor(
         return tabId
     }
 
-    private fun createPopupSessionUnopened(url: String, isPrivate: Boolean): GeckoSession {
+    private fun createPopupSessionUnopened(
+        url: String,
+        isPrivate: Boolean,
+        openerUrl: String? = null,
+    ): GeckoSession {
         val tabId = "tab_${UUID.randomUUID().toString().take(8)}"
         val settings = GeckoSessionSettings.Builder()
             .usePrivateMode(isPrivate)
@@ -421,6 +441,9 @@ class BrowserTabManager @Inject constructor(
             .userAgentMode(GeckoSessionSettings.USER_AGENT_MODE_MOBILE)
             .build()
         val session = GeckoSession(settings)
+        if (!openerUrl.isNullOrBlank()) {
+            popupOpenerUrls[tabId] = openerUrl
+        }
         attachDelegates(tabId, session, isPrivate)
         sessions[tabId] = session
         val initial = BrowserTabUiState(
@@ -452,6 +475,7 @@ class BrowserTabManager @Inject constructor(
 
     fun closeTab(tabId: String) {
         val closedTab = _state.value.tabs.firstOrNull { it.id == tabId }
+        popupOpenerUrls.remove(tabId)
         val session = sessions.remove(tabId)
         if (activeMediaTabId == tabId) {
             clearActiveMediaPlayback()
@@ -799,6 +823,16 @@ class BrowserTabManager @Inject constructor(
             }
             snap.copy(isMediaPlaying = isPlaying, miniPlayer = updatedMini)
         }
+        val features = activeMediaFeatures
+        val canSeek = activeMediaDurationMs > 0L && (
+            features == 0L || (features and MediaSession.Feature.SEEK_TO) != 0L
+        )
+        val canNext = features == 0L || (features and MediaSession.Feature.NEXT_TRACK) != 0L
+        val canPrevious = features == 0L || (features and MediaSession.Feature.PREVIOUS_TRACK) != 0L
+        lastSyncedDurationMs = activeMediaDurationMs
+        lastSyncedPositionMs = activeMediaPositionMs
+        lastSyncedRate = activeMediaRate
+        lastPositionSyncAtMs = System.currentTimeMillis()
         BrowserMediaPlaybackService.syncState(
             context,
             ActiveMediaNotificationState(
@@ -808,7 +842,9 @@ class BrowserTabManager @Inject constructor(
                 durationMs = activeMediaDurationMs,
                 positionMs = activeMediaPositionMs,
                 playbackRate = activeMediaRate,
-                canSeek = activeMediaDurationMs > 0L,
+                canSeek = canSeek,
+                canNext = canNext,
+                canPrevious = canPrevious,
             ),
         )
     }
@@ -822,6 +858,12 @@ class BrowserTabManager @Inject constructor(
         activeMediaArtist = ""
         activeMediaDurationMs = -1L
         activeMediaPositionMs = 0L
+        activeMediaRate = 1f
+        activeMediaFeatures = 0L
+        lastSyncedDurationMs = -1L
+        lastSyncedPositionMs = -1L
+        lastSyncedRate = 1f
+        lastPositionSyncAtMs = 0L
         _state.update { snap ->
             val updatedMini = if (snap.miniPlayer.isVisible) {
                 snap.miniPlayer.copy(isPlaying = false)
@@ -923,11 +965,25 @@ class BrowserTabManager @Inject constructor(
             ): GeckoResult<AllowOrDeny>? {
                 val uri = request.uri
                 val pageUrl = _state.value.tabs.firstOrNull { it.id == tabId }?.url
+                val popupOpener = popupOpenerUrls[tabId]
                 sniffMediaUrl(tabId, uri, pageUrl ?: uri)
+
+                if (popupOpener != null &&
+                    adBlockEngine.shouldCloseHijackedPopup(uri, popupOpener, adShieldEnabled, adBlockExceptions)
+                ) {
+                    updateTab(tabId) { it.copy(blockedRedirects = it.blockedRedirects + 1) }
+                    scope.launch {
+                        preferencesDataStore.incrementBlockedRedirects()
+                        appLogger.log("Smart Browser", "POPUP_HIJACK_CLOSED", "Tab popup iklan ditutup: ${hostOf(uri)}")
+                    }
+                    _state.update { it.copy(statusNotice = "Tab iklan/intent otomatis ditutup") }
+                    scope.launch { closeTab(tabId) }
+                    return GeckoResult.fromValue(AllowOrDeny.DENY)
+                }
 
                 val decision = adBlockEngine.evaluateNavigation(
                     targetUrl = uri,
-                    currentPageUrl = pageUrl,
+                    currentPageUrl = pageUrl ?: popupOpener,
                     adShieldEnabled = adShieldEnabled,
                     isRedirect = request.isRedirect,
                     hasUserGesture = request.hasUserGesture,
@@ -969,7 +1025,7 @@ class BrowserTabManager @Inject constructor(
                     _state.update { it.copy(statusNotice = "Popup mencurigakan diblokir") }
                     return null
                 }
-                val newSession = createPopupSessionUnopened(uri, isPrivate)
+                val newSession = createPopupSessionUnopened(uri, isPrivate, openerUrl)
                 return GeckoResult.fromValue(newSession)
             }
         }
@@ -1044,6 +1100,9 @@ class BrowserTabManager @Inject constructor(
                     activeMediaArtist = ""
                     activeMediaDurationMs = -1L
                     activeMediaPositionMs = 0L
+                    activeMediaFeatures = 0L
+                    lastSyncedDurationMs = -1L
+                    lastSyncedPositionMs = -1L
                 }
                 val tab = _state.value.tabs.firstOrNull { it.id == tabId }
                 if (activeMediaTitle.isBlank()) {
@@ -1084,25 +1143,51 @@ class BrowserTabManager @Inject constructor(
                 syncMediaPlaybackState(isPlaying = _state.value.isMediaPlaying)
             }
 
+            override fun onFeatures(
+                session: GeckoSession,
+                mediaSession: MediaSession,
+                features: Long,
+            ) {
+                if (activeMediaSession == mediaSession) {
+                    val changed = activeMediaFeatures != features
+                    activeMediaFeatures = features
+                    if (changed && _state.value.isMediaPlaying) {
+                        syncMediaPlaybackState(isPlaying = true)
+                    }
+                }
+            }
+
             override fun onPositionState(
                 session: GeckoSession,
                 mediaSession: MediaSession,
                 state: MediaSession.PositionState,
             ) {
-                activeMediaDurationMs = if (state.duration.isFinite() && state.duration > 0.0) {
+                val newDurationMs = if (state.duration.isFinite() && state.duration > 0.0) {
                     (state.duration * 1000.0).toLong()
                 } else {
                     -1L
                 }
-                activeMediaPositionMs = if (state.position.isFinite() && state.position >= 0.0) {
+                val newPositionMs = if (state.position.isFinite() && state.position >= 0.0) {
                     (state.position * 1000.0).toLong()
                 } else {
                     0L
                 }
-                activeMediaRate = if (state.playbackRate.isFinite() && state.playbackRate > 0.0) {
+                val newRate = if (state.playbackRate.isFinite() && state.playbackRate > 0.0) {
                     state.playbackRate.toFloat()
                 } else {
                     1f
+                }
+                activeMediaDurationMs = newDurationMs
+                activeMediaPositionMs = newPositionMs
+                activeMediaRate = newRate
+                if (activeMediaSession == mediaSession) {
+                    val now = System.currentTimeMillis()
+                    val durationChanged = newDurationMs != lastSyncedDurationMs
+                    val rateChanged = kotlin.math.abs(newRate - lastSyncedRate) > 0.01f
+                    val posJumped = kotlin.math.abs(newPositionMs - lastSyncedPositionMs) >= 1_500L
+                    if (durationChanged || rateChanged || (posJumped && now - lastPositionSyncAtMs >= 1_000L)) {
+                        syncMediaPlaybackState(isPlaying = _state.value.isMediaPlaying)
+                    }
                 }
             }
 

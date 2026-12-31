@@ -253,6 +253,16 @@ class PluginManagerRepository @Inject constructor(
                     tmpFile.copyTo(outFile, overwrite = true)
                     tmpFile.delete()
                 }
+                // Remove older cached installers for this same module/app id
+                apkDir.listFiles()?.forEach { candidate ->
+                    if (candidate.isFile &&
+                        candidate.name != outFile.name &&
+                        candidate.name.startsWith("${safeId}-") &&
+                        candidate.name.endsWith(".apk")
+                    ) {
+                        runCatching { candidate.delete() }
+                    }
+                }
             }
 
             onProgress(100, outFile.length(), outFile.length())
@@ -315,6 +325,10 @@ class PluginManagerRepository @Inject constructor(
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         context.startActivity(installIntent)
+    }
+
+    suspend fun cleanupInstalledOrStaleApks(activeDownloadId: String? = null) = withContext(Dispatchers.IO) {
+        cleanupInstalledOrStaleApks(context, activeDownloadId)
     }
 
     fun openVideoGrab(
@@ -450,5 +464,85 @@ class PluginManagerRepository @Inject constructor(
             val md = MessageDigest.getInstance("SHA-256")
             md.digest(sigBytes).joinToString("") { "%02x".format(it) }
         }.getOrNull()
+    }
+
+    companion object {
+        private const val APK_CACHE_DIR = "plugin_apks"
+        private const val CORE_APK_ID = "workbench-core"
+        private const val STALE_APK_MAX_AGE_MS = 24L * 60L * 60L * 1000L
+        private const val STALE_PART_MAX_AGE_MS = 10L * 60L * 1000L
+        private val APK_FILENAME_REGEX = Regex("""^(.+)-(\d+)\.apk$""")
+
+        private val PLUGIN_ID_TO_PACKAGE: Map<String, String> by lazy {
+            PluginManifestHelper.defaultFallbackEntries().associate { entry ->
+                PluginManifestHelper.isSafeId(entry.id) to entry.packageName
+            }
+        }
+
+        /**
+         * Safely removes cached APK installers once installed (or superseded/stale),
+         * freeing storage without breaking an in-flight PackageInstaller read.
+         */
+        fun cleanupInstalledOrStaleApks(context: Context, activeDownloadId: String? = null) {
+            val apkDir = File(context.cacheDir, APK_CACHE_DIR)
+            if (!apkDir.exists() || !apkDir.isDirectory) return
+            val now = System.currentTimeMillis()
+            val activeSafeId = activeDownloadId?.let { id ->
+                if (id == "__workbench_core__") CORE_APK_ID else PluginManifestHelper.isSafeId(id)
+            }
+            val pm = context.packageManager
+
+            apkDir.listFiles()?.forEach { file ->
+                if (!file.isFile) return@forEach
+                val name = file.name
+                val ageMs = now - file.lastModified()
+
+                if (name.endsWith(".apk.part")) {
+                    val isForActive = activeSafeId != null && name.startsWith("${activeSafeId}-")
+                    if (!isForActive && ageMs > STALE_PART_MAX_AGE_MS) {
+                        runCatching { file.delete() }
+                    }
+                    return@forEach
+                }
+
+                if (!name.endsWith(".apk")) return@forEach
+                val match = APK_FILENAME_REGEX.matchEntire(name)
+                if (match == null) {
+                    if (ageMs > STALE_APK_MAX_AGE_MS) runCatching { file.delete() }
+                    return@forEach
+                }
+
+                val safeId = match.groupValues[1]
+                val fileVersionCode = match.groupValues[2].toLongOrNull() ?: 0L
+                val shouldDelete = when {
+                    safeId == CORE_APK_ID && BuildConfig.VERSION_CODE.toLong() >= fileVersionCode -> true
+                    PLUGIN_ID_TO_PACKAGE[safeId]?.let { pkg ->
+                        val installedCode = installedVersionCode(pm, pkg)
+                        installedCode != null && installedCode >= fileVersionCode
+                    } == true -> true
+                    ageMs > STALE_APK_MAX_AGE_MS && safeId != activeSafeId -> true
+                    else -> false
+                }
+                if (shouldDelete) {
+                    runCatching { file.delete() }
+                }
+            }
+        }
+
+        @Suppress("DEPRECATION")
+        private fun installedVersionCode(pm: PackageManager, packageName: String): Long? {
+            return runCatching {
+                val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    pm.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0L))
+                } else {
+                    pm.getPackageInfo(packageName, 0)
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    info.longVersionCode
+                } else {
+                    info.versionCode.toLong()
+                }
+            }.getOrNull()
+        }
     }
 }
