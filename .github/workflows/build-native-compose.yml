@@ -17,12 +17,12 @@ permissions:
   contents: write
 
 concurrency:
-  group: build-native-compose-${{ github.ref }}
+  group: workbench-latest-release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   build-native-compose:
-    name: Build WorkBench Core, Video Grab, Health & Media Studio APKs
+    name: Build WorkBench Core & Companion Plugins (Video Grab, Health, Media, NetVNC)
     runs-on: ubuntu-latest
 
     steps:
@@ -96,6 +96,7 @@ jobs:
           compute_plugin_version "plugin-videograb" "PLUGIN_VIDEOGRAB"
           compute_plugin_version "plugin-health" "PLUGIN_HEALTH"
           compute_plugin_version "plugin-media" "PLUGIN_MEDIA"
+          compute_plugin_version "plugin-netvnc" "PLUGIN_NETVNC"
 
       - name: Restore cached debug keystore backup (if not yet committed)
         uses: actions/cache@v4
@@ -139,15 +140,15 @@ jobs:
             fi
           fi
 
-      - name: Run Unit Tests (Core, Video Grab, Health & Media Studio Plugins)
-        run: gradle :app:testDebugUnitTest :plugin-videograb:testDebugUnitTest :plugin-health:testDebugUnitTest :plugin-media:testDebugUnitTest --no-daemon
+      - name: Run Unit Tests (Core & Companion Plugins)
+        run: gradle :app:testDebugUnitTest :plugin-videograb:testDebugUnitTest :plugin-health:testDebugUnitTest :plugin-media:testDebugUnitTest :plugin-netvnc:testDebugUnitTest --no-daemon
 
       - name: Build Debug & Release APKs (Core & Companion Plugins)
         env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: gradle :app:assembleDebug :app:assembleRelease :plugin-videograb:assembleDebug :plugin-videograb:assembleRelease :plugin-health:assembleDebug :plugin-health:assembleRelease :plugin-media:assembleDebug :plugin-media:assembleRelease --no-daemon
+        run: gradle :app:assembleDebug :app:assembleRelease :plugin-videograb:assembleDebug :plugin-videograb:assembleRelease :plugin-health:assembleDebug :plugin-health:assembleRelease :plugin-media:assembleDebug :plugin-media:assembleRelease :plugin-netvnc:assembleDebug :plugin-netvnc:assembleRelease --no-daemon
 
       - name: Prepare APK outputs, verify signatures & generate plugins.json
         run: |
@@ -160,6 +161,8 @@ jobs:
           cp plugin-health/build/outputs/apk/release/plugin-health-release.apk releases/WorkBench-Health-release.apk
           cp plugin-media/build/outputs/apk/debug/plugin-media-debug.apk releases/WorkBench-Media-debug.apk
           cp plugin-media/build/outputs/apk/release/plugin-media-release.apk releases/WorkBench-Media-release.apk
+          cp plugin-netvnc/build/outputs/apk/debug/plugin-netvnc-debug.apk releases/WorkBench-NetVnc-debug.apk
+          cp plugin-netvnc/build/outputs/apk/release/plugin-netvnc-release.apk releases/WorkBench-NetVnc-release.apk
           rm -f android_ci_release.keystore
 
           DEBUG_BYTES=$(wc -c < releases/WorkBench-debug.apk | tr -d ' ')
@@ -172,12 +175,15 @@ jobs:
           HEALTH_REL_MB=$(( HEALTH_REL_BYTES / 1024 / 1024 ))
           MEDIA_REL_BYTES=$(wc -c < releases/WorkBench-Media-release.apk | tr -d ' ')
           MEDIA_REL_MB=$(( MEDIA_REL_BYTES / 1024 / 1024 ))
+          NETVNC_REL_BYTES=$(wc -c < releases/WorkBench-NetVnc-release.apk | tr -d ' ')
+          NETVNC_REL_MB=$(( NETVNC_REL_BYTES / 1024 / 1024 ))
 
           DEBUG_SHA256=$(keytool -printcert -jarfile releases/WorkBench-debug.apk | grep -m1 "SHA256:" | xargs || true)
           RELEASE_SHA256=$(keytool -printcert -jarfile releases/WorkBench-release.apk | grep -m1 "SHA256:" | xargs || true)
           VG_CERT_SHA256=$(keytool -printcert -jarfile releases/WorkBench-VideoGrab-release.apk | grep -m1 "SHA256:" | xargs || true)
           HEALTH_CERT_SHA256=$(keytool -printcert -jarfile releases/WorkBench-Health-release.apk | grep -m1 "SHA256:" | xargs || true)
           MEDIA_CERT_SHA256=$(keytool -printcert -jarfile releases/WorkBench-Media-release.apk | grep -m1 "SHA256:" | xargs || true)
+          NETVNC_CERT_SHA256=$(keytool -printcert -jarfile releases/WorkBench-NetVnc-release.apk | grep -m1 "SHA256:" | xargs || true)
 
           RELEASE_TAG="latest"
           if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
@@ -203,6 +209,7 @@ jobs:
           vg_sha, vg_size = file_info("releases/WorkBench-VideoGrab-release.apk")
           health_sha, health_size = file_info("releases/WorkBench-Health-release.apk")
           media_sha, media_size = file_info("releases/WorkBench-Media-release.apk")
+          netvnc_sha, netvnc_size = file_info("releases/WorkBench-NetVnc-release.apk")
 
           manifest = {
               "schemaVersion": 2,
@@ -254,6 +261,19 @@ jobs:
                       "sha256": media_sha,
                       "minCoreVersionCode": 1,
                       "releaseNotes": f"Build otomatis plugin Media Studio dari {repo} ({tag}) — arm64-v8a."
+                  },
+                  {
+                      "id": "netvnc",
+                      "name": "Network VNC Manager",
+                      "packageName": "com.workkit.workbench.plugin.netvnc",
+                      "description": "Pemindai jaringan lokal, pelacakan IP DHCP (MAC-based), manajemen perangkat Room, dan remote desktop VNC.",
+                      "versionName": os.environ.get("PLUGIN_NETVNC_VERSION_NAME", "1.0.0"),
+                      "versionCode": int(os.environ.get("PLUGIN_NETVNC_VERSION_CODE", "20000001")),
+                      "downloadUrl": f"{base_dl}/WorkBench-NetVnc-release.apk",
+                      "sizeBytes": netvnc_size,
+                      "sha256": netvnc_sha,
+                      "minCoreVersionCode": 1,
+                      "releaseNotes": f"Build otomatis plugin Network VNC Manager dari {repo} ({tag}) — arm64-v8a."
                   }
               ]
           }
@@ -268,16 +288,19 @@ jobs:
           echo "PLUGIN_VG_MB=$VG_REL_MB" >> "$GITHUB_ENV"
           echo "PLUGIN_HEALTH_MB=$HEALTH_REL_MB" >> "$GITHUB_ENV"
           echo "PLUGIN_MEDIA_MB=$MEDIA_REL_MB" >> "$GITHUB_ENV"
+          echo "PLUGIN_NETVNC_MB=$NETVNC_REL_MB" >> "$GITHUB_ENV"
           echo "DEBUG_CERT_SHA256=$DEBUG_SHA256" >> "$GITHUB_ENV"
           echo "RELEASE_CERT_SHA256=$RELEASE_SHA256" >> "$GITHUB_ENV"
           echo "VG_CERT_SHA256=$VG_CERT_SHA256" >> "$GITHUB_ENV"
           echo "HEALTH_CERT_SHA256=$HEALTH_CERT_SHA256" >> "$GITHUB_ENV"
           echo "MEDIA_CERT_SHA256=$MEDIA_CERT_SHA256" >> "$GITHUB_ENV"
+          echo "NETVNC_CERT_SHA256=$NETVNC_CERT_SHA256" >> "$GITHUB_ENV"
 
           echo "Core Release APK: ${RELEASE_MB} MB ($RELEASE_SHA256)"
           echo "Video Grab Release APK: ${VG_REL_MB} MB ($VG_CERT_SHA256)"
           echo "Health Release APK: ${HEALTH_REL_MB} MB ($HEALTH_CERT_SHA256)"
           echo "Media Studio Release APK: ${MEDIA_REL_MB} MB ($MEDIA_CERT_SHA256)"
+          echo "Network VNC Release APK: ${NETVNC_REL_MB} MB ($NETVNC_CERT_SHA256)"
 
       - name: Write APK build summary
         run: |
@@ -294,6 +317,7 @@ jobs:
             echo "- **Video Grab Plugin Release**: \`${{ env.PLUGIN_VG_MB }} MB\` (\`${{ env.VG_CERT_SHA256 }}\`)"
             echo "- **SATUSEHAT & JKN Plugin Release**: \`${{ env.PLUGIN_HEALTH_MB }} MB\` (\`${{ env.HEALTH_CERT_SHA256 }}\`)"
             echo "- **Media Studio Plugin Release**: \`${{ env.PLUGIN_MEDIA_MB }} MB\` (\`${{ env.MEDIA_CERT_SHA256 }}\`)"
+            echo "- **Network VNC Plugin Release**: \`${{ env.PLUGIN_NETVNC_MB }} MB\` (\`${{ env.NETVNC_CERT_SHA256 }}\`)"
             echo "- **Signing**: $SIGN_NOTE"
             echo "- **Catalog**: \`plugins.json\` (Core self-update + plugin catalog) attached to **GitHub Releases**"
           } >> "$GITHUB_STEP_SUMMARY"
@@ -344,7 +368,9 @@ jobs:
         continue-on-error: true
 
       - name: Upload Latest Release APKs & plugins.json
+        id: upload_latest
         if: github.event_name != 'pull_request' && !startsWith(github.ref, 'refs/tags/')
+        continue-on-error: true
         uses: softprops/action-gh-release@v3
         with:
           tag_name: latest
@@ -358,18 +384,65 @@ jobs:
             releases/WorkBench-Health-debug.apk
             releases/WorkBench-Media-release.apk
             releases/WorkBench-Media-debug.apk
+            releases/WorkBench-NetVnc-release.apk
+            releases/WorkBench-NetVnc-debug.apk
             releases/plugins.json
           make_latest: true
           overwrite_files: true
           body: |
-            Automated WorkBench Core (`:app` — Smart Browser & built-in tools) + companion plugins (`:plugin-videograb`, `:plugin-health`, `:plugin-media`) from `${{ github.ref_name }}` (commit `${{ github.sha }}`).
+            Automated WorkBench Core (`:app` — Smart Browser & built-in tools) + companion plugins (`:plugin-videograb`, `:plugin-health`, `:plugin-media`, `:plugin-netvnc`) from `${{ github.ref_name }}` (commit `${{ github.sha }}`).
             - **Core Version**: `${{ env.APP_VERSION_NAME }}` (`${{ env.RELEASE_APK_MB }} MB` release / `${{ env.DEBUG_APK_MB }} MB` debug)
             - **Video Grab Plugin**: `v${{ env.PLUGIN_VIDEOGRAB_VERSION_NAME }}` (`${{ env.PLUGIN_VG_MB }} MB` release)
             - **SATUSEHAT & JKN Plugin**: `v${{ env.PLUGIN_HEALTH_VERSION_NAME }}` (`${{ env.PLUGIN_HEALTH_MB }} MB` release)
             - **Media Studio Plugin**: `v${{ env.PLUGIN_MEDIA_VERSION_NAME }}` (`${{ env.PLUGIN_MEDIA_MB }} MB` release)
+            - **Network VNC Manager Plugin**: `v${{ env.PLUGIN_NETVNC_VERSION_NAME }}` (`${{ env.PLUGIN_NETVNC_MB }} MB` release)
             - **Catalog**: `plugins.json` (used for both Core self-update and on-demand plugins)
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Retry & verify Latest Release assets if upload refresh failed
+        if: github.event_name != 'pull_request' && !startsWith(github.ref, 'refs/tags/') && steps.upload_latest.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          ASSETS=(
+            releases/WorkBench-release.apk
+            releases/WorkBench-debug.apk
+            releases/WorkBench-VideoGrab-release.apk
+            releases/WorkBench-VideoGrab-debug.apk
+            releases/WorkBench-Health-release.apk
+            releases/WorkBench-Health-debug.apk
+            releases/WorkBench-Media-release.apk
+            releases/WorkBench-Media-debug.apk
+            releases/WorkBench-NetVnc-release.apk
+            releases/WorkBench-NetVnc-debug.apk
+            releases/plugins.json
+          )
+          for attempt in 1 2 3; do
+            echo "Retry attempt $attempt/3: waiting for GitHub release inventory to settle..."
+            sleep $(( attempt * 10 ))
+            if ! gh release view latest >/dev/null 2>&1; then
+              echo "Release 'latest' does not exist yet; cannot retry upload."
+              continue
+            fi
+            if gh release upload latest "${ASSETS[@]}" --clobber; then
+              remote_names=$(gh release view latest --json assets --jq '.assets[].name')
+              missing=0
+              for f in "${ASSETS[@]}"; do
+                base=$(basename "$f")
+                if ! printf '%s\n' "$remote_names" | grep -Fxq "$base"; then
+                  echo "Missing remote asset after upload: $base"
+                  missing=1
+                fi
+              done
+              if [ "$missing" -eq 0 ]; then
+                echo "Verified all ${#ASSETS[@]} release assets on 'latest'."
+                exit 0
+              fi
+            fi
+          done
+          echo "::error::Failed to upload and verify all assets on release 'latest' after retries."
+          exit 1
 
       - name: Publish Tagged GitHub Release (on tag push)
         if: startsWith(github.ref, 'refs/tags/v')
@@ -384,6 +457,8 @@ jobs:
             releases/WorkBench-Health-debug.apk
             releases/WorkBench-Media-release.apk
             releases/WorkBench-Media-debug.apk
+            releases/WorkBench-NetVnc-release.apk
+            releases/WorkBench-NetVnc-debug.apk
             releases/plugins.json
           overwrite_files: true
           generate_release_notes: true

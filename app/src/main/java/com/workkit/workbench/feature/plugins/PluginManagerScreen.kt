@@ -31,6 +31,7 @@ import androidx.compose.material.icons.outlined.HealthAndSafety
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Router
 import androidx.compose.material.icons.outlined.SystemUpdateAlt
 import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material.icons.outlined.VideoSettings
@@ -94,6 +95,7 @@ fun PluginManagerScreen(
     onOpenVideoGrab: () -> Unit,
     onOpenHealthPlugin: () -> Unit,
     onOpenMediaPlugin: () -> Unit,
+    onOpenNetVncPlugin: () -> Unit,
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -431,6 +433,7 @@ fun PluginManagerScreen(
                                             WorkBenchPluginContract.VIDEO_GRAB_PACKAGE_NAME -> onOpenVideoGrab()
                                             WorkBenchPluginContract.HEALTH_API_PACKAGE_NAME -> onOpenHealthPlugin()
                                             WorkBenchPluginContract.MEDIA_PACKAGE_NAME -> onOpenMediaPlugin()
+                                            WorkBenchPluginContract.NET_VNC_PACKAGE_NAME -> onOpenNetVncPlugin()
                                         }
                                     },
                                     onUninstall = {
@@ -808,6 +811,8 @@ private fun PluginEntryRow(
             Triple(semantic.tileGreenBg, semantic.tileGreenFg, Icons.Outlined.HealthAndSafety)
         WorkBenchPluginContract.MEDIA_PACKAGE_NAME ->
             Triple(semantic.tileIndigoBg, semantic.tileIndigoFg, Icons.Outlined.VideoSettings)
+        WorkBenchPluginContract.NET_VNC_PACKAGE_NAME ->
+            Triple(semantic.tileTealBg, semantic.tileTealFg, Icons.Outlined.Router)
         else ->
             Triple(semantic.tileBlueBg, semantic.tileBlueFg, Icons.Outlined.Download)
     }

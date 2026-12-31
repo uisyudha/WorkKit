@@ -321,6 +321,7 @@ fun BrowserHomeScreen(
                     tool == ToolId.HEALTH_API ||
                     tool == ToolId.COMPRESSOR ||
                     tool == ToolId.EDITOR ||
+                    tool == ToolId.NET_VNC ||
                     !disabled.contains(tool.name)
             }
 

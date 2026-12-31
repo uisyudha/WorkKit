@@ -28,6 +28,7 @@ import androidx.compose.material.icons.outlined.Downloading
 import androidx.compose.material.icons.outlined.HealthAndSafety
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Public
+import androidx.compose.material.icons.outlined.Router
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SystemUpdateAlt
 import androidx.compose.material3.FilterChip
@@ -88,6 +89,7 @@ fun ToolsHubScreen(
     isVideoGrabInstalled: Boolean = false,
     isHealthPluginInstalled: Boolean = false,
     isMediaPluginInstalled: Boolean = false,
+    isNetVncPluginInstalled: Boolean = false,
     onOpenPluginManager: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -170,6 +172,16 @@ fun ToolsHubScreen(
                 iconTinted = true,
             ),
             ToolCardMeta(
+                id = ToolId.NET_VNC,
+                category = ToolCategory.API,
+                description = "Plugin LAN scanner, pelacakan IP DHCP (MAC-based), dan remote desktop VNC",
+                keywords = "network vnc lan scanner ip mac dhcp remote desktop rfb plugin",
+                defaultBadge = "Plugin",
+                badgeTone = BadgeTone.ACCENT,
+                icon = Icons.Outlined.Router,
+                iconTinted = true,
+            ),
+            ToolCardMeta(
                 id = ToolId.DOWNLOAD_MANAGER,
                 category = ToolCategory.API,
                 description = "Unduhan HTTP Range resumable & inspeksi tautan magnet",
@@ -190,6 +202,7 @@ fun ToolsHubScreen(
                 mod.id == ToolId.HEALTH_API ||
                 mod.id == ToolId.COMPRESSOR ||
                 mod.id == ToolId.EDITOR ||
+                mod.id == ToolId.NET_VNC ||
                 !disabledModules.contains(mod.id.name)
         }
     }
@@ -269,8 +282,9 @@ fun ToolsHubScreen(
                                     isVideoGrabInstalled,
                                     isHealthPluginInstalled,
                                     isMediaPluginInstalled,
+                                    isNetVncPluginInstalled,
                                 ).count { it }
-                                append("$installedCount/3 plugin terpasang · cek update WorkBench & atur modul")
+                                append("$installedCount/4 plugin terpasang · cek update WorkBench & atur modul")
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -341,6 +355,7 @@ fun ToolsHubScreen(
                 val dynamicBadge = when (meta.id) {
                     ToolId.VIDEO_GRAB -> if (isVideoGrabInstalled) "Terpasang" to BadgeTone.SUCCESS else "Pasang" to BadgeTone.ACCENT
                     ToolId.HEALTH_API -> if (isHealthPluginInstalled) "Terpasang" to BadgeTone.SUCCESS else "Pasang" to BadgeTone.ACCENT
+                    ToolId.NET_VNC -> if (isNetVncPluginInstalled) "Terpasang" to BadgeTone.SUCCESS else "Pasang" to BadgeTone.ACCENT
                     ToolId.COMPRESSOR -> if (activeCompressorCount > 0) {
                         "$activeCompressorCount aktif" to BadgeTone.WARNING
                     } else if (isMediaPluginInstalled) {

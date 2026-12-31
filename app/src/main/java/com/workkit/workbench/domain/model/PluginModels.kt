@@ -20,6 +20,10 @@ object WorkBenchPluginContract {
     const val MEDIA_PACKAGE_NAME = "com.workkit.workbench.plugin.media"
     const val ACTION_OPEN_MEDIA_STUDIO = "com.workkit.workbench.action.OPEN_MEDIA_STUDIO"
 
+    const val NET_VNC_PLUGIN_ID = "netvnc"
+    const val NET_VNC_PACKAGE_NAME = "com.workkit.workbench.plugin.netvnc"
+    const val ACTION_OPEN_NET_VNC = "com.workkit.workbench.action.OPEN_NET_VNC"
+
     const val EXTRA_INITIAL_URL = "initial_url"
     const val EXTRA_MEDIA_MODE = "media_mode"
     const val MEDIA_MODE_COMPRESSOR = "compressor"
@@ -134,6 +138,18 @@ object PluginManifestHelper {
             name = "Media Studio",
             packageName = WorkBenchPluginContract.MEDIA_PACKAGE_NAME,
             description = "Kompresor & Editor video lokal berbasis Media3 Transformer (H.264/HEVC, potong, gabung, preset ukuran).",
+            versionName = "—",
+            versionCode = 0L,
+            downloadUrl = "",
+            sizeBytes = 0L,
+            sha256 = "",
+            minCoreVersionCode = 1,
+        ),
+        RemotePluginEntry(
+            id = WorkBenchPluginContract.NET_VNC_PLUGIN_ID,
+            name = "Network VNC Manager",
+            packageName = WorkBenchPluginContract.NET_VNC_PACKAGE_NAME,
+            description = "Pemindai jaringan lokal, pelacakan IP DHCP (MAC-based), manajemen perangkat Room, dan remote desktop VNC.",
             versionName = "—",
             versionCode = 0L,
             downloadUrl = "",

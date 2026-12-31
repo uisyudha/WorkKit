@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+
+    <!-- Android 11+ visibility back to WorkBench Core -->
+    <queries>
+        <package android:name="com.workkit.workbench" />
+    </queries>
+
+    <!-- Intentionally NO RECORD_AUDIO and NO LAUNCHER category (launched seamlessly from WorkBench Core). -->
+
+    <application
+        android:allowBackup="false"
+        android:enableOnBackInvokedCallback="false"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher"
+        android:label="Network VNC Manager"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.NetVncPlugin"
+        android:usesCleartextTraffic="true">
+
+        <activity
+            android:name=".NetVncPluginActivity"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.NetVncPlugin"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="com.workkit.workbench.action.OPEN_NET_VNC" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
+    </application>
+</manifest>

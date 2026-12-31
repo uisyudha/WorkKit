@@ -167,6 +167,7 @@ class PluginManifestHelperTest {
                 WorkBenchPluginContract.VIDEO_GRAB_PLUGIN_ID,
                 WorkBenchPluginContract.HEALTH_API_PLUGIN_ID,
                 WorkBenchPluginContract.MEDIA_PLUGIN_ID,
+                WorkBenchPluginContract.NET_VNC_PLUGIN_ID,
             ),
             ids,
         )

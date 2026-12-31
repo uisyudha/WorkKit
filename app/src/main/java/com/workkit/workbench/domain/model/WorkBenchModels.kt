@@ -9,6 +9,7 @@ enum class ToolId(val routeKey: String, val displayName: String) {
     EDITOR("editor", "Video Editor"),
     IMAGE_CONVERTER("image-converter", "Image Converter"),
     HEALTH_API("health-api", "SATUSEHAT & JKN"),
+    NET_VNC("net-vnc", "Network VNC"),
     DOWNLOAD_MANAGER("download-manager", "Download Manager"),
 }
 

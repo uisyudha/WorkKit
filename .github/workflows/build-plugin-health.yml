@@ -1,20 +1,15 @@
 name: Build SATUSEHAT & JKN Plugin APK
 
 on:
-  push:
-    branches:
-      - main
-      - master
-    paths:
-      - 'plugin-health/**'
-      - '.github/workflows/build-plugin-health.yml'
+  # Automatic push builds run exclusively via build-native-compose.yml to avoid
+  # concurrent writes/asset-ID races against the shared 'latest' GitHub Release.
   workflow_dispatch:
 
 permissions:
   contents: write
 
 concurrency:
-  group: build-plugin-health-${{ github.ref }}
+  group: workbench-latest-release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -155,6 +150,8 @@ jobs:
           PY
 
       - name: Update plugin assets in 'latest' GitHub Release
+        id: upload_plugin
+        continue-on-error: true
         uses: softprops/action-gh-release@v3
         with:
           tag_name: latest
@@ -165,3 +162,39 @@ jobs:
           overwrite_files: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Retry & verify plugin assets if upload refresh failed
+        if: steps.upload_plugin.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          ASSETS=(
+            releases/WorkBench-Health-release.apk
+            releases/WorkBench-Health-debug.apk
+            releases/plugins.json
+          )
+          for attempt in 1 2 3; do
+            echo "Retry attempt $attempt/3: waiting for GitHub release inventory to settle..."
+            sleep $(( attempt * 10 ))
+            if ! gh release view latest >/dev/null 2>&1; then
+              echo "Release 'latest' does not exist yet; cannot retry upload."
+              continue
+            fi
+            if gh release upload latest "${ASSETS[@]}" --clobber; then
+              remote_names=$(gh release view latest --json assets --jq '.assets[].name')
+              missing=0
+              for f in "${ASSETS[@]}"; do
+                base=$(basename "$f")
+                if ! printf '%s\n' "$remote_names" | grep -Fxq "$base"; then
+                  echo "Missing remote asset after upload: $base"
+                  missing=1
+                fi
+              done
+              if [ "$missing" -eq 0 ]; then
+                echo "Verified all ${#ASSETS[@]} plugin assets on 'latest'."
+                exit 0
+              fi
+            fi
+          done
+          echo "::error::Failed to upload and verify Health plugin assets on 'latest' after retries."
+          exit 1

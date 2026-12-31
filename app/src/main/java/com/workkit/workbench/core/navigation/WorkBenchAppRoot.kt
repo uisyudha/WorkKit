@@ -113,6 +113,9 @@ fun WorkBenchAppRoot(
     var isMediaPluginInstalled by remember {
         mutableStateOf(pluginManagerRepository.isMediaPluginInstalled())
     }
+    var isNetVncPluginInstalled by remember {
+        mutableStateOf(pluginManagerRepository.isNetVncPluginInstalled())
+    }
 
     DisposableEffect(lifecycleOwner, pluginManagerRepository) {
         val observer = LifecycleEventObserver { _, event ->
@@ -120,6 +123,7 @@ fun WorkBenchAppRoot(
                 isVideoGrabInstalled = pluginManagerRepository.isVideoGrabInstalled()
                 isHealthPluginInstalled = pluginManagerRepository.isHealthPluginInstalled()
                 isMediaPluginInstalled = pluginManagerRepository.isMediaPluginInstalled()
+                isNetVncPluginInstalled = pluginManagerRepository.isNetVncPluginInstalled()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -231,6 +235,21 @@ fun WorkBenchAppRoot(
                     Toast.makeText(
                         context,
                         "Pasang plugin SATUSEHAT & JKN terlebih dahulu",
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                    openPluginManager()
+                }
+            }
+            ToolId.NET_VNC -> {
+                val launched = pluginManagerRepository.openNetVncPlugin(
+                    darkTheme = uiState.preferences.darkTheme,
+                    callerActivity = context.findActivity(),
+                )
+                isNetVncPluginInstalled = pluginManagerRepository.isNetVncPluginInstalled()
+                if (!launched) {
+                    Toast.makeText(
+                        context,
+                        "Pasang plugin Network VNC Manager terlebih dahulu",
                         Toast.LENGTH_SHORT,
                     ).show()
                     openPluginManager()
@@ -448,6 +467,7 @@ fun WorkBenchAppRoot(
                         isVideoGrabInstalled = isVideoGrabInstalled,
                         isHealthPluginInstalled = isHealthPluginInstalled,
                         isMediaPluginInstalled = isMediaPluginInstalled,
+                        isNetVncPluginInstalled = isNetVncPluginInstalled,
                         onOpenTool = openTool,
                         onOpenPluginManager = openPluginManager,
                     )
@@ -572,6 +592,7 @@ fun WorkBenchAppRoot(
                         onOpenVideoGrab = { openTool(ToolId.VIDEO_GRAB) },
                         onOpenHealthPlugin = { openTool(ToolId.HEALTH_API) },
                         onOpenMediaPlugin = { openTool(ToolId.COMPRESSOR) },
+                        onOpenNetVncPlugin = { openTool(ToolId.NET_VNC) },
                         onBack = { navController.popBackStack() },
                     )
                 }
