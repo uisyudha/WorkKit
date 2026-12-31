@@ -218,7 +218,9 @@ class BrowserTabManager @Inject constructor(
                 statusNotice = "Mesin browser direset — membuka ulang halaman",
             )
         }
-        appLogger.log("Smart Browser", "RUNTIME_SHUTDOWN", "GeckoRuntime berhenti dan akan dibuat ulang", LogLevel.WARNING)
+        scope.launch {
+            appLogger.log("Smart Browser", "RUNTIME_SHUTDOWN", "GeckoRuntime berhenti dan akan dibuat ulang", LogLevel.WARNING)
+        }
     }
 
     fun onBrowserResumed() {
@@ -329,7 +331,9 @@ class BrowserTabManager @Inject constructor(
                     sessionVersion = it.sessionVersion + 1,
                 )
             }
-            appLogger.log("Smart Browser", "SESSION_OPEN_FAIL", "Gagal membuka GeckoSession untuk ${targetTab.url}", LogLevel.ERROR)
+            scope.launch {
+                appLogger.log("Smart Browser", "SESSION_OPEN_FAIL", "Gagal membuka GeckoSession untuk ${targetTab.url}", LogLevel.ERROR)
+            }
         }
         return created
     }
@@ -856,7 +860,9 @@ class BrowserTabManager @Inject constructor(
         while (history.isNotEmpty() && now - history.first() > 15_000L) {
             history.removeFirst()
         }
-        appLogger.log("Smart Browser", "SESSION_$reason", "Sesi tab $tabId berakhir ($reason)", LogLevel.WARNING)
+        scope.launch {
+            appLogger.log("Smart Browser", "SESSION_$reason", "Sesi tab $tabId berakhir ($reason)", LogLevel.WARNING)
+        }
         if (isActive && history.size < 2) {
             history.addLast(now)
             ensureSessionOpened(tabId, loadInitialUrl = true)
