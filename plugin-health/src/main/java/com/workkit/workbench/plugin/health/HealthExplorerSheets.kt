@@ -1,4 +1,4 @@
-package com.workkit.workbench.feature.health
+package com.workkit.workbench.plugin.health
 
 import android.app.DatePickerDialog
 import android.content.Context
@@ -20,7 +20,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Assignment
+import androidx.compose.material.icons.automirrored.outlined.Assignment
 import androidx.compose.material.icons.outlined.Badge
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
@@ -28,9 +28,9 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.EventRepeat
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Medication
-import androidx.compose.material.icons.outlined.MenuBook
+import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Analytics
-import androidx.compose.material.icons.outlined.ReceiptLong
+import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material3.AlertDialog
@@ -58,7 +58,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.workkit.workbench.core.designsystem.theme.WorkBenchColors
 import java.util.Calendar
 import java.util.Locale
 
@@ -95,13 +94,13 @@ fun MethodBadge(
 
 fun bpjsModuleIcon(iconName: String): ImageVector = when (iconName) {
     "badge" -> Icons.Outlined.Badge
-    "receipt_long" -> Icons.Outlined.ReceiptLong
+    "receipt_long" -> Icons.AutoMirrored.Outlined.ReceiptLong
     "swap_horiz" -> Icons.Outlined.SwapHoriz
     "event_repeat" -> Icons.Outlined.EventRepeat
     "monitoring" -> Icons.Outlined.Analytics
-    "assignment" -> Icons.Outlined.Assignment
+    "assignment" -> Icons.AutoMirrored.Outlined.Assignment
     "medication" -> Icons.Outlined.Medication
-    "menu_book" -> Icons.Outlined.MenuBook
+    "menu_book" -> Icons.AutoMirrored.Outlined.MenuBook
     else -> Icons.Outlined.Folder
 }
 

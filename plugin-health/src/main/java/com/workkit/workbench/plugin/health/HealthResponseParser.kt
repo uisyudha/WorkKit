@@ -1,4 +1,4 @@
-package com.workkit.workbench.feature.health
+package com.workkit.workbench.plugin.health
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray

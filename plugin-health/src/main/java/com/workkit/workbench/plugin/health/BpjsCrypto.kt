@@ -1,4 +1,4 @@
-package com.workkit.workbench.feature.health
+package com.workkit.workbench.plugin.health
 
 import android.util.Base64
 import java.security.MessageDigest

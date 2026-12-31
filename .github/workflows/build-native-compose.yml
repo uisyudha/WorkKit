@@ -22,7 +22,7 @@ concurrency:
 
 jobs:
   build-native-compose:
-    name: Build WorkBench Core & Video Grab Plugin APKs
+    name: Build WorkBench Core, Video Grab & Health Plugin APKs
     runs-on: ubuntu-latest
 
     steps:
@@ -81,8 +81,10 @@ jobs:
           echo "APP_VERSION_NAME=$VERSION_NAME" >> "$GITHUB_ENV"
           echo "PLUGIN_VIDEOGRAB_VERSION_CODE=$PLUGIN_VERSION_CODE" >> "$GITHUB_ENV"
           echo "PLUGIN_VIDEOGRAB_VERSION_NAME=$PLUGIN_VERSION_NAME" >> "$GITHUB_ENV"
+          echo "PLUGIN_HEALTH_VERSION_CODE=$PLUGIN_VERSION_CODE" >> "$GITHUB_ENV"
+          echo "PLUGIN_HEALTH_VERSION_NAME=$PLUGIN_VERSION_NAME" >> "$GITHUB_ENV"
           echo "Core version: versionName=$VERSION_NAME, versionCode=$VERSION_CODE"
-          echo "Video Grab plugin version: versionName=$PLUGIN_VERSION_NAME, versionCode=$PLUGIN_VERSION_CODE"
+          echo "Plugins version: versionName=$PLUGIN_VERSION_NAME, versionCode=$PLUGIN_VERSION_CODE"
 
       - name: Restore cached debug keystore backup (if not yet committed)
         uses: actions/cache@v4
@@ -126,15 +128,15 @@ jobs:
             fi
           fi
 
-      - name: Run Unit Tests (Core & Video Grab Plugin)
-        run: gradle :app:testDebugUnitTest :plugin-videograb:testDebugUnitTest --no-daemon
+      - name: Run Unit Tests (Core, Video Grab Plugin & Health Plugin)
+        run: gradle :app:testDebugUnitTest :plugin-videograb:testDebugUnitTest :plugin-health:testDebugUnitTest --no-daemon
 
-      - name: Build Debug & Release APKs (Core & Video Grab Plugin)
+      - name: Build Debug & Release APKs (Core & Companion Plugins)
         env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: gradle :app:assembleDebug :app:assembleRelease :plugin-videograb:assembleDebug :plugin-videograb:assembleRelease --no-daemon
+        run: gradle :app:assembleDebug :app:assembleRelease :plugin-videograb:assembleDebug :plugin-videograb:assembleRelease :plugin-health:assembleDebug :plugin-health:assembleRelease --no-daemon
 
       - name: Prepare APK outputs, verify signatures & generate plugins.json
         run: |
@@ -143,20 +145,23 @@ jobs:
           cp app/build/outputs/apk/release/app-release.apk releases/WorkBench-release.apk
           cp plugin-videograb/build/outputs/apk/debug/plugin-videograb-debug.apk releases/WorkBench-VideoGrab-debug.apk
           cp plugin-videograb/build/outputs/apk/release/plugin-videograb-release.apk releases/WorkBench-VideoGrab-release.apk
+          cp plugin-health/build/outputs/apk/debug/plugin-health-debug.apk releases/WorkBench-Health-debug.apk
+          cp plugin-health/build/outputs/apk/release/plugin-health-release.apk releases/WorkBench-Health-release.apk
           rm -f android_ci_release.keystore
 
           DEBUG_BYTES=$(wc -c < releases/WorkBench-debug.apk | tr -d ' ')
           DEBUG_MB=$(( DEBUG_BYTES / 1024 / 1024 ))
           RELEASE_BYTES=$(wc -c < releases/WorkBench-release.apk | tr -d ' ')
           RELEASE_MB=$(( RELEASE_BYTES / 1024 / 1024 ))
-          PLUGIN_REL_BYTES=$(wc -c < releases/WorkBench-VideoGrab-release.apk | tr -d ' ')
-          PLUGIN_REL_MB=$(( PLUGIN_REL_BYTES / 1024 / 1024 ))
-          PLUGIN_DBG_BYTES=$(wc -c < releases/WorkBench-VideoGrab-debug.apk | tr -d ' ')
-          PLUGIN_DBG_MB=$(( PLUGIN_DBG_BYTES / 1024 / 1024 ))
+          VG_REL_BYTES=$(wc -c < releases/WorkBench-VideoGrab-release.apk | tr -d ' ')
+          VG_REL_MB=$(( VG_REL_BYTES / 1024 / 1024 ))
+          HEALTH_REL_BYTES=$(wc -c < releases/WorkBench-Health-release.apk | tr -d ' ')
+          HEALTH_REL_MB=$(( HEALTH_REL_BYTES / 1024 / 1024 ))
 
           DEBUG_SHA256=$(keytool -printcert -jarfile releases/WorkBench-debug.apk | grep -m1 "SHA256:" | xargs || true)
           RELEASE_SHA256=$(keytool -printcert -jarfile releases/WorkBench-release.apk | grep -m1 "SHA256:" | xargs || true)
-          PLUGIN_CERT_SHA256=$(keytool -printcert -jarfile releases/WorkBench-VideoGrab-release.apk | grep -m1 "SHA256:" | xargs || true)
+          VG_CERT_SHA256=$(keytool -printcert -jarfile releases/WorkBench-VideoGrab-release.apk | grep -m1 "SHA256:" | xargs || true)
+          HEALTH_CERT_SHA256=$(keytool -printcert -jarfile releases/WorkBench-Health-release.apk | grep -m1 "SHA256:" | xargs || true)
 
           RELEASE_TAG="latest"
           if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
@@ -167,36 +172,58 @@ jobs:
           python3 - <<'PY'
           import datetime, hashlib, json, os
 
-          apk_path = "releases/WorkBench-VideoGrab-release.apk"
-          h = hashlib.sha256()
-          with open(apk_path, "rb") as f:
-              for chunk in iter(lambda: f.read(1024 * 1024), b""):
-                  h.update(chunk)
-          sha256_hex = h.hexdigest()
-          size_bytes = os.path.getsize(apk_path)
+          def file_info(path):
+              h = hashlib.sha256()
+              with open(path, "rb") as f:
+                  for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                      h.update(chunk)
+              return h.hexdigest(), os.path.getsize(path)
 
           repo = os.environ.get("GITHUB_REPOSITORY", "").strip()
           tag = os.environ.get("RELEASE_TAG", "latest").strip() or "latest"
-          version_name = os.environ.get("PLUGIN_VIDEOGRAB_VERSION_NAME", "1.0.0")
-          version_code = int(os.environ.get("PLUGIN_VIDEOGRAB_VERSION_CODE", "20000001"))
-          download_url = f"https://github.com/{repo}/releases/download/{tag}/WorkBench-VideoGrab-release.apk"
+          base_dl = f"https://github.com/{repo}/releases/download/{tag}"
+
+          core_sha, core_size = file_info("releases/WorkBench-release.apk")
+          vg_sha, vg_size = file_info("releases/WorkBench-VideoGrab-release.apk")
+          health_sha, health_size = file_info("releases/WorkBench-Health-release.apk")
 
           manifest = {
-              "schemaVersion": 1,
+              "schemaVersion": 2,
               "updatedAt": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+              "coreApp": {
+                  "versionName": os.environ.get("APP_VERSION_NAME", "2.0.0-native"),
+                  "versionCode": int(os.environ.get("APP_VERSION_CODE", "20000001")),
+                  "downloadUrl": f"{base_dl}/WorkBench-release.apk",
+                  "sizeBytes": core_size,
+                  "sha256": core_sha,
+                  "releaseNotes": f"Build otomatis WorkBench Core dari {repo} ({tag}) — arm64-v8a."
+              },
               "plugins": [
                   {
                       "id": "videograb",
                       "name": "Video Grab",
                       "packageName": "com.workkit.workbench.plugin.videograb",
                       "description": "Ekstraktor Python yt-dlp untuk unduh video MP4 & audio saja (M4A/WEBM/OPUS).",
-                      "versionName": version_name,
-                      "versionCode": version_code,
-                      "downloadUrl": download_url,
-                      "sizeBytes": size_bytes,
-                      "sha256": sha256_hex,
+                      "versionName": os.environ.get("PLUGIN_VIDEOGRAB_VERSION_NAME", "1.0.0"),
+                      "versionCode": int(os.environ.get("PLUGIN_VIDEOGRAB_VERSION_CODE", "20000001")),
+                      "downloadUrl": f"{base_dl}/WorkBench-VideoGrab-release.apk",
+                      "sizeBytes": vg_size,
+                      "sha256": vg_sha,
                       "minCoreVersionCode": 1,
-                      "releaseNotes": f"Build otomatis dari {repo} ({tag}) — arm64-v8a."
+                      "releaseNotes": f"Build otomatis plugin Video Grab dari {repo} ({tag}) — arm64-v8a."
+                  },
+                  {
+                      "id": "health",
+                      "name": "SATUSEHAT & JKN",
+                      "packageName": "com.workkit.workbench.plugin.health",
+                      "description": "Eksplorasi API FHIR R4 SATUSEHAT (193 op) & BPJS VClaim (87 endpoint) dengan dekripsi AES-256.",
+                      "versionName": os.environ.get("PLUGIN_HEALTH_VERSION_NAME", "1.0.0"),
+                      "versionCode": int(os.environ.get("PLUGIN_HEALTH_VERSION_CODE", "20000001")),
+                      "downloadUrl": f"{base_dl}/WorkBench-Health-release.apk",
+                      "sizeBytes": health_size,
+                      "sha256": health_sha,
+                      "minCoreVersionCode": 1,
+                      "releaseNotes": f"Build otomatis plugin SATUSEHAT & JKN dari {repo} ({tag}) — arm64-v8a."
                   }
               ]
           }
@@ -208,16 +235,16 @@ jobs:
 
           echo "DEBUG_APK_MB=$DEBUG_MB" >> "$GITHUB_ENV"
           echo "RELEASE_APK_MB=$RELEASE_MB" >> "$GITHUB_ENV"
-          echo "PLUGIN_REL_MB=$PLUGIN_REL_MB" >> "$GITHUB_ENV"
-          echo "PLUGIN_DBG_MB=$PLUGIN_DBG_MB" >> "$GITHUB_ENV"
+          echo "PLUGIN_VG_MB=$VG_REL_MB" >> "$GITHUB_ENV"
+          echo "PLUGIN_HEALTH_MB=$HEALTH_REL_MB" >> "$GITHUB_ENV"
           echo "DEBUG_CERT_SHA256=$DEBUG_SHA256" >> "$GITHUB_ENV"
           echo "RELEASE_CERT_SHA256=$RELEASE_SHA256" >> "$GITHUB_ENV"
-          echo "PLUGIN_CERT_SHA256=$PLUGIN_CERT_SHA256" >> "$GITHUB_ENV"
+          echo "VG_CERT_SHA256=$VG_CERT_SHA256" >> "$GITHUB_ENV"
+          echo "HEALTH_CERT_SHA256=$HEALTH_CERT_SHA256" >> "$GITHUB_ENV"
 
-          echo "Core Release APK: ${RELEASE_MB} MB (${RELEASE_BYTES} bytes) | $RELEASE_SHA256"
-          echo "Core Debug APK: ${DEBUG_MB} MB (${DEBUG_BYTES} bytes) | $DEBUG_SHA256"
-          echo "Plugin Video Grab Release APK: ${PLUGIN_REL_MB} MB (${PLUGIN_REL_BYTES} bytes) | $PLUGIN_CERT_SHA256"
-          echo "Plugin Video Grab Debug APK: ${PLUGIN_DBG_MB} MB (${PLUGIN_DBG_BYTES} bytes)"
+          echo "Core Release APK: ${RELEASE_MB} MB ($RELEASE_SHA256)"
+          echo "Video Grab Release APK: ${VG_REL_MB} MB ($VG_CERT_SHA256)"
+          echo "Health Release APK: ${HEALTH_REL_MB} MB ($HEALTH_CERT_SHA256)"
 
       - name: Write APK build summary
         run: |
@@ -226,16 +253,15 @@ jobs:
             SIGN_NOTE="Custom release keystore (ANDROID_KEYSTORE_BASE64)"
           fi
           {
-            echo "### WorkBench Core + Video Grab Plugin APKs"
+            echo "### WorkBench Core + Companion Plugin APKs"
             echo "- **Target ABI**: \`arm64-v8a\`"
             echo "- **Core Version**: \`${{ env.APP_VERSION_NAME }}\` (\`${{ env.APP_VERSION_CODE }}\`)"
-            echo "- **Video Grab Plugin Version**: \`${{ env.PLUGIN_VIDEOGRAB_VERSION_NAME }}\` (\`${{ env.PLUGIN_VIDEOGRAB_VERSION_CODE }}\`)"
-            echo "- **Signing**: $SIGN_NOTE"
             echo "- **Core Release APK (R8 minified)**: \`${{ env.RELEASE_APK_MB }} MB\` (\`${{ env.RELEASE_CERT_SHA256 }}\`)"
             echo "- **Core Debug APK**: \`${{ env.DEBUG_APK_MB }} MB\` (\`${{ env.DEBUG_CERT_SHA256 }}\`)"
-            echo "- **Video Grab Plugin Release APK**: \`${{ env.PLUGIN_REL_MB }} MB\` (\`${{ env.PLUGIN_CERT_SHA256 }}\`)"
-            echo "- **Video Grab Plugin Debug APK**: \`${{ env.PLUGIN_DBG_MB }} MB\`"
-            echo "- **Catalog**: \`plugins.json\` attached to **GitHub Releases** (\`latest\` / version tag)"
+            echo "- **Video Grab Plugin Release**: \`${{ env.PLUGIN_VG_MB }} MB\` (\`${{ env.VG_CERT_SHA256 }}\`)"
+            echo "- **SATUSEHAT & JKN Plugin Release**: \`${{ env.PLUGIN_HEALTH_MB }} MB\` (\`${{ env.HEALTH_CERT_SHA256 }}\`)"
+            echo "- **Signing**: $SIGN_NOTE"
+            echo "- **Catalog**: \`plugins.json\` (Core self-update + plugin catalog) attached to **GitHub Releases**"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Commit persistent keystore (and APKs if under 95 MB) into repo
@@ -288,22 +314,23 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           tag_name: latest
-          name: WorkBench v${{ env.APP_VERSION_NAME }} (Core + Plugin)
+          name: WorkBench v${{ env.APP_VERSION_NAME }} (Core + Plugins)
           files: |
             releases/WorkBench-release.apk
             releases/WorkBench-debug.apk
             releases/WorkBench-VideoGrab-release.apk
             releases/WorkBench-VideoGrab-debug.apk
+            releases/WorkBench-Health-release.apk
+            releases/WorkBench-Health-debug.apk
             releases/plugins.json
           make_latest: true
           overwrite_files: true
           body: |
-            Automated WorkBench Core (`:app` — Smart Browser & built-in tools) and companion Video Grab plugin (`:plugin-videograb` — Chaquopy Python + yt-dlp) APK builds from `${{ github.ref_name }}` (commit `${{ github.sha }}`).
-            - **Core Version**: `${{ env.APP_VERSION_NAME }}` (`${{ env.APP_VERSION_CODE }}`)
-            - **Core Release APK (R8 minified)**: `${{ env.RELEASE_APK_MB }} MB` (`${{ env.RELEASE_CERT_SHA256 }}`)
-            - **Core Debug APK**: `${{ env.DEBUG_APK_MB }} MB` (`${{ env.DEBUG_CERT_SHA256 }}`)
-            - **Video Grab Plugin**: `v${{ env.PLUGIN_VIDEOGRAB_VERSION_NAME }}` (`${{ env.PLUGIN_REL_MB }} MB` release / `${{ env.PLUGIN_DBG_MB }} MB` debug)
-            - **Plugin Catalog**: `plugins.json` (used automatically by WorkBench **Kelola Modul & Plugin**)
+            Automated WorkBench Core (`:app` — Smart Browser & built-in tools) + companion plugins (`:plugin-videograb`, `:plugin-health`) from `${{ github.ref_name }}` (commit `${{ github.sha }}`).
+            - **Core Version**: `${{ env.APP_VERSION_NAME }}` (`${{ env.RELEASE_APK_MB }} MB` release / `${{ env.DEBUG_APK_MB }} MB` debug)
+            - **Video Grab Plugin**: `v${{ env.PLUGIN_VIDEOGRAB_VERSION_NAME }}` (`${{ env.PLUGIN_VG_MB }} MB` release)
+            - **SATUSEHAT & JKN Plugin**: `v${{ env.PLUGIN_HEALTH_VERSION_NAME }}` (`${{ env.PLUGIN_HEALTH_MB }} MB` release)
+            - **Catalog**: `plugins.json` (used for both Core self-update and on-demand plugins)
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -316,6 +343,8 @@ jobs:
             releases/WorkBench-debug.apk
             releases/WorkBench-VideoGrab-release.apk
             releases/WorkBench-VideoGrab-debug.apk
+            releases/WorkBench-Health-release.apk
+            releases/WorkBench-Health-debug.apk
             releases/plugins.json
           overwrite_files: true
           generate_release_notes: true

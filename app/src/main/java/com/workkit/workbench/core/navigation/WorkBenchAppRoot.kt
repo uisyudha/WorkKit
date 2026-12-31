@@ -1,5 +1,8 @@
 package com.workkit.workbench.core.navigation
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
@@ -61,7 +64,6 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.workkit.workbench.core.common.AppLogger
 import com.workkit.workbench.core.database.MediaTaskDao
-import com.workkit.workbench.core.datastore.HealthCredentialsStore
 import com.workkit.workbench.core.designsystem.component.CompactTopAppBar
 import com.workkit.workbench.core.designsystem.theme.WorkBenchTheme
 import com.workkit.workbench.domain.model.HomeTab
@@ -73,8 +75,6 @@ import com.workkit.workbench.feature.compressor.VideoCompressorScreen
 import com.workkit.workbench.feature.downloads.DownloadManagerController
 import com.workkit.workbench.feature.downloads.DownloadManagerScreen
 import com.workkit.workbench.feature.editor.VideoEditorScreen
-import com.workkit.workbench.feature.health.HealthApiRepository
-import com.workkit.workbench.feature.health.HealthApiScreen
 import com.workkit.workbench.feature.imageconverter.ImageConverterScreen
 import com.workkit.workbench.feature.logs.LogsScreen
 import com.workkit.workbench.feature.main.MainViewModel
@@ -89,8 +89,6 @@ import com.workkit.workbench.feature.tools.ToolsHubScreen
 fun WorkBenchAppRoot(
     browserTabManager: BrowserTabManager,
     downloadManagerController: DownloadManagerController,
-    healthCredentialsStore: HealthCredentialsStore,
-    healthApiRepository: HealthApiRepository,
     pluginManagerRepository: PluginManagerRepository,
     mediaTaskDao: MediaTaskDao,
     appLogger: AppLogger,
@@ -110,11 +108,15 @@ fun WorkBenchAppRoot(
     var isVideoGrabInstalled by remember {
         mutableStateOf(pluginManagerRepository.isVideoGrabInstalled())
     }
+    var isHealthPluginInstalled by remember {
+        mutableStateOf(pluginManagerRepository.isHealthPluginInstalled())
+    }
 
     DisposableEffect(lifecycleOwner, pluginManagerRepository) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 isVideoGrabInstalled = pluginManagerRepository.isVideoGrabInstalled()
+                isHealthPluginInstalled = pluginManagerRepository.isHealthPluginInstalled()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -167,6 +169,7 @@ fun WorkBenchAppRoot(
                     audioOutputDir = uiState.preferences.audioOutputDir,
                     autoRegisterGallery = uiState.preferences.autoRegisterGallery,
                     darkTheme = uiState.preferences.darkTheme,
+                    callerActivity = context.findActivity(),
                 )
                 isVideoGrabInstalled = pluginManagerRepository.isVideoGrabInstalled()
                 if (!launched) {
@@ -181,7 +184,21 @@ fun WorkBenchAppRoot(
             ToolId.COMPRESSOR -> navController.navigate(WorkBenchDestination.Compressor.route) { launchSingleTop = true }
             ToolId.EDITOR -> navController.navigate(WorkBenchDestination.Editor.route) { launchSingleTop = true }
             ToolId.IMAGE_CONVERTER -> navController.navigate(WorkBenchDestination.ImageConverter.route) { launchSingleTop = true }
-            ToolId.HEALTH_API -> navController.navigate(WorkBenchDestination.HealthApi.route) { launchSingleTop = true }
+            ToolId.HEALTH_API -> {
+                val launched = pluginManagerRepository.openHealthPlugin(
+                    darkTheme = uiState.preferences.darkTheme,
+                    callerActivity = context.findActivity(),
+                )
+                isHealthPluginInstalled = pluginManagerRepository.isHealthPluginInstalled()
+                if (!launched) {
+                    Toast.makeText(
+                        context,
+                        "Pasang plugin SATUSEHAT & JKN terlebih dahulu",
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                    openPluginManager()
+                }
+            }
             ToolId.DOWNLOAD_MANAGER -> navController.navigate(WorkBenchDestination.Downloads.route) { launchSingleTop = true }
         }
     }
@@ -392,6 +409,7 @@ fun WorkBenchAppRoot(
                     ToolsHubScreen(
                         uiState = uiState,
                         isVideoGrabInstalled = isVideoGrabInstalled,
+                        isHealthPluginInstalled = isHealthPluginInstalled,
                         onOpenTool = openTool,
                         onOpenPluginManager = openPluginManager,
                     )
@@ -514,6 +532,7 @@ fun WorkBenchAppRoot(
                         onSaveManifestUrl = viewModel::setPluginManifestUrl,
                         onSetModuleEnabled = viewModel::setModuleEnabled,
                         onOpenVideoGrab = { openTool(ToolId.VIDEO_GRAB) },
+                        onOpenHealthPlugin = { openTool(ToolId.HEALTH_API) },
                         onBack = { navController.popBackStack() },
                     )
                 }
@@ -540,14 +559,6 @@ fun WorkBenchAppRoot(
                         mediaTaskDao = mediaTaskDao,
                         appLogger = appLogger,
                         autoRegisterGallery = uiState.preferences.autoRegisterGallery,
-                        onBack = { navController.popBackStack() },
-                    )
-                }
-                composable(WorkBenchDestination.HealthApi.route) {
-                    HealthApiScreen(
-                        credentialsStore = healthCredentialsStore,
-                        repository = healthApiRepository,
-                        appLogger = appLogger,
                         onBack = { navController.popBackStack() },
                     )
                 }
@@ -593,7 +604,6 @@ fun WorkBenchAppRoot(
                         dohTesting = uiState.dohTesting,
                         dohTestOutcome = uiState.dohTestOutcome,
                         dohRestartRequired = uiState.dohRestartRequired,
-                        credentialsStore = healthCredentialsStore,
                         onBack = { navController.popBackStack() },
                         onToggleDarkTheme = viewModel::toggleDarkTheme,
                         onToggleAdShield = viewModel::setAdShieldEnabled,
@@ -661,4 +671,10 @@ private fun CompactNavTabItem(
             maxLines = 1,
         )
     }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }

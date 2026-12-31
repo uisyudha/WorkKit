@@ -1,0 +1,159 @@
+name: Build SATUSEHAT & JKN Plugin APK
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    paths:
+      - 'plugin-health/**'
+      - '.github/workflows/build-plugin-health.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-plugin-health-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-plugin-health:
+    name: Build & Publish SATUSEHAT & JKN Companion Plugin
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Setup Java 17 (Temurin)
+        uses: actions/setup-java@v5
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Setup Gradle 8.10.2
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+
+      - name: Compute Health plugin version
+        run: |
+          PLUGIN_EPOCH_MIN=$(( ( $(date -u +%s) - 1735689600 ) / 60 ))
+          if [ "$PLUGIN_EPOCH_MIN" -lt 1 ]; then
+            PLUGIN_EPOCH_MIN=1
+          fi
+          PLUGIN_VERSION_CODE=$(( 20000000 + PLUGIN_EPOCH_MIN ))
+          PLUGIN_VERSION_NAME="1.0.${PLUGIN_EPOCH_MIN}"
+          echo "PLUGIN_HEALTH_VERSION_CODE=$PLUGIN_VERSION_CODE" >> "$GITHUB_ENV"
+          echo "PLUGIN_HEALTH_VERSION_NAME=$PLUGIN_VERSION_NAME" >> "$GITHUB_ENV"
+          echo "Health plugin version: versionName=$PLUGIN_VERSION_NAME, versionCode=$PLUGIN_VERSION_CODE"
+
+      - name: Restore cached debug keystore backup (if not yet committed)
+        uses: actions/cache@v4
+        with:
+          path: .github/signing/debug.keystore
+          key: workbench-debug-keystore-v1
+
+      - name: Setup consistent Android signing keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          mkdir -p ~/.android .github/signing
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > android_ci_release.keystore
+            echo "USE_CUSTOM_KEYSTORE=true" >> "$GITHUB_ENV"
+          elif [ -f ".github/signing/debug.keystore" ]; then
+            cp .github/signing/debug.keystore ~/.android/debug.keystore
+            echo "USE_CUSTOM_KEYSTORE=false" >> "$GITHUB_ENV"
+          else
+            echo "::error::No signing keystore found (.github/signing/debug.keystore or ANDROID_KEYSTORE_BASE64)."
+            exit 1
+          fi
+
+      - name: Run Health Plugin Unit Tests
+        run: gradle :plugin-health:testDebugUnitTest --no-daemon
+
+      - name: Build Health Plugin Debug & Release APKs
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: gradle :plugin-health:assembleDebug :plugin-health:assembleRelease --no-daemon
+
+      - name: Prepare plugin APK & merge into plugins.json
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p releases
+          cp plugin-health/build/outputs/apk/debug/plugin-health-debug.apk releases/WorkBench-Health-debug.apk
+          cp plugin-health/build/outputs/apk/release/plugin-health-release.apk releases/WorkBench-Health-release.apk
+          rm -f android_ci_release.keystore
+
+          python3 - <<'PY'
+          import datetime, hashlib, json, os, urllib.request
+
+          apk_path = "releases/WorkBench-Health-release.apk"
+          h = hashlib.sha256()
+          with open(apk_path, "rb") as f:
+              for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                  h.update(chunk)
+          sha256_hex = h.hexdigest()
+          size_bytes = os.path.getsize(apk_path)
+
+          repo = os.environ.get("GITHUB_REPOSITORY", "").strip()
+          manifest_url = f"https://github.com/{repo}/releases/download/latest/plugins.json"
+          manifest = {"schemaVersion": 2, "plugins": []}
+          try:
+              req = urllib.request.Request(manifest_url, headers={"Accept": "application/json"})
+              token = os.environ.get("GITHUB_TOKEN", "").strip()
+              if token:
+                  req.add_header("Authorization", f"Bearer {token}")
+              with urllib.request.urlopen(req, timeout=20) as resp:
+                  loaded = json.loads(resp.read().decode("utf-8"))
+                  if isinstance(loaded, dict):
+                      manifest = loaded
+          except Exception as e:
+              print(f"No existing plugins.json fetched ({e}); creating fresh entry.")
+
+          entry = {
+              "id": "health",
+              "name": "SATUSEHAT & JKN",
+              "packageName": "com.workkit.workbench.plugin.health",
+              "description": "Eksplorasi API FHIR R4 SATUSEHAT (193 op) & BPJS VClaim (87 endpoint) dengan dekripsi AES-256.",
+              "versionName": os.environ.get("PLUGIN_HEALTH_VERSION_NAME", "1.0.0"),
+              "versionCode": int(os.environ.get("PLUGIN_HEALTH_VERSION_CODE", "20000001")),
+              "downloadUrl": f"https://github.com/{repo}/releases/download/latest/WorkBench-Health-release.apk",
+              "sizeBytes": size_bytes,
+              "sha256": sha256_hex,
+              "minCoreVersionCode": 1,
+              "releaseNotes": f"Update mandiri plugin SATUSEHAT & JKN dari {repo} — arm64-v8a."
+          }
+
+          plugins = [p for p in manifest.get("plugins", []) if p.get("id") != "health"]
+          plugins.append(entry)
+          manifest["schemaVersion"] = 2
+          manifest["updatedAt"] = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+          manifest["plugins"] = plugins
+
+          with open("releases/plugins.json", "w", encoding="utf-8") as out:
+              json.dump(manifest, out, indent=2, ensure_ascii=False)
+          print(json.dumps(manifest, indent=2, ensure_ascii=False))
+          PY
+
+      - name: Update plugin assets in 'latest' GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: latest
+          files: |
+            releases/WorkBench-Health-release.apk
+            releases/WorkBench-Health-debug.apk
+            releases/plugins.json
+          overwrite_files: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

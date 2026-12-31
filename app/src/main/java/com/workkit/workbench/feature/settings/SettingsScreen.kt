@@ -23,8 +23,6 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.LightMode
-import androidx.compose.material.icons.outlined.Visibility
-import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -53,15 +51,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.workkit.workbench.BuildConfig
-import com.workkit.workbench.core.datastore.DEFAULT_BPJS_DEV_URL
-import com.workkit.workbench.core.datastore.DEFAULT_BPJS_PROD_URL
-import com.workkit.workbench.core.datastore.HealthCredentialsStore
 import com.workkit.workbench.core.designsystem.component.CompactTopAppBar
 import com.workkit.workbench.core.designsystem.theme.WorkBenchColors
 import com.workkit.workbench.domain.model.DohConfig
@@ -81,7 +74,6 @@ fun SettingsScreen(
     dohTesting: Boolean,
     dohTestOutcome: DohTestOutcome?,
     dohRestartRequired: Boolean,
-    credentialsStore: HealthCredentialsStore,
     onBack: () -> Unit,
     onToggleDarkTheme: () -> Unit,
     onToggleAdShield: (Boolean) -> Unit,
@@ -106,7 +98,7 @@ fun SettingsScreen(
 ) {
     val context = LocalContext.current
     val semantic = WorkBenchColors
-    val tabs = listOf("Umum", "Browser", "AdBlock", "Kesehatan")
+    val tabs = listOf("Umum", "Browser", "AdBlock")
     var selectedTab by remember { mutableIntStateOf(0) }
     var confirmClearSiteData by remember { mutableStateOf(false) }
 
@@ -117,15 +109,6 @@ fun SettingsScreen(
     var customDohUrl by remember(preferences.dohConfig.customUrl) { mutableStateOf(preferences.dohConfig.customUrl) }
     var exceptionInput by remember { mutableStateOf("") }
     var exceptionError by remember { mutableStateOf<String?>(null) }
-
-    // Encrypted health API credentials draft
-    var bpjsProd by remember { mutableStateOf(true) }
-    var bpjsDraftProd by remember { mutableStateOf(credentialsStore.loadBpjs(true)) }
-    var bpjsDraftDev by remember { mutableStateOf(credentialsStore.loadBpjs(false)) }
-    var ssProd by remember { mutableStateOf(true) }
-    var ssDraftProd by remember { mutableStateOf(credentialsStore.loadSatuSehat(true)) }
-    var ssDraftStg by remember { mutableStateOf(credentialsStore.loadSatuSehat(false)) }
-    var showSecrets by remember { mutableStateOf(false) }
 
     Column(
         modifier = modifier
@@ -234,9 +217,9 @@ fun SettingsScreen(
                         }
                     }
                     item {
-                        SettingsSectionCard("Modul & Plugin") {
+                        SettingsSectionCard("Update, Modul & Plugin") {
                             Text(
-                                text = "Pasang atau perbarui plugin Video Grab langsung dari GitHub Releases, serta aktif/nonaktifkan modul bawaan.",
+                                text = "Periksa pembaruan WorkBench Core (v${BuildConfig.VERSION_NAME}), pasang plugin Video Grab atau SATUSEHAT & JKN dari GitHub Releases, serta atur modul bawaan.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -244,7 +227,7 @@ fun SettingsScreen(
                                 onClick = onOpenPluginManager,
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
-                                Text("Kelola Modul & Plugin")
+                                Text("Periksa Update & Kelola Plugin")
                             }
                         }
                     }
@@ -537,181 +520,6 @@ fun SettingsScreen(
                                         }
                                     }
                                 }
-                            }
-                        }
-                    }
-                }
-
-                3 -> {
-                    item {
-                        val visual = if (showSecrets) VisualTransformation.None else PasswordVisualTransformation()
-                        val bpjsActive = if (bpjsProd) bpjsDraftProd else bpjsDraftDev
-                        val hasBpjsProd = bpjsDraftProd.consId.isNotBlank() && bpjsDraftProd.secretKey.isNotBlank() && bpjsDraftProd.userKey.isNotBlank()
-                        val hasBpjsDev = bpjsDraftDev.consId.isNotBlank() && bpjsDraftDev.secretKey.isNotBlank() && bpjsDraftDev.userKey.isNotBlank()
-
-                        SettingsSectionCard("BPJS VClaim (Terenkripsi AES-256)") {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    FilterChip(
-                                        selected = bpjsProd,
-                                        onClick = { bpjsProd = true },
-                                        label = { Text(if (hasBpjsProd) "Production ✓" else "Production") },
-                                    )
-                                    FilterChip(
-                                        selected = !bpjsProd,
-                                        onClick = { bpjsProd = false },
-                                        label = { Text(if (hasBpjsDev) "Dev ✓" else "Dev") },
-                                    )
-                                }
-                                IconButton(onClick = { showSecrets = !showSecrets }) {
-                                    Icon(
-                                        imageVector = if (showSecrets) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                                        contentDescription = "Tampilkan/sembunyikan rahasia",
-                                    )
-                                }
-                            }
-                            fun updateBpjs(transform: (com.workkit.workbench.core.datastore.BpjsCredentials) -> com.workkit.workbench.core.datastore.BpjsCredentials) {
-                                if (bpjsProd) bpjsDraftProd = transform(bpjsDraftProd) else bpjsDraftDev = transform(bpjsDraftDev)
-                            }
-                            OutlinedTextField(
-                                value = bpjsActive.baseUrl,
-                                onValueChange = { v -> updateBpjs { it.copy(baseUrl = v) } },
-                                label = { Text("Base URL (${if (bpjsProd) "Prod" else "Dev"})") },
-                                placeholder = { Text(if (bpjsProd) DEFAULT_BPJS_PROD_URL else DEFAULT_BPJS_DEV_URL) },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            OutlinedTextField(
-                                value = bpjsActive.consId,
-                                onValueChange = { v -> updateBpjs { it.copy(consId = v) } },
-                                label = { Text("ConsID") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            OutlinedTextField(
-                                value = bpjsActive.secretKey,
-                                onValueChange = { v -> updateBpjs { it.copy(secretKey = v) } },
-                                label = { Text("SecretKey") },
-                                visualTransformation = visual,
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            OutlinedTextField(
-                                value = bpjsActive.userKey,
-                                onValueChange = { v -> updateBpjs { it.copy(userKey = v) } },
-                                label = { Text("UserKey") },
-                                visualTransformation = visual,
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedTextField(
-                                    value = bpjsActive.kodePpk,
-                                    onValueChange = { v -> updateBpjs { it.copy(kodePpk = v) } },
-                                    label = { Text("kode_ppk") },
-                                    singleLine = true,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                OutlinedTextField(
-                                    value = bpjsActive.userWs,
-                                    onValueChange = { v -> updateBpjs { it.copy(userWs = v) } },
-                                    label = { Text("user_ws") },
-                                    singleLine = true,
-                                    modifier = Modifier.weight(1f),
-                                )
-                            }
-                            Button(
-                                onClick = {
-                                    credentialsStore.saveBpjs(bpjsDraftProd.copy(isProduction = true))
-                                    credentialsStore.saveBpjs(bpjsDraftDev.copy(isProduction = false))
-                                    Toast.makeText(context, "Kredensial BPJS disimpan aman", Toast.LENGTH_SHORT).show()
-                                },
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Text("Simpan Kredensial BPJS")
-                            }
-                        }
-                    }
-
-                    item {
-                        val visual = if (showSecrets) VisualTransformation.None else PasswordVisualTransformation()
-                        val ssActive = if (ssProd) ssDraftProd else ssDraftStg
-                        val hasSsProd = ssDraftProd.clientId.isNotBlank() && ssDraftProd.clientSecret.isNotBlank()
-                        val hasSsStg = ssDraftStg.clientId.isNotBlank() && ssDraftStg.clientSecret.isNotBlank()
-
-                        SettingsSectionCard("SATUSEHAT FHIR R4 (Terenkripsi AES-256)") {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                FilterChip(
-                                    selected = ssProd,
-                                    onClick = { ssProd = true },
-                                    label = { Text(if (hasSsProd) "Production ✓" else "Production") },
-                                )
-                                FilterChip(
-                                    selected = !ssProd,
-                                    onClick = { ssProd = false },
-                                    label = { Text(if (hasSsStg) "Staging ✓" else "Staging") },
-                                )
-                            }
-                            fun updateSs(transform: (com.workkit.workbench.core.datastore.SatuSehatCredentials) -> com.workkit.workbench.core.datastore.SatuSehatCredentials) {
-                                if (ssProd) ssDraftProd = transform(ssDraftProd) else ssDraftStg = transform(ssDraftStg)
-                            }
-                            OutlinedTextField(
-                                value = ssActive.baseUrl,
-                                onValueChange = { v -> updateSs { it.copy(baseUrl = v) } },
-                                label = { Text("FHIR Base URL") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            OutlinedTextField(
-                                value = ssActive.authUrl,
-                                onValueChange = { v -> updateSs { it.copy(authUrl = v) } },
-                                label = { Text("OAuth2 Auth URL") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            OutlinedTextField(
-                                value = ssActive.organizationId,
-                                onValueChange = { v -> updateSs { it.copy(organizationId = v) } },
-                                label = { Text("Organization ID") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            OutlinedTextField(
-                                value = ssActive.clientId,
-                                onValueChange = { v -> updateSs { it.copy(clientId = v) } },
-                                label = { Text("Client ID") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            OutlinedTextField(
-                                value = ssActive.clientSecret,
-                                onValueChange = { v -> updateSs { it.copy(clientSecret = v) } },
-                                label = { Text("Client Secret") },
-                                visualTransformation = visual,
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            OutlinedTextField(
-                                value = ssActive.accessToken,
-                                onValueChange = { v -> updateSs { it.copy(accessToken = v) } },
-                                label = { Text("Access Token (opsional)") },
-                                visualTransformation = visual,
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            Button(
-                                onClick = {
-                                    credentialsStore.saveSatuSehat(ssDraftProd.copy(isProduction = true))
-                                    credentialsStore.saveSatuSehat(ssDraftStg.copy(isProduction = false))
-                                    Toast.makeText(context, "Kredensial SATUSEHAT disimpan aman", Toast.LENGTH_SHORT).show()
-                                },
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Text("Simpan Kredensial SATUSEHAT")
                             }
                         }
                     }

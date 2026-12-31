@@ -1,4 +1,4 @@
-package com.workkit.workbench.feature.health
+package com.workkit.workbench.plugin.health
 
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
@@ -24,7 +24,7 @@ import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.WarningAmber
-import androidx.compose.material.icons.outlined.WrapText
+import androidx.compose.material.icons.automirrored.outlined.WrapText
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -49,7 +49,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.workkit.workbench.core.designsystem.theme.WorkBenchColors
 
 private enum class ResponseViewMode {
     SUMMARY,
@@ -632,7 +631,7 @@ private fun CodeBlock(
                     modifier = Modifier.size(34.dp),
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.WrapText,
+                        imageVector = Icons.AutoMirrored.Outlined.WrapText,
                         contentDescription = "Word wrap",
                         tint = if (wordWrap) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(18.dp),

@@ -1,4 +1,4 @@
-package com.workkit.workbench.feature.health
+package com.workkit.workbench.plugin.health
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue

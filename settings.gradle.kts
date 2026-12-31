@@ -24,3 +24,4 @@ dependencyResolutionManagement {
 rootProject.name = "WorkBenchNative"
 include(":app")
 include(":plugin-videograb")
+include(":plugin-health")

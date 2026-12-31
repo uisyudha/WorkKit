@@ -14,9 +14,16 @@ class PluginManifestHelperTest {
     fun parseManifest_filtersInvalidEntriesAndKeepsValid() {
         val raw = """
             {
-              "schemaVersion": 1,
+              "schemaVersion": 2,
               "updatedAt": "2026-12-31 01:00 UTC",
               "unknownFutureField": true,
+              "coreApp": {
+                "versionName": "2.0.0-native+10",
+                "versionCode": 20000010,
+                "downloadUrl": "https://github.com/user/WorkKit/releases/download/latest/WorkBench-release.apk",
+                "sizeBytes": 62914560,
+                "sha256": "$validSha"
+              },
               "plugins": [
                 {
                   "id": "videograb",
@@ -48,6 +55,19 @@ class PluginManifestHelperTest {
         assertEquals(1, manifest.plugins.size)
         assertEquals("videograb", manifest.plugins.first().id)
         assertEquals(21050000L, manifest.plugins.first().versionCode)
+        assertEquals(20000010L, manifest.coreApp?.versionCode)
+        assertEquals(
+            CoreUpdateStatus.UNKNOWN,
+            PluginManifestHelper.computeCoreUpdateStatus(null, 20000005L)
+        )
+        assertEquals(
+            CoreUpdateStatus.UPDATE_AVAILABLE,
+            PluginManifestHelper.computeCoreUpdateStatus(manifest.coreApp, 20000005L)
+        )
+        assertEquals(
+            CoreUpdateStatus.UP_TO_DATE,
+            PluginManifestHelper.computeCoreUpdateStatus(manifest.coreApp, 20000010L)
+        )
     }
 
     @Test

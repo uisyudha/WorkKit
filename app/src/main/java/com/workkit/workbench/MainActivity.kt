@@ -10,11 +10,9 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import com.workkit.workbench.core.common.AppLogger
 import com.workkit.workbench.core.database.MediaTaskDao
-import com.workkit.workbench.core.datastore.HealthCredentialsStore
 import com.workkit.workbench.core.navigation.WorkBenchAppRoot
 import com.workkit.workbench.feature.browser.BrowserTabManager
 import com.workkit.workbench.feature.downloads.DownloadManagerController
-import com.workkit.workbench.feature.health.HealthApiRepository
 import com.workkit.workbench.feature.plugins.PluginManagerRepository
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
@@ -24,8 +22,6 @@ class MainActivity : ComponentActivity() {
 
     @Inject lateinit var browserTabManager: BrowserTabManager
     @Inject lateinit var downloadManagerController: DownloadManagerController
-    @Inject lateinit var healthCredentialsStore: HealthCredentialsStore
-    @Inject lateinit var healthApiRepository: HealthApiRepository
     @Inject lateinit var pluginManagerRepository: PluginManagerRepository
     @Inject lateinit var mediaTaskDao: MediaTaskDao
     @Inject lateinit var appLogger: AppLogger
@@ -37,8 +33,6 @@ class MainActivity : ComponentActivity() {
             WorkBenchAppRoot(
                 browserTabManager = browserTabManager,
                 downloadManagerController = downloadManagerController,
-                healthCredentialsStore = healthCredentialsStore,
-                healthApiRepository = healthApiRepository,
                 pluginManagerRepository = pluginManagerRepository,
                 mediaTaskDao = mediaTaskDao,
                 appLogger = appLogger,

@@ -18,7 +18,7 @@
         android:roundIcon="@mipmap/ic_launcher"
         android:label="WorkBench Video Grab"
         android:supportsRtl="true"
-        android:theme="@android:style/Theme.Material.Light.NoActionBar"
+        android:theme="@style/Theme.VideoGrabPlugin"
         android:usesCleartextTraffic="true">
 
         <activity

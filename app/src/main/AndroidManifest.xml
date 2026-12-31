@@ -15,6 +15,7 @@
     <!-- Android 11+ package visibility for WorkBench companion plugins -->
     <queries>
         <package android:name="com.workkit.workbench.plugin.videograb" />
+        <package android:name="com.workkit.workbench.plugin.health" />
     </queries>
 
     <!-- Intentionally NO RECORD_AUDIO permission: voice search is not implemented. -->

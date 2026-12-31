@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
+    <queries>
+        <package android:name="com.workkit.workbench" />
+    </queries>
+
+    <!-- Intentionally NO RECORD_AUDIO permission and NO LAUNCHER category (launched seamlessly from WorkBench Core). -->
+
+    <application
+        android:allowBackup="false"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher"
+        android:label="WorkBench Kesehatan"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.HealthPlugin"
+        android:usesCleartextTraffic="false">
+
+        <activity
+            android:name=".HealthPluginActivity"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="com.workkit.workbench.action.OPEN_HEALTH_API" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
+    </application>
+</manifest>

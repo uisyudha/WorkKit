@@ -1,5 +1,7 @@
 package com.workkit.workbench.feature.plugins
 
+import android.app.Activity
+import android.app.ActivityOptions
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -10,7 +12,9 @@ import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import com.workkit.workbench.BuildConfig
+import com.workkit.workbench.R
 import com.workkit.workbench.core.common.AppLogger
+import com.workkit.workbench.domain.model.CoreAppReleaseInfo
 import com.workkit.workbench.domain.model.InstalledPluginInfo
 import com.workkit.workbench.domain.model.LogLevel
 import com.workkit.workbench.domain.model.PluginItemState
@@ -44,8 +48,15 @@ class PluginManagerRepository @Inject constructor(
         return BuildConfig.DEFAULT_PLUGIN_MANIFEST_URL
     }
 
+    fun getInstalledCoreVersionName(): String = BuildConfig.VERSION_NAME
+
+    fun getInstalledCoreVersionCode(): Long = BuildConfig.VERSION_CODE.toLong()
+
     fun isVideoGrabInstalled(): Boolean =
         inspectInstalledPlugin(WorkBenchPluginContract.VIDEO_GRAB_PACKAGE_NAME) != null
+
+    fun isHealthPluginInstalled(): Boolean =
+        inspectInstalledPlugin(WorkBenchPluginContract.HEALTH_API_PACKAGE_NAME) != null
 
     fun inspectInstalledPlugin(packageName: String): InstalledPluginInfo? {
         return runCatching {
@@ -70,8 +81,11 @@ class PluginManagerRepository @Inject constructor(
 
     fun buildItemStates(entries: List<RemotePluginEntry>): List<PluginItemState> {
         val coreCert = getCoreSigningCertSha256()
-        val effectiveEntries = entries.ifEmpty { PluginManifestHelper.defaultFallbackEntries() }
-        return effectiveEntries.map { entry ->
+        val fallback = PluginManifestHelper.defaultFallbackEntries()
+        val mergedByPkg = linkedMapOf<String, RemotePluginEntry>()
+        fallback.forEach { mergedByPkg[it.packageName] = it }
+        entries.forEach { mergedByPkg[it.packageName] = it }
+        return mergedByPkg.values.map { entry ->
             val installed = inspectInstalledPlugin(entry.packageName)
             val status = PluginManifestHelper.computeInstallStatus(
                 entry = entry,
@@ -114,7 +128,9 @@ class PluginManagerRepository @Inject constructor(
             appLogger.log(
                 "Plugin Manager",
                 "MANIFEST_OK",
-                "Katalog dimuat (${manifest.plugins.size} plugin tersedia)",
+                "Katalog dimuat (${manifest.plugins.size} plugin" +
+                    (if (manifest.coreApp != null) ", Core v${manifest.coreApp.versionName}" else "") +
+                    ")",
                 LogLevel.SUCCESS,
             )
         }.onFailure { err ->
@@ -130,35 +146,69 @@ class PluginManagerRepository @Inject constructor(
     suspend fun downloadAndVerifyPlugin(
         entry: RemotePluginEntry,
         onProgress: (progressPct: Int, downloadedBytes: Long, totalBytes: Long) -> Unit,
+    ): Result<File> = downloadAndVerifyApk(
+        id = entry.id,
+        displayName = entry.name,
+        versionName = entry.versionName,
+        versionCode = entry.versionCode,
+        downloadUrl = entry.downloadUrl,
+        expectedSizeBytes = entry.sizeBytes,
+        expectedSha256 = entry.sha256,
+        onProgress = onProgress,
+    )
+
+    suspend fun downloadAndVerifyCoreUpdate(
+        coreRelease: CoreAppReleaseInfo,
+        onProgress: (progressPct: Int, downloadedBytes: Long, totalBytes: Long) -> Unit,
+    ): Result<File> = downloadAndVerifyApk(
+        id = "workbench-core",
+        displayName = "WorkBench Core",
+        versionName = coreRelease.versionName,
+        versionCode = coreRelease.versionCode,
+        downloadUrl = coreRelease.downloadUrl,
+        expectedSizeBytes = coreRelease.sizeBytes,
+        expectedSha256 = coreRelease.sha256,
+        onProgress = onProgress,
+    )
+
+    private suspend fun downloadAndVerifyApk(
+        id: String,
+        displayName: String,
+        versionName: String,
+        versionCode: Long,
+        downloadUrl: String,
+        expectedSizeBytes: Long,
+        expectedSha256: String,
+        onProgress: (progressPct: Int, downloadedBytes: Long, totalBytes: Long) -> Unit,
     ): Result<File> = withContext(Dispatchers.IO) {
-        if (!PluginManifestHelper.validateDownloadUrl(entry.downloadUrl)) {
+        if (!PluginManifestHelper.validateDownloadUrl(downloadUrl)) {
             return@withContext Result.failure(
-                IllegalArgumentException("URL unduhan plugin tidak valid (wajib HTTPS dan berakhiran .apk).")
+                IllegalArgumentException("URL unduhan APK tidak valid (wajib HTTPS dan berakhiran .apk).")
             )
         }
-        if (!PluginManifestHelper.isValidSha256Hex(entry.sha256)) {
+        if (!PluginManifestHelper.isValidSha256Hex(expectedSha256)) {
             return@withContext Result.failure(
-                IllegalArgumentException("Checksum SHA-256 plugin tidak valid di plugins.json.")
+                IllegalArgumentException("Checksum SHA-256 $displayName tidak valid di plugins.json.")
             )
         }
 
         val apkDir = File(context.cacheDir, "plugin_apks").apply { mkdirs() }
-        val safeId = PluginManifestHelper.isSafeId(entry.id)
-        val outFile = File(apkDir, "${safeId}-${entry.versionCode}.apk")
-        val tmpFile = File(apkDir, "${safeId}-${entry.versionCode}.apk.part")
+        val safeId = PluginManifestHelper.isSafeId(id)
+        val outFile = File(apkDir, "${safeId}-${versionCode}.apk")
+        val tmpFile = File(apkDir, "${safeId}-${versionCode}.apk.part")
 
         try {
-            appLogger.log("Plugin Manager", "DOWNLOAD_START", "Mengunduh ${entry.name} v${entry.versionName}")
+            appLogger.log("Plugin Manager", "DOWNLOAD_START", "Mengunduh $displayName v$versionName")
             val request = Request.Builder()
-                .url(entry.downloadUrl.trim())
+                .url(downloadUrl.trim())
                 .build()
 
             okHttpClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
-                    throw IllegalStateException("Gagal mengunduh plugin (HTTP ${response.code}).")
+                    throw IllegalStateException("Gagal mengunduh $displayName (HTTP ${response.code}).")
                 }
                 val body = response.body ?: throw IllegalStateException("Isi unduhan kosong.")
-                val total = if (body.contentLength() > 0L) body.contentLength() else entry.sizeBytes
+                val total = if (body.contentLength() > 0L) body.contentLength() else expectedSizeBytes
                 val digest = MessageDigest.getInstance("SHA-256")
                 val buffer = ByteArray(64 * 1024)
                 var downloaded = 0L
@@ -187,9 +237,9 @@ class PluginManagerRepository @Inject constructor(
                 }
 
                 val actualSha256 = digest.digest().joinToString("") { "%02x".format(it) }
-                if (!actualSha256.equals(entry.sha256.trim(), ignoreCase = true)) {
+                if (!actualSha256.equals(expectedSha256.trim(), ignoreCase = true)) {
                     runCatching { tmpFile.delete() }
-                    throw SecurityException("Verifikasi SHA-256 gagal. Berkas APK plugin dibuang demi keamanan.")
+                    throw SecurityException("Verifikasi SHA-256 gagal. Berkas APK $displayName dibuang demi keamanan.")
                 }
 
                 if (outFile.exists()) outFile.delete()
@@ -203,7 +253,7 @@ class PluginManagerRepository @Inject constructor(
             appLogger.log(
                 "Plugin Manager",
                 "DOWNLOAD_OK",
-                "Unduhan & SHA-256 terverifikasi: ${entry.name} v${entry.versionName}",
+                "Unduhan & SHA-256 terverifikasi: $displayName v$versionName",
                 LogLevel.SUCCESS,
             )
             Result.success(outFile)
@@ -215,7 +265,7 @@ class PluginManagerRepository @Inject constructor(
             appLogger.log(
                 "Plugin Manager",
                 "DOWNLOAD_FAIL",
-                e.message ?: "Gagal mengunduh plugin ${entry.name}",
+                e.message ?: "Gagal mengunduh $displayName",
                 LogLevel.ERROR,
             )
             Result.failure(e)
@@ -242,7 +292,7 @@ class PluginManagerRepository @Inject constructor(
 
     fun launchPluginInstaller(apkFile: File): Result<Unit> = runCatching {
         if (!apkFile.exists() || apkFile.length() <= 0L) {
-            throw IllegalStateException("Berkas APK plugin tidak ditemukan.")
+            throw IllegalStateException("Berkas APK tidak ditemukan.")
         }
         if (!canInstallPackages()) {
             openInstallUnknownAppsSettings()
@@ -267,10 +317,13 @@ class PluginManagerRepository @Inject constructor(
         audioOutputDir: String,
         autoRegisterGallery: Boolean,
         darkTheme: Boolean,
+        callerActivity: Activity? = null,
     ): Boolean {
         val intent = Intent(WorkBenchPluginContract.ACTION_OPEN_VIDEO_GRAB).apply {
             setPackage(WorkBenchPluginContract.VIDEO_GRAB_PACKAGE_NAME)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (callerActivity == null) {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
             if (!initialUrl.isNullOrBlank()) {
                 putExtra(WorkBenchPluginContract.EXTRA_INITIAL_URL, initialUrl.trim())
             }
@@ -279,8 +332,35 @@ class PluginManagerRepository @Inject constructor(
             putExtra(WorkBenchPluginContract.EXTRA_AUTO_REGISTER_GALLERY, autoRegisterGallery)
             putExtra(WorkBenchPluginContract.EXTRA_DARK_THEME, darkTheme)
         }
+        return launchPluginIntent(intent, callerActivity)
+    }
+
+    fun openHealthPlugin(
+        darkTheme: Boolean,
+        callerActivity: Activity? = null,
+    ): Boolean {
+        val intent = Intent(WorkBenchPluginContract.ACTION_OPEN_HEALTH_API).apply {
+            setPackage(WorkBenchPluginContract.HEALTH_API_PACKAGE_NAME)
+            if (callerActivity == null) {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            putExtra(WorkBenchPluginContract.EXTRA_DARK_THEME, darkTheme)
+        }
+        return launchPluginIntent(intent, callerActivity)
+    }
+
+    private fun launchPluginIntent(intent: Intent, callerActivity: Activity?): Boolean {
         return try {
-            context.startActivity(intent)
+            if (callerActivity != null) {
+                val options = ActivityOptions.makeCustomAnimation(
+                    callerActivity,
+                    R.anim.plugin_slide_in_right,
+                    R.anim.plugin_slide_out_left,
+                ).toBundle()
+                callerActivity.startActivity(intent, options)
+            } else {
+                context.startActivity(intent)
+            }
             true
         } catch (_: ActivityNotFoundException) {
             false

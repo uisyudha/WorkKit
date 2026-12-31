@@ -12,6 +12,10 @@ object WorkBenchPluginContract {
     const val VIDEO_GRAB_PACKAGE_NAME = "com.workkit.workbench.plugin.videograb"
     const val ACTION_OPEN_VIDEO_GRAB = "com.workkit.workbench.action.OPEN_VIDEO_GRAB"
 
+    const val HEALTH_API_PLUGIN_ID = "health"
+    const val HEALTH_API_PACKAGE_NAME = "com.workkit.workbench.plugin.health"
+    const val ACTION_OPEN_HEALTH_API = "com.workkit.workbench.action.OPEN_HEALTH_API"
+
     const val EXTRA_INITIAL_URL = "initial_url"
     const val EXTRA_VIDEO_OUTPUT_DIR = "video_output_dir"
     const val EXTRA_AUDIO_OUTPUT_DIR = "audio_output_dir"
@@ -22,15 +26,25 @@ object WorkBenchPluginContract {
         ToolId.COMPRESSOR,
         ToolId.EDITOR,
         ToolId.IMAGE_CONVERTER,
-        ToolId.HEALTH_API,
         ToolId.DOWNLOAD_MANAGER,
     )
 }
 
 @Serializable
+data class CoreAppReleaseInfo(
+    val versionName: String = "",
+    val versionCode: Long = 0L,
+    val downloadUrl: String = "",
+    val sizeBytes: Long = 0L,
+    val sha256: String = "",
+    val releaseNotes: String = "",
+)
+
+@Serializable
 data class PluginManifest(
     val schemaVersion: Int = 1,
     val updatedAt: String = "",
+    val coreApp: CoreAppReleaseInfo? = null,
     val plugins: List<RemotePluginEntry> = emptyList(),
 )
 
@@ -55,6 +69,12 @@ data class InstalledPluginInfo(
     val versionCode: Long,
     val certSha256: String? = null,
 )
+
+enum class CoreUpdateStatus(val label: String) {
+    UNKNOWN("Belum Dicek"),
+    UP_TO_DATE("Sudah Terbaru"),
+    UPDATE_AVAILABLE("Update Tersedia"),
+}
 
 enum class PluginInstallStatus(val label: String) {
     NOT_INSTALLED("Belum Terpasang"),
@@ -84,7 +104,19 @@ object PluginManifestHelper {
             id = WorkBenchPluginContract.VIDEO_GRAB_PLUGIN_ID,
             name = "Video Grab",
             packageName = WorkBenchPluginContract.VIDEO_GRAB_PACKAGE_NAME,
-            description = "Ekstraktor Python yt-dlp untuk unduh video MP4 & audio (M4A/WEBM/OPUS).",
+            description = "Ekstraktor Python yt-dlp untuk unduh video MP4 & audio saja (M4A/WEBM/OPUS).",
+            versionName = "—",
+            versionCode = 0L,
+            downloadUrl = "",
+            sizeBytes = 0L,
+            sha256 = "",
+            minCoreVersionCode = 1,
+        ),
+        RemotePluginEntry(
+            id = WorkBenchPluginContract.HEALTH_API_PLUGIN_ID,
+            name = "SATUSEHAT & JKN",
+            packageName = WorkBenchPluginContract.HEALTH_API_PACKAGE_NAME,
+            description = "Eksplorasi API FHIR R4 SATUSEHAT (193 op) & BPJS VClaim (87 endpoint) dengan dekripsi AES-256.",
             versionName = "—",
             versionCode = 0L,
             downloadUrl = "",
@@ -102,7 +134,10 @@ object PluginManifestHelper {
                 entry.name.isNotBlank() &&
                 entry.versionCode > 0L
         }
-        parsed.copy(plugins = validPlugins)
+        val validCore = parsed.coreApp?.takeIf {
+            it.versionCode > 0L && it.versionName.isNotBlank()
+        }
+        parsed.copy(coreApp = validCore, plugins = validPlugins)
     }
 
     fun isValidSha256Hex(hex: String): Boolean = SHA256_REGEX.matches(hex.trim())
@@ -134,6 +169,20 @@ object PluginManifestHelper {
             }
         }
         return trimmed
+    }
+
+    fun computeCoreUpdateStatus(
+        coreRelease: CoreAppReleaseInfo?,
+        installedVersionCode: Long,
+    ): CoreUpdateStatus {
+        if (coreRelease == null || coreRelease.versionCode <= 0L) {
+            return CoreUpdateStatus.UNKNOWN
+        }
+        return if (coreRelease.versionCode > installedVersionCode) {
+            CoreUpdateStatus.UPDATE_AVAILABLE
+        } else {
+            CoreUpdateStatus.UP_TO_DATE
+        }
     }
 
     fun computeInstallStatus(

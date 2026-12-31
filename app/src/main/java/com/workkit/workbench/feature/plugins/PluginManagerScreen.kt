@@ -31,6 +31,7 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.HealthAndSafety
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.SystemUpdateAlt
 import androidx.compose.material.icons.outlined.VerifiedUser
@@ -71,6 +72,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.workkit.workbench.core.designsystem.component.CompactTopAppBar
 import com.workkit.workbench.core.designsystem.theme.WorkBenchColors
+import com.workkit.workbench.domain.model.CoreAppReleaseInfo
+import com.workkit.workbench.domain.model.CoreUpdateStatus
 import com.workkit.workbench.domain.model.PluginInstallStatus
 import com.workkit.workbench.domain.model.PluginItemState
 import com.workkit.workbench.domain.model.PluginManifestHelper
@@ -80,6 +83,8 @@ import com.workkit.workbench.domain.model.WorkBenchPluginContract
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
+private const val CORE_DOWNLOAD_ID = "__workbench_core__"
+
 @Composable
 fun PluginManagerScreen(
     repository: PluginManagerRepository,
@@ -88,6 +93,7 @@ fun PluginManagerScreen(
     onSaveManifestUrl: (String) -> Unit,
     onSetModuleEnabled: (ToolId, Boolean) -> Unit,
     onOpenVideoGrab: () -> Unit,
+    onOpenHealthPlugin: () -> Unit,
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -96,7 +102,10 @@ fun PluginManagerScreen(
     val semantic = WorkBenchColors
 
     val activeManifestUrl = remember(customManifestUrl) { repository.resolveManifestUrl(customManifestUrl) }
+    val installedCoreName = remember { repository.getInstalledCoreVersionName() }
+    val installedCoreCode = remember { repository.getInstalledCoreVersionCode() }
 
+    var coreRelease by remember { mutableStateOf<CoreAppReleaseInfo?>(null) }
     var remoteEntries by remember { mutableStateOf(PluginManifestHelper.defaultFallbackEntries()) }
     var pluginItems by remember { mutableStateOf(repository.buildItemStates(remoteEntries)) }
     var manifestUpdatedAt by remember { mutableStateOf("") }
@@ -118,7 +127,7 @@ fun PluginManagerScreen(
 
     val loadManifest: (String) -> Unit = { targetUrl ->
         if (targetUrl.isBlank()) {
-            manifestError = "Atur sumber repo GitHub (format owner/repo) untuk mengecek pembaruan plugin."
+            manifestError = "Atur sumber repo GitHub (format owner/repo) untuk mengecek pembaruan."
             refreshInstalledStates()
         } else {
             scope.launch {
@@ -126,6 +135,7 @@ fun PluginManagerScreen(
                 manifestError = null
                 val res = repository.fetchManifest(targetUrl)
                 res.onSuccess { manifest ->
+                    coreRelease = manifest.coreApp
                     if (manifest.plugins.isNotEmpty()) {
                         remoteEntries = manifest.plugins
                     }
@@ -159,6 +169,32 @@ fun PluginManagerScreen(
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
             downloadJob?.cancel()
+        }
+    }
+
+    val startCoreUpdateDownload: (CoreAppReleaseInfo) -> Unit = { release ->
+        if (downloadingId == null) {
+            downloadPct = 0
+            downloadNote = "Menghubungi GitHub Releases..."
+            downloadingId = CORE_DOWNLOAD_ID
+            downloadJob = scope.launch {
+                val res = repository.downloadAndVerifyCoreUpdate(release) { pct, done, total ->
+                    downloadPct = pct
+                    downloadNote = if (total > 0L) {
+                        "${PluginManifestHelper.formatBytes(done)} / ${PluginManifestHelper.formatBytes(total)}"
+                    } else {
+                        PluginManifestHelper.formatBytes(done)
+                    }
+                }
+                downloadingId = null
+                res.onSuccess { apkFile ->
+                    repository.launchPluginInstaller(apkFile).onFailure { err ->
+                        Toast.makeText(context, err.message ?: "Gagal membuka installer", Toast.LENGTH_LONG).show()
+                    }
+                }.onFailure { err ->
+                    Toast.makeText(context, err.message ?: "Gagal mengunduh update WorkBench", Toast.LENGTH_LONG).show()
+                }
+            }
         }
     }
 
@@ -340,7 +376,27 @@ fun PluginManagerScreen(
                 }
             }
 
-            // 2. External Companion Plugins (On-Demand from GitHub)
+            // 2. WorkBench Core Self-Update Card
+            item(key = "core_update") {
+                CoreAppUpdateCard(
+                    installedVersionName = installedCoreName,
+                    installedVersionCode = installedCoreCode,
+                    coreRelease = coreRelease,
+                    isChecking = loadingManifest,
+                    isDownloading = downloadingId == CORE_DOWNLOAD_ID,
+                    downloadPct = downloadPct,
+                    downloadNote = downloadNote,
+                    anyDownloading = downloadingId != null,
+                    onCheckUpdate = { loadManifest(activeManifestUrl) },
+                    onDownloadUpdate = { rel -> startCoreUpdateDownload(rel) },
+                    onCancelDownload = {
+                        downloadJob?.cancel()
+                        downloadingId = null
+                    },
+                )
+            }
+
+            // 3. External Companion Plugins (On-Demand from GitHub)
             item(key = "plugins_section") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
@@ -371,8 +427,9 @@ fun PluginManagerScreen(
                                         downloadingId = null
                                     },
                                     onOpen = {
-                                        if (item.entry.packageName == WorkBenchPluginContract.VIDEO_GRAB_PACKAGE_NAME) {
-                                            onOpenVideoGrab()
+                                        when (item.entry.packageName) {
+                                            WorkBenchPluginContract.VIDEO_GRAB_PACKAGE_NAME -> onOpenVideoGrab()
+                                            WorkBenchPluginContract.HEALTH_API_PACKAGE_NAME -> onOpenHealthPlugin()
                                         }
                                     },
                                     onUninstall = {
@@ -392,7 +449,7 @@ fun PluginManagerScreen(
                 }
             }
 
-            // 3. Built-in Tool Toggles (Core modules kept lightweight inside :app)
+            // 4. Built-in Tool Toggles (Core modules kept lightweight inside :app)
             item(key = "builtin_section") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
@@ -541,6 +598,193 @@ fun PluginManagerScreen(
 }
 
 @Composable
+private fun CoreAppUpdateCard(
+    installedVersionName: String,
+    installedVersionCode: Long,
+    coreRelease: CoreAppReleaseInfo?,
+    isChecking: Boolean,
+    isDownloading: Boolean,
+    downloadPct: Int,
+    downloadNote: String,
+    anyDownloading: Boolean,
+    onCheckUpdate: () -> Unit,
+    onDownloadUpdate: (CoreAppReleaseInfo) -> Unit,
+    onCancelDownload: () -> Unit,
+) {
+    val semantic = WorkBenchColors
+    val status = PluginManifestHelper.computeCoreUpdateStatus(coreRelease, installedVersionCode)
+    val canDownload = coreRelease != null &&
+        PluginManifestHelper.validateDownloadUrl(coreRelease.downloadUrl) &&
+        PluginManifestHelper.isValidSha256Hex(coreRelease.sha256)
+
+    val (badgeBg, badgeFg) = when (status) {
+        CoreUpdateStatus.UPDATE_AVAILABLE -> semantic.warningContainer to semantic.onWarningContainer
+        CoreUpdateStatus.UP_TO_DATE -> semantic.successContainer to semantic.onSuccessContainer
+        CoreUpdateStatus.UNKNOWN -> MaterialTheme.colorScheme.surfaceContainerHigh to MaterialTheme.colorScheme.onSurfaceVariant
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = "Aplikasi Utama (Core)",
+            style = MaterialTheme.typography.titleSmall.copy(
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+            ),
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.padding(horizontal = 2.dp),
+        )
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.Top,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MaterialTheme.colorScheme.primaryContainer),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Public,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(21.dp),
+                        )
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = "WorkBench",
+                                style = MaterialTheme.typography.titleSmall.copy(
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                ),
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = badgeBg,
+                            ) {
+                                Text(
+                                    text = status.label,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    ),
+                                    color = badgeFg,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
+                        val meta = buildList {
+                            add("Terpasang v$installedVersionName")
+                            if (coreRelease != null && coreRelease.versionCode > 0L) {
+                                add("Rilis v${coreRelease.versionName}")
+                            }
+                            if (coreRelease != null) {
+                                val sizeLabel = PluginManifestHelper.formatBytes(coreRelease.sizeBytes)
+                                if (sizeLabel.isNotBlank()) add(sizeLabel)
+                            }
+                        }
+                        Text(
+                            text = meta.joinToString(" · "),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (!coreRelease?.releaseNotes.isNullOrBlank()) {
+                            Text(
+                                text = coreRelease!!.releaseNotes,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+
+                if (isDownloading) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        LinearProgressIndicator(
+                            progress = { downloadPct.coerceIn(0, 100) / 100f },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(4.dp)),
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "$downloadNote ($downloadPct%)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            TextButton(
+                                onClick = onCancelDownload,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            ) {
+                                Text("Batal", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (status == CoreUpdateStatus.UPDATE_AVAILABLE && canDownload && coreRelease != null) {
+                            Button(
+                                enabled = !anyDownloading,
+                                onClick = { onDownloadUpdate(coreRelease) },
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Icon(Icons.Outlined.SystemUpdateAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Unduh & Perbarui", maxLines = 1)
+                            }
+                        }
+                        OutlinedButton(
+                            enabled = !isChecking && !anyDownloading,
+                            onClick = onCheckUpdate,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = if (status == CoreUpdateStatus.UPDATE_AVAILABLE && canDownload) {
+                                Modifier
+                            } else {
+                                Modifier.weight(1f)
+                            },
+                        ) {
+                            Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(if (isChecking) "Memeriksa..." else "Periksa Update", maxLines = 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun PluginEntryRow(
     item: PluginItemState,
     isDownloading: Boolean,
@@ -557,6 +801,11 @@ private fun PluginEntryRow(
     val hasDownloadableManifest =
         PluginManifestHelper.validateDownloadUrl(entry.downloadUrl) &&
             PluginManifestHelper.isValidSha256Hex(entry.sha256)
+
+    val isHealth = entry.packageName == WorkBenchPluginContract.HEALTH_API_PACKAGE_NAME
+    val iconBg = if (isHealth) semantic.tileGreenBg else semantic.tileBlueBg
+    val iconFg = if (isHealth) semantic.tileGreenFg else semantic.tileBlueFg
+    val iconVector = if (isHealth) Icons.Outlined.HealthAndSafety else Icons.Outlined.Download
 
     val (badgeBg, badgeFg) = when (item.status) {
         PluginInstallStatus.INSTALLED -> semantic.successContainer to semantic.onSuccessContainer
@@ -580,12 +829,12 @@ private fun PluginEntryRow(
                 modifier = Modifier
                     .size(42.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .background(semantic.tileBlueBg),
+                    .background(iconBg),
             ) {
                 Icon(
-                    imageVector = Icons.Outlined.Download,
+                    imageVector = iconVector,
                     contentDescription = null,
-                    tint = semantic.tileBlueFg,
+                    tint = iconFg,
                     modifier = Modifier.size(21.dp),
                 )
             }
@@ -789,7 +1038,6 @@ private fun builtinIcon(tool: ToolId) = when (tool) {
     ToolId.COMPRESSOR -> Icons.Outlined.Compress
     ToolId.EDITOR -> Icons.Outlined.ContentCut
     ToolId.IMAGE_CONVERTER -> Icons.Outlined.Image
-    ToolId.HEALTH_API -> Icons.Outlined.HealthAndSafety
     ToolId.DOWNLOAD_MANAGER -> Icons.Outlined.Downloading
     else -> Icons.AutoMirrored.Outlined.OpenInNew
 }

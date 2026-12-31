@@ -86,6 +86,7 @@ fun ToolsHubScreen(
     uiState: WorkBenchUiState,
     onOpenTool: (ToolId) -> Unit,
     isVideoGrabInstalled: Boolean = false,
+    isHealthPluginInstalled: Boolean = false,
     onOpenPluginManager: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -160,10 +161,10 @@ fun ToolsHubScreen(
             ToolCardMeta(
                 id = ToolId.HEALTH_API,
                 category = ToolCategory.API,
-                description = "Eksplorasi API FHIR R4 SATUSEHAT (193 op) & BPJS VClaim (87 endpoint)",
-                keywords = "api health satusehat fhir jkn bpjs vclaim",
-                defaultBadge = "FHIR / JKN",
-                badgeTone = BadgeTone.SUCCESS,
+                description = "Plugin on-demand FHIR R4 SATUSEHAT (193 op) & BPJS VClaim (87 endpoint)",
+                keywords = "api health satusehat fhir jkn bpjs vclaim plugin",
+                defaultBadge = "Plugin",
+                badgeTone = BadgeTone.ACCENT,
                 icon = Icons.Outlined.HealthAndSafety,
                 iconTinted = true,
             ),
@@ -185,6 +186,7 @@ fun ToolsHubScreen(
         modules.filter { mod ->
             mod.id == ToolId.SMART_BROWSER ||
                 mod.id == ToolId.VIDEO_GRAB ||
+                mod.id == ToolId.HEALTH_API ||
                 !disabledModules.contains(mod.id.name)
         }
     }
@@ -259,10 +261,9 @@ fun ToolsHubScreen(
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         Text(
-                            text = if (isVideoGrabInstalled) {
-                                "Video Grab terpasang · cek pembaruan & atur modul bawaan"
-                            } else {
-                                "Pasang plugin Video Grab dari GitHub & atur modul bawaan"
+                            text = buildString {
+                                val installedCount = listOf(isVideoGrabInstalled, isHealthPluginInstalled).count { it }
+                                append("$installedCount/2 plugin terpasang · cek update WorkBench & atur modul")
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -332,6 +333,7 @@ fun ToolsHubScreen(
             items(filtered, key = { it.id.name }) { meta ->
                 val dynamicBadge = when (meta.id) {
                     ToolId.VIDEO_GRAB -> if (isVideoGrabInstalled) "Terpasang" to BadgeTone.SUCCESS else "Pasang" to BadgeTone.ACCENT
+                    ToolId.HEALTH_API -> if (isHealthPluginInstalled) "Terpasang" to BadgeTone.SUCCESS else "Pasang" to BadgeTone.ACCENT
                     ToolId.DOWNLOAD_MANAGER -> if (activeDownloadCount > 0) "$activeDownloadCount aktif" to BadgeTone.WARNING else meta.defaultBadge to meta.badgeTone
                     ToolId.COMPRESSOR -> if (activeCompressorCount > 0) "$activeCompressorCount aktif" to BadgeTone.WARNING else meta.defaultBadge to meta.badgeTone
                     ToolId.EDITOR -> if (activeEditorCount > 0) "$activeEditorCount aktif" to BadgeTone.WARNING else meta.defaultBadge to meta.badgeTone

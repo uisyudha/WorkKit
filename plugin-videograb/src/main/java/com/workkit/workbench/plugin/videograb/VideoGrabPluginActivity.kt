@@ -2,6 +2,7 @@ package com.workkit.workbench.plugin.videograb
 
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -22,6 +23,18 @@ class VideoGrabPluginActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            overrideActivityTransition(
+                OVERRIDE_TRANSITION_OPEN,
+                R.anim.plugin_slide_in_right,
+                R.anim.plugin_slide_out_left,
+            )
+            overrideActivityTransition(
+                OVERRIDE_TRANSITION_CLOSE,
+                R.anim.plugin_slide_in_left,
+                R.anim.plugin_slide_out_right,
+            )
+        }
         enableEdgeToEdge()
         extractorEngine = VideoGrabExtractorEngine(applicationContext)
         applyLaunchIntent(intent)
@@ -38,6 +51,14 @@ class VideoGrabPluginActivity : ComponentActivity() {
                     onBack = { finish() },
                 )
             }
+        }
+    }
+
+    override fun finish() {
+        super.finish()
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            @Suppress("DEPRECATION")
+            overridePendingTransition(R.anim.plugin_slide_in_left, R.anim.plugin_slide_out_right)
         }
     }
 
@@ -71,7 +92,7 @@ class VideoGrabPluginActivity : ComponentActivity() {
         if (!VideoGrabParser.isValidHttpUrl(url)) return
         val coreIntent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
             setPackage(CORE_PACKAGE_NAME)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         }
         val openedCore = runCatching { startActivity(coreIntent) }.isSuccess
         if (!openedCore) {

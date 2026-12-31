@@ -1,7 +1,8 @@
-package com.workkit.workbench.feature.health
+package com.workkit.workbench.plugin.health
 
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -14,8 +15,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -32,7 +35,7 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Key
-import androidx.compose.material.icons.outlined.ManageSearch
+import androidx.compose.material.icons.automirrored.outlined.ManageSearch
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material.icons.outlined.Search
@@ -83,13 +86,6 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.workkit.workbench.core.common.AppLogger
-import com.workkit.workbench.core.datastore.BpjsCredentials
-import com.workkit.workbench.core.datastore.HealthCredentialsStore
-import com.workkit.workbench.core.datastore.SatuSehatCredentials
-import com.workkit.workbench.core.designsystem.component.CompactTopAppBar
-import com.workkit.workbench.core.designsystem.theme.WorkBenchColors
-import com.workkit.workbench.domain.model.LogLevel
 import kotlinx.coroutines.launch
 import java.util.UUID
 
@@ -477,7 +473,13 @@ fun HealthApiScreen(
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .statusBarsPadding()
+            .navigationBarsPadding(),
+    ) {
         CompactTopAppBar(
             title = {
                 Text(
@@ -1622,7 +1624,7 @@ private fun BpjsWorkspace(
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                     ) {
                         Icon(
-                            imageVector = Icons.Outlined.ManageSearch,
+                            imageVector = Icons.AutoMirrored.Outlined.ManageSearch,
                             contentDescription = "Cari semua $totalEndpointCount endpoint",
                             tint = MaterialTheme.colorScheme.onSecondaryContainer,
                             modifier = Modifier.size(20.dp),

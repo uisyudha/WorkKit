@@ -1,12 +1,9 @@
-package com.workkit.workbench.core.datastore
+package com.workkit.workbench.plugin.health
 
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
-import dagger.hilt.android.qualifiers.ApplicationContext
-import javax.inject.Inject
-import javax.inject.Singleton
 
 data class BpjsCredentials(
     val isProduction: Boolean = false,
@@ -40,9 +37,8 @@ const val DEFAULT_SS_PROD_AUTH = "https://api-satusehat.kemkes.go.id/oauth2/v1"
  * Stores sensitive BPJS VClaim & SATUSEHAT OAuth2 credentials using Android Keystore-backed
  * EncryptedSharedPreferences (AES-256-GCM). Never stores secrets in plain text.
  */
-@Singleton
-class HealthCredentialsStore @Inject constructor(
-    @ApplicationContext private val context: Context,
+class HealthCredentialsStore(
+    private val context: Context,
 ) {
     private val prefs: SharedPreferences by lazy {
         runCatching {

@@ -1,9 +1,6 @@
-package com.workkit.workbench.feature.health
+package com.workkit.workbench.plugin.health
 
 import android.content.Context
-import com.workkit.workbench.core.datastore.BpjsCredentials
-import com.workkit.workbench.core.datastore.SatuSehatCredentials
-import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -21,8 +18,6 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
-import javax.inject.Inject
-import javax.inject.Singleton
 
 data class HealthApiResponse(
     val statusCode: Int,
@@ -48,9 +43,8 @@ data class SatuSehatTokenOutcome(
     val error: String? = null,
 )
 
-@Singleton
-class HealthApiRepository @Inject constructor(
-    @ApplicationContext private val context: Context,
+class HealthApiRepository(
+    private val context: Context,
     private val okHttpClient: OkHttpClient,
     private val json: Json,
 ) {

@@ -307,10 +307,17 @@ fun BrowserHomeScreen(
                 Triple(ToolId.IMAGE_CONVERTER, "Gambar", Icons.Outlined.Image) to (semantic.tileBlueBg to semantic.tileBlueFg),
             )
             val activeQuickTools = allQuickCandidates
-                .filter { (meta, _) -> meta.first == ToolId.VIDEO_GRAB || !disabled.contains(meta.first.name) }
+                .filter { (meta, _) ->
+                    meta.first == ToolId.VIDEO_GRAB ||
+                        meta.first == ToolId.HEALTH_API ||
+                        !disabled.contains(meta.first.name)
+                }
                 .take(4)
             val visibleModuleCount = ToolId.entries.count { tool ->
-                tool == ToolId.SMART_BROWSER || tool == ToolId.VIDEO_GRAB || !disabled.contains(tool.name)
+                tool == ToolId.SMART_BROWSER ||
+                    tool == ToolId.VIDEO_GRAB ||
+                    tool == ToolId.HEALTH_API ||
+                    !disabled.contains(tool.name)
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
