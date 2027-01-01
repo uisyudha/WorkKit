@@ -27,9 +27,11 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -390,17 +392,20 @@ fun SmartBrowserScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(if (hideBrowserChrome) Color.Black else headerBg)
             .let { base ->
-                if (hideBrowserChrome) base else base.windowInsetsPadding(WindowInsets.safeDrawing)
+                if (hideBrowserChrome) base.background(Color.Black)
+                else base
             },
     ) {
-        // Compact 54dp Chrome-style Top Toolbar (hidden during video fullscreen / PiP!)
+        // Compact Chrome-style Top Toolbar (hidden during video fullscreen / PiP!)
         if (!hideBrowserChrome) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(headerBg),
+                .background(headerBg)
+                .windowInsetsPadding(
+                    WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
+                ),
         ) {
             Column {
                 Row(
@@ -823,35 +828,14 @@ fun SmartBrowserScreen(
         }
         }
 
-        // Full-Screen GeckoView Viewport (TextureView ensures reliable compositing inside Compose NavHost/overlays)
+        // Full-Screen GeckoView Viewport (isolated composable with SurfaceView backend
+        // for zero-copy HWC scrolling & hardware video playback without Compose overdraw)
         if (activeSession != null && activeSession.isOpen) {
-            val bgColor = if (isDarkTheme || isPrivateActive) 0xFF18181B.toInt() else 0xFFFFFFFF.toInt()
-            AndroidView(
+            GeckoViewport(
+                activeSession = activeSession,
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
-                factory = { ctx ->
-                    GeckoView(ctx).apply {
-                        setViewBackend(GeckoView.BACKEND_TEXTURE_VIEW)
-                        setBackgroundColor(bgColor)
-                        coverUntilFirstPaint(android.graphics.Color.TRANSPARENT)
-                        setSession(activeSession)
-                        activeSession.setActive(true)
-                    }
-                },
-                update = { view ->
-                    view.setBackgroundColor(bgColor)
-                    if (view.session !== activeSession) {
-                        view.coverUntilFirstPaint(android.graphics.Color.TRANSPARENT)
-                        view.releaseSession()
-                        view.setSession(activeSession)
-                        activeSession.setActive(true)
-                    }
-                },
-                onRelease = { view ->
-                    // Release view attachment WITHOUT closing the persistent session!
-                    view.releaseSession()
-                },
             )
         } else {
             Column(
@@ -881,6 +865,18 @@ fun SmartBrowserScreen(
                 onOpenTab = { url -> onOpenUrlFromSheet(url) },
                 onEnterPip = onEnterPip,
                 onDismiss = onDismissMiniPlayer,
+            )
+        }
+
+        // Bottom inset strip matching header/private theme without drawing behind SurfaceView
+        if (!hideBrowserChrome) {
+            Spacer(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(headerBg)
+                    .windowInsetsPadding(
+                        WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)
+                    ),
             )
         }
     }
@@ -1508,6 +1504,45 @@ fun SmartBrowserScreen(
             onDismiss = { showDiagnosticsDialog = false },
         )
     }
+}
+
+/**
+ * Isolated GeckoView host so frequent toolbar/progress/shield state updates never
+ * re-run [AndroidView]'s update block or trigger view invalidations during scroll or video.
+ *
+ * Uses [GeckoView.BACKEND_SURFACE_VIEW] (direct Hardware Composer surface) with a strictly
+ * transparent container background and cover color so the punched SurfaceView hole is never
+ * obscured by an opaque white View background.
+ */
+@Composable
+private fun GeckoViewport(
+    activeSession: GeckoSession,
+    modifier: Modifier = Modifier,
+) {
+    AndroidView(
+        modifier = modifier,
+        factory = { ctx ->
+            GeckoView(ctx).apply {
+                setViewBackend(GeckoView.BACKEND_SURFACE_VIEW)
+                setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                coverUntilFirstPaint(android.graphics.Color.TRANSPARENT)
+                setSession(activeSession)
+                activeSession.setActive(true)
+            }
+        },
+        update = { view ->
+            if (view.session !== activeSession) {
+                view.coverUntilFirstPaint(android.graphics.Color.TRANSPARENT)
+                view.releaseSession()
+                view.setSession(activeSession)
+                activeSession.setActive(true)
+            }
+        },
+        onRelease = { view ->
+            // Release view attachment WITHOUT closing the persistent session!
+            view.releaseSession()
+        },
+    )
 }
 
 @Composable

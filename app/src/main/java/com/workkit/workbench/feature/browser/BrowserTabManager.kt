@@ -1315,7 +1315,10 @@ class BrowserTabManager @Inject constructor(
             }
 
             override fun onProgressChange(session: GeckoSession, progress: Int) {
-                updateTab(tabId) { it.copy(progress = progress, isLoading = progress in 1..99) }
+                val loading = progress in 1..99
+                val current = _state.value.tabs.firstOrNull { it.id == tabId } ?: return
+                if (current.progress == progress && current.isLoading == loading) return
+                updateTab(tabId) { it.copy(progress = progress, isLoading = loading) }
             }
 
             override fun onPageStop(session: GeckoSession, success: Boolean) {

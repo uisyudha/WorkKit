@@ -78,11 +78,10 @@ app/src/main/
 Pelanggaran pada poin berikut pernah menyebabkan regresi berat di perangkat nyata:
 
 1. **Smart Browser / GeckoView (`SmartBrowserScreen.kt`, `WorkBenchAppRoot.kt`, `content.js`):**
-   - Wajib gunakan **`GeckoView.BACKEND_TEXTURE_VIEW`** (jangan `BACKEND_SURFACE_VIEW` — menyebabkan layar putih/hitam kosong saat kembali dari minimize atau navigasi).
-   - Gunakan `coverUntilFirstPaint(android.graphics.Color.TRANSPARENT)` dan terapkan warna background tema di `view.setBackgroundColor(bgColor)`.
-   - Periksa sesi secara referensial (`view.session !== activeSession`) dan panggil `activeSession.setActive(true)` baik di `factory` maupun di dalam cabang pergantian sesi pada `update`.
+   - Gunakan composable terisolasi `GeckoViewport` dengan **`GeckoView.BACKEND_SURFACE_VIEW`** (zero-copy Hardware Composer untuk scroll & video halus) — **wajib** set `view.setBackgroundColor(android.graphics.Color.TRANSPARENT)` dan `coverUntilFirstPaint(android.graphics.Color.TRANSPARENT)` pada `GeckoView` (jangan warna putih opak pada `GeckoView` maupun `Column` di belakangnya, karena akan menutupi lubang `SurfaceView` dan memicu layar putih kosong).
+   - Periksa sesi secara referensial (`view.session !== activeSession`) dan panggil `activeSession.setActive(true)` baik di `factory`, di dalam cabang pergantian sesi pada `update`, maupun saat `ON_RESUME`.
    - Rute `SmartBrowser` di `NavHost` (`WorkBenchAppRoot.kt`) **wajib** memakai `EnterTransition.None` / `ExitTransition.None` agar layer animasi fade tidak merusak surface `GeckoView`.
-   - Di `assets/extensions/workbench-shield/content.js`, `MutationObserver` **wajib di-throttle** (mis. `250ms` `setTimeout`, hanya bila `addedNodes.length > 0`) agar scroll tidak patah-patah akibat forced reflow.
+   - Di `assets/extensions/workbench-shield/content.js`, `MutationObserver` **wajib** hanya mengamati `document.body` untuk penambahan node `DIV`/`ASIDE`/`SECTION`, mengabaikan iframe kecil, memoize elemen dengan `WeakSet`, dijeda saat scroll aktif (`passive` listener), dan di-schedule lewat `requestIdleCallback` (throttle `1200ms`) agar scroll dan video tidak patah-patah.
 2. **Coroutine Logging (`AppLogger`):**
    - `appLogger.log(...)` adalah **`suspend fun`**. Jangan panggil langsung dari callback non-suspend; bungkus dengan `scope.launch { ... }`.
 3. **Network VNC Scanner (`:plugin-netvnc/NetworkScannerEngine.kt`):**

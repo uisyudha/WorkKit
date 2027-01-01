@@ -82,39 +82,100 @@
     return false;
   }
 
+  const inspectedOverlays = typeof WeakSet !== "undefined" ? new WeakSet() : null;
+  let lastScrollAt = 0;
+
+  if (typeof window !== "undefined" && window.addEventListener) {
+    window.addEventListener("scroll", function () {
+      lastScrollAt = Date.now();
+    }, { passive: true, capture: true });
+  }
+
+  function isTinySubframe() {
+    try {
+      return window.top !== window.self && (window.innerWidth < 200 || window.innerHeight < 200);
+    } catch (_) {
+      return false;
+    }
+  }
+
   function hideAggressiveOverlays() {
-    if (!STATE.enabled) return;
+    if (!STATE.enabled || isTinySubframe()) return;
     const host = normalizeHost(location.hostname);
     if (isTurnstileHost(host) || isHostExempt(host, STATE.exceptions)) return;
 
     const candidates = document.querySelectorAll(
       "div[style*='z-index: 2147483647'], div[style*='z-index:2147483647'], [id*='popunder'], [class*='popunder'], [id*='ad-overlay'], [class*='ad-overlay']"
     );
-    candidates.forEach(function (el) {
-      if (isProtectedCaptchaNode(el)) return;
+    const minW = window.innerWidth * 0.6;
+    const minH = window.innerHeight * 0.6;
+    for (let i = 0; i < candidates.length; i++) {
+      const el = candidates[i];
+      if (inspectedOverlays && inspectedOverlays.has(el)) continue;
+      if (isProtectedCaptchaNode(el)) {
+        if (inspectedOverlays) inspectedOverlays.add(el);
+        continue;
+      }
+      const tag = (el.tagName || "").toLowerCase();
+      if (tag !== "div" && tag !== "aside") {
+        if (inspectedOverlays) inspectedOverlays.add(el);
+        continue;
+      }
       if (el.querySelector && el.querySelector("iframe[src*='challenges.cloudflare.com'], .cf-turnstile, .g-recaptcha, .h-captcha")) {
-        return;
+        if (inspectedOverlays) inspectedOverlays.add(el);
+        continue;
       }
       const rect = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
-      if (rect && rect.width >= window.innerWidth * 0.6 && rect.height >= window.innerHeight * 0.6) {
-        const tag = (el.tagName || "").toLowerCase();
-        if (tag === "div" || tag === "aside") {
-          el.style.setProperty("display", "none", "important");
-          el.style.setProperty("pointer-events", "none", "important");
-        }
+      if (rect && rect.width >= minW && rect.height >= minH) {
+        el.style.setProperty("display", "none", "important");
+        el.style.setProperty("pointer-events", "none", "important");
       }
-    });
+      if (inspectedOverlays) inspectedOverlays.add(el);
+    }
   }
 
   let observer = null;
   let overlayScanTimer = null;
+  let overlayIdleHandle = null;
+
+  function runOverlayScanWhenIdle() {
+    if (Date.now() - lastScrollAt < 350) {
+      overlayScanTimer = setTimeout(runOverlayScanWhenIdle, 500);
+      return;
+    }
+    if (typeof requestIdleCallback === "function") {
+      overlayIdleHandle = requestIdleCallback(function () {
+        overlayIdleHandle = null;
+        hideAggressiveOverlays();
+      }, { timeout: 1000 });
+    } else {
+      hideAggressiveOverlays();
+    }
+  }
 
   function scheduleOverlayScan() {
-    if (overlayScanTimer !== null) return;
+    if (overlayScanTimer !== null || overlayIdleHandle !== null) return;
     overlayScanTimer = setTimeout(function () {
       overlayScanTimer = null;
-      hideAggressiveOverlays();
-    }, 250);
+      runOverlayScanWhenIdle();
+    }, 1200);
+  }
+
+  function hasRelevantAddedContainer(mutations) {
+    for (let i = 0; i < mutations.length; i++) {
+      const added = mutations[i].addedNodes;
+      if (!added || added.length === 0) continue;
+      for (let j = 0; j < added.length; j++) {
+        const node = added[j];
+        if (node && node.nodeType === 1) {
+          const tag = node.tagName;
+          if (tag === "DIV" || tag === "ASIDE" || tag === "SECTION") {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
   }
 
   function syncShield() {
@@ -123,27 +184,27 @@
 
     if (shouldShield) {
       applyStyle();
-      hideAggressiveOverlays();
-      if (!observer && typeof MutationObserver !== "undefined") {
+      if (isTinySubframe()) return;
+      if (document.body) {
+        hideAggressiveOverlays();
+      }
+      if (!observer && typeof MutationObserver !== "undefined" && document.body) {
         observer = new MutationObserver(function (mutations) {
-          for (let i = 0; i < mutations.length; i++) {
-            const added = mutations[i].addedNodes;
-            if (added && added.length > 0) {
-              scheduleOverlayScan();
-              return;
-            }
+          if (hasRelevantAddedContainer(mutations)) {
+            scheduleOverlayScan();
           }
         });
-        const root = document.documentElement || document.body;
-        if (root) {
-          observer.observe(root, { childList: true, subtree: true });
-        }
+        observer.observe(document.body, { childList: true, subtree: true });
       }
     } else {
       removeStyle();
       if (overlayScanTimer !== null) {
         clearTimeout(overlayScanTimer);
         overlayScanTimer = null;
+      }
+      if (overlayIdleHandle !== null && typeof cancelIdleCallback === "function") {
+        cancelIdleCallback(overlayIdleHandle);
+        overlayIdleHandle = null;
       }
       if (observer) {
         observer.disconnect();
