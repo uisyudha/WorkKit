@@ -4,6 +4,8 @@ import android.content.Context
 import com.workkit.workbench.domain.model.DohConfig
 import com.workkit.workbench.domain.model.DohProviderId
 import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
 import java.net.URI
 
 /**
@@ -18,6 +20,7 @@ import java.net.URI
 object GeckoDohConfigWriter {
 
     private const val CONFIG_FILE_NAME = "geckoview-doh-config.yaml"
+    private val writeLock = Any()
 
     fun resolveEndpoint(config: DohConfig): String {
         return when (config.provider) {
@@ -72,12 +75,23 @@ object GeckoDohConfigWriter {
                 }
             }
         }
-        val tmp = File(context.filesDir, "$CONFIG_FILE_NAME.tmp")
-        tmp.writeText(yaml, Charsets.UTF_8)
-        if (!tmp.renameTo(file)) {
-            file.writeText(yaml, Charsets.UTF_8)
-            tmp.delete()
+        synchronized(writeLock) {
+            val tmp = File.createTempFile("$CONFIG_FILE_NAME.", ".tmp", context.filesDir)
+            try {
+                FileOutputStream(tmp).use { fos ->
+                    fos.write(yaml.toByteArray(Charsets.UTF_8))
+                    fos.flush()
+                    runCatching { fos.fd.sync() }
+                }
+                if (!tmp.renameTo(file)) {
+                    throw IOException("Failed to atomically replace $CONFIG_FILE_NAME")
+                }
+                return file
+            } finally {
+                if (tmp.exists()) {
+                    tmp.delete()
+                }
+            }
         }
-        return file
     }
 }

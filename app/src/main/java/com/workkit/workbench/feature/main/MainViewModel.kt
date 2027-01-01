@@ -30,6 +30,7 @@ import com.workkit.workbench.feature.browser.DohTestOutcome
 import com.workkit.workbench.feature.browser.GeckoRuntimeHolder
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -39,6 +40,8 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.net.URI
 import java.net.URLEncoder
@@ -95,6 +98,11 @@ class MainViewModel @Inject constructor(
     private val logModuleFilter = MutableStateFlow("ALL")
     private val dohTesting = MutableStateFlow(false)
     private val dohTestOutcome = MutableStateFlow<DohTestOutcome?>(null)
+    private val dohPersistMutex = Mutex()
+    @Volatile
+    private var pendingDohConfig: DohConfig? = null
+    @Volatile
+    private var lastPersistedDohConfig: DohConfig? = null
 
     init {
         viewModelScope.launch {
@@ -243,16 +251,40 @@ class MainViewModel @Inject constructor(
     }
 
     fun updateDohConfig(config: DohConfig) {
+        pendingDohConfig = config
+        geckoRuntimeHolder.updateCachedDohConfig(config)
         viewModelScope.launch {
-            preferencesDataStore.setDohConfig(config)
-            withContext(Dispatchers.IO) {
-                geckoRuntimeHolder.persistDohConfigForNextRuntime(config)
+            dohPersistMutex.withLock {
+                while (true) {
+                    val target = pendingDohConfig ?: break
+                    val alreadyPersisted = lastPersistedDohConfig == target
+                    if (alreadyPersisted) break
+                    val persisted = withContext(NonCancellable) {
+                        preferencesDataStore.setDohConfig(target)
+                        withContext(Dispatchers.IO) {
+                            geckoRuntimeHolder.persistDohConfigForNextRuntime(target)
+                        }
+                    }
+                    if (persisted) {
+                        lastPersistedDohConfig = target
+                        appLogger.log(
+                            "Smart Browser",
+                            "DOH_CONFIG",
+                            if (target.enabled) "DoH ${target.provider.label} (strict=${target.strictMode})" else "DoH nonaktif"
+                        )
+                    } else {
+                        appLogger.log(
+                            "Smart Browser",
+                            "DOH_CONFIG",
+                            "Gagal menyimpan konfigurasi DoH ke disk",
+                            LogLevel.WARNING,
+                        )
+                        break
+                    }
+                    // Exit once no newer config arrived while writing.
+                    if (pendingDohConfig == target) break
+                }
             }
-            appLogger.log(
-                "Smart Browser",
-                "DOH_CONFIG",
-                if (config.enabled) "DoH ${config.provider.label} (strict=${config.strictMode})" else "DoH nonaktif"
-            )
         }
     }
 

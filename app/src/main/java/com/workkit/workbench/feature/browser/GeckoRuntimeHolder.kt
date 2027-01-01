@@ -28,6 +28,14 @@ class GeckoRuntimeHolder @Inject constructor(
     @ApplicationContext private val context: Context,
     private val preferencesDataStore: UserPreferencesDataStore,
 ) {
+    private data class CachedRuntimeConfig(
+        val adShieldEnabled: Boolean,
+        val adBlockExceptions: Set<String>,
+        val dohConfig: DohConfig,
+    )
+
+    private val configLock = Any()
+
     @Volatile
     private var runtime: GeckoRuntime? = null
 
@@ -41,16 +49,16 @@ class GeckoRuntimeHolder @Inject constructor(
     private var domShieldInstalled: Boolean = false
 
     @Volatile
-    private var lastShieldEnabled: Boolean = true
-
-    @Volatile
-    private var lastShieldExceptions: Set<String> = emptySet()
-
-    @Volatile
-    private var cachedDohConfig: DohConfig? = null
+    private var cachedConfig: CachedRuntimeConfig? = null
 
     @Volatile
     var onRuntimeShutdown: (() -> Unit)? = null
+
+    @Volatile
+    var onDomShieldStatusChanged: ((Boolean) -> Unit)? = null
+
+    @Volatile
+    var onShieldConfigSubmitted: ((Pair<Boolean, Set<String>>) -> Unit)? = null
 
     fun getAppliedDohConfig(): DohConfig? = appliedDohConfig
 
@@ -66,35 +74,59 @@ class GeckoRuntimeHolder @Inject constructor(
         adBlockExceptions: Set<String>,
         dohConfig: DohConfig,
     ) {
-        lastShieldEnabled = adShieldEnabled
-        lastShieldExceptions = adBlockExceptions
-        cachedDohConfig = dohConfig
+        val immutableExceptions = adBlockExceptions.toSet()
+        synchronized(configLock) {
+            cachedConfig = CachedRuntimeConfig(
+                adShieldEnabled = adShieldEnabled,
+                adBlockExceptions = immutableExceptions,
+                dohConfig = dohConfig,
+            )
+        }
+    }
+
+    fun updateCachedDohConfig(dohConfig: DohConfig) {
+        synchronized(configLock) {
+            val current = cachedConfig ?: return
+            cachedConfig = current.copy(dohConfig = dohConfig)
+        }
     }
 
     fun getOrCreateRuntime(): GeckoRuntime {
         return runtime ?: synchronized(this) {
             runtime ?: run {
-                val cachedDoh = cachedDohConfig
-                val dohConfig = if (cachedDoh != null) {
-                    cachedDoh
+                val existingSnapshot = synchronized(configLock) { cachedConfig }
+                val effectiveConfig = if (existingSnapshot != null) {
+                    existingSnapshot
                 } else {
                     val prefs = runCatching {
                         runBlocking { preferencesDataStore.preferences.first() }
                     }.getOrNull()
-                    if (prefs != null) {
-                        lastShieldEnabled = prefs.adShieldEnabled
-                        lastShieldExceptions = prefs.adBlockExceptions
-                        cachedDohConfig = prefs.dohConfig
+                    val fallbackSnapshot = CachedRuntimeConfig(
+                        adShieldEnabled = prefs?.adShieldEnabled ?: true,
+                        adBlockExceptions = prefs?.adBlockExceptions?.toSet() ?: emptySet(),
+                        dohConfig = prefs?.dohConfig ?: DohConfig(),
+                    )
+                    // Re-check cache after blocking read so newer updates are never overwritten.
+                    synchronized(configLock) {
+                        val newer = cachedConfig
+                        if (newer != null) {
+                            newer
+                        } else {
+                            if (prefs != null) {
+                                cachedConfig = fallbackSnapshot
+                            }
+                            fallbackSnapshot
+                        }
                     }
-                    prefs?.dohConfig ?: DohConfig()
                 }
+                val dohConfig = effectiveConfig.dohConfig
                 val configFile = runCatching {
                     GeckoDohConfigWriter.writeRuntimeConfig(context, dohConfig)
                 }.getOrNull()
 
                 val contentBlocking = ContentBlocking.Settings.Builder()
                     .antiTracking(
-                        if (lastShieldEnabled) {
+                        if (effectiveConfig.adShieldEnabled) {
                             ContentBlocking.AntiTracking.DEFAULT
                         } else {
                             ContentBlocking.AntiTracking.NONE
@@ -138,20 +170,53 @@ class GeckoRuntimeHolder @Inject constructor(
             shieldPort = null
             domShieldInstalled = false
         }
+        onDomShieldStatusChanged?.invoke(false)
         onRuntimeShutdown?.invoke()
     }
 
-    fun pushShieldConfig(enabled: Boolean, exceptions: Set<String>) {
-        lastShieldEnabled = enabled
-        lastShieldExceptions = exceptions
-        val port = shieldPort ?: return
-        runCatching {
+    /**
+     * Updates the cached shield configuration atomically and attempts to submit it
+     * over the active native messaging port.
+     *
+     * Returns `true` only when `port.postMessage(...)` completes without throwing.
+     * This indicates successful message submission, NOT asynchronous processing
+     * acknowledgment from the WebExtension.
+     */
+    fun pushShieldConfig(enabled: Boolean, exceptions: Set<String>): Boolean {
+        val immutableExceptions = exceptions.toSet()
+        val updated = synchronized(configLock) {
+            val current = cachedConfig
+            CachedRuntimeConfig(
+                adShieldEnabled = enabled,
+                adBlockExceptions = immutableExceptions,
+                dohConfig = current?.dohConfig ?: DohConfig(),
+            ).also { cachedConfig = it }
+        }
+        return submitShieldConfig(updated.adShieldEnabled, updated.adBlockExceptions)
+    }
+
+    private fun submitLatestShieldConfig() {
+        val snapshot = synchronized(configLock) {
+            cachedConfig ?: CachedRuntimeConfig(
+                adShieldEnabled = true,
+                adBlockExceptions = emptySet(),
+                dohConfig = DohConfig(),
+            )
+        }
+        if (submitShieldConfig(snapshot.adShieldEnabled, snapshot.adBlockExceptions)) {
+            onShieldConfigSubmitted?.invoke(snapshot.adShieldEnabled to snapshot.adBlockExceptions)
+        }
+    }
+
+    private fun submitShieldConfig(enabled: Boolean, exceptions: Set<String>): Boolean {
+        val port = shieldPort ?: return false
+        return runCatching {
             val payload = JSONObject()
                 .put("type", "SHIELD_CONFIG")
                 .put("enabled", enabled)
                 .put("exceptions", JSONArray(exceptions.toList()))
             port.postMessage(payload)
-        }
+        }.isSuccess
     }
 
     private fun installDomShieldExtension(geckoRuntime: GeckoRuntime) {
@@ -159,7 +224,7 @@ class GeckoRuntimeHolder @Inject constructor(
             val portDelegate = object : WebExtension.PortDelegate {
                 override fun onPortMessage(message: Any, port: WebExtension.Port) {
                     if (message is JSONObject && message.optString("type") == "READY") {
-                        pushShieldConfig(lastShieldEnabled, lastShieldExceptions)
+                        submitLatestShieldConfig()
                     }
                 }
 
@@ -174,7 +239,7 @@ class GeckoRuntimeHolder @Inject constructor(
                 override fun onConnect(port: WebExtension.Port) {
                     shieldPort = port
                     port.setDelegate(portDelegate)
-                    pushShieldConfig(lastShieldEnabled, lastShieldExceptions)
+                    submitLatestShieldConfig()
                 }
             }
 
@@ -183,19 +248,24 @@ class GeckoRuntimeHolder @Inject constructor(
                 .accept(
                     { extension ->
                         domShieldInstalled = true
+                        onDomShieldStatusChanged?.invoke(true)
                         extension?.setMessageDelegate(messageDelegate, SHIELD_NATIVE_APP_ID)
                     },
                     {
                         domShieldInstalled = false
+                        onDomShieldStatusChanged?.invoke(false)
                     },
                 )
+        }.onFailure {
+            domShieldInstalled = false
+            onDomShieldStatusChanged?.invoke(false)
         }
     }
 
-    fun persistDohConfigForNextRuntime(config: DohConfig) {
-        runCatching {
+    fun persistDohConfigForNextRuntime(config: DohConfig): Boolean {
+        return runCatching {
             GeckoDohConfigWriter.writeRuntimeConfig(context, config)
-        }
+        }.isSuccess
     }
 
     fun clearCookies(onComplete: (Boolean, String?) -> Unit) {

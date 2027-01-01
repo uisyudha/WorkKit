@@ -78,3 +78,24 @@ Karena tidak ada SDK 35, emulator, ADB, atau Profiler/Perfetto di container, 7 s
 **Rekomendasi verifikasi lanjutan di perangkat nyata:**
 - Build release/debug APK via GitHub Actions.
 - Rekam trace dengan **Perfetto** atau **FrameMetrics** / **Android Studio Profiler** saat melakukan 7 skenario di atas, pantau *missed frames / janky frames*, durasi `Choreographer#doFrame`, alokasi GC, dan bandingkan `BACKEND_TEXTURE_VIEW` pada perangkat target (termasuk 90/120 Hz).
+
+---
+
+## 5. Perbaikan Concurrency, Sinkronisasi State & Lifecycle (P0–P2)
+
+Tindak lanjut dari code review akhir atas 5 isu terkonfirmasi (tanpa mengubah `BACKEND_TEXTURE_VIEW`, signing, atau dependensi):
+
+| Prioritas | Isu yang Diperbaiki | File | Implementasi Teknis |
+|---|---|---|---|
+| **P0 #1** | Race / torn snapshot konfigurasi di `GeckoRuntimeHolder` | `app/src/main/java/com/workkit/workbench/feature/browser/GeckoRuntimeHolder.kt` | Mengganti 3 field `@Volatile` terpisah menjadi satu `data class CachedRuntimeConfig` immutable di bawah satu `@Volatile` + `configLock` khusus. `getOrCreateRuntime()` melakukan fallback `runBlocking` di luar `configLock` lalu memeriksa ulang cache sebelum menerapkan hasil agar nilai baru tidak pernah tertimpa data lama. `updateCachedDohConfig()` hanya memperbarui snapshot jika cache penuh sudah ada. |
+| **P0 #2** | Penulisan paralel file sementara DoH YAML & risiko korup/out-of-order | `GeckoDohConfigWriter.kt`, `GeckoRuntimeHolder.kt`, `MainViewModel.kt` | Menambahkan `writeLock` pada `GeckoDohConfigWriter.writeRuntimeConfig()`, memakai file sementara unik (`File.createTempFile(..., context.filesDir)`), `flush()` + `fd.sync()`, rename atomik tanpa fallback `file.writeText(...)` yang tidak aman, dan cleanup di `finally`. `MainViewModel.updateDohConfig()` menserialisasi pembaruan via `Mutex` (`dohPersistMutex`) dengan loop coalescing ke `pendingDohConfig` terbaru dan `withContext(NonCancellable)` saat menulis DataStore + YAML di `Dispatchers.IO`. `persistDohConfigForNextRuntime()` kini mengembalikan `Boolean`. |
+| **P1 #3** | `lastPushedShieldConfig` diperbarui sebelum pesan benar-benar dikirim & lag `domShieldInstalled` | `GeckoRuntimeHolder.kt`, `BrowserTabManager.kt` | `pushShieldConfig()` mengembalikan `Boolean` (`true` hanya bila `port.postMessage(...)` selesai tanpa melempar exception — **bukan** konfirmasi pemrosesan async WebExtension). `lastPushedShieldConfig` dijadikan `@Volatile`, hanya diperbarui setelah pengiriman sukses, dan di-reset ke `null` saat `handleRuntimeShutdown()`. Callback `onShieldConfigSubmitted` & `onDomShieldStatusChanged` menyinkronkan status saat `onConnect`/`READY`/`ensureBuiltIn()` selesai atau runtime berhenti. |
+| **P1 #4** | Cache DOM `cachedYtPlayer` stale pada YouTube SPA & tidak dibersihkan saat stop | `app/src/main/assets/extensions/workbench-shield/content.js` | `stopYouTubeAdGuard()` mereset `cachedYtPlayer = null`. `resolveActiveYouTubePlayer()` memvalidasi `isConnected`, `hidden`/`aria-hidden`, dan keberadaan `<video>` tanpa memanggil properti pemicu reflow (`offsetParent`). Listener SPA pasif (`yt-navigate-finish`, `yt-page-data-updated`, `popstate`) mengosongkan cache saat transisi. `ytSavedMuted` asli tetap dipertahankan saat elemen `<video>` diganti di tengah iklan, dan query tombol skip diprioritaskan di dalam `player`. |
+| **P2 #5** | Pembersihan map per-tab belum menyeluruh | `BrowserTabManager.kt` | `closeTab()` ikut menghapus `autoRecoverTimestamps`. `closeAllPrivateTabs()` menghapus `popupOpenerUrls`, `autoRecoverTimestamps`, dan `lastRecordedHistoryUrlByTab` hanya untuk `privateIds`. `handleRuntimeShutdown()` membersihkan `popupOpenerUrls`, `lastRecordedHistoryUrlByTab`, `autoRecoverTimestamps`, `lastPushedShieldConfig`, dan mereset `domShieldInstalled = false`. `handleSessionTerminated()` tetap mempertahankan `autoRecoverTimestamps` untuk proteksi crash-loop. |
+
+### Keterbatasan Tersisa
+- `port.postMessage(...)` di `GeckoRuntimeHolder` hanya mengonfirmasi pengiriman ke antrean native port, bukan ACK pemrosesan asinkron di WebExtension.
+- Jika `renameTo()` gagal di sistem file perangkat tertentu, konfigurasi YAML lama tetap dipertahankan aman dan kegagalan dicatat sebagai warning log (tidak dipaksa timpa in-place).
+- Pemicu coroutine per-iklan yang diblokir (`incrementBlockedAds` + `appLogger.log`) pada `BrowserTabManager` bersifat pra-ada dan tidak diubah pada patch minimal ini.
+- Tidak ada pengujian runtime di perangkat Android fisik maupun pengukuran Perfetto/FPS pada container ini.
+

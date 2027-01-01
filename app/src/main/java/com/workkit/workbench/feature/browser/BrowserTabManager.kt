@@ -120,6 +120,7 @@ class BrowserTabManager @Inject constructor(
     private val popupOpenerUrls = HashMap<String, String>()
     private val autoRecoverTimestamps = HashMap<String, ArrayDeque<Long>>()
     private val lastRecordedHistoryUrlByTab = HashMap<String, String>()
+    @Volatile
     private var lastPushedShieldConfig: Pair<Boolean, Set<String>>? = null
     private var persistJob: Job? = null
     private var pendingClearMediaJob: Job? = null
@@ -230,8 +231,10 @@ class BrowserTabManager @Inject constructor(
                 )
                 val shieldConfig = prefs.adShieldEnabled to prefs.adBlockExceptions
                 if (lastPushedShieldConfig != shieldConfig) {
-                    lastPushedShieldConfig = shieldConfig
-                    runtimeHolder.pushShieldConfig(prefs.adShieldEnabled, prefs.adBlockExceptions)
+                    val submitted = runtimeHolder.pushShieldConfig(prefs.adShieldEnabled, prefs.adBlockExceptions)
+                    if (submitted) {
+                        lastPushedShieldConfig = shieldConfig
+                    }
                 }
                 val installed = runtimeHolder.isDomShieldInstalled()
                 if (_state.value.domShieldInstalled != installed) {
@@ -240,6 +243,16 @@ class BrowserTabManager @Inject constructor(
             }
         }
         installMediaBridgeCallbacks()
+        runtimeHolder.onDomShieldStatusChanged = { installed ->
+            scope.launch {
+                if (_state.value.domShieldInstalled != installed) {
+                    _state.update { it.copy(domShieldInstalled = installed) }
+                }
+            }
+        }
+        runtimeHolder.onShieldConfigSubmitted = { submitted ->
+            lastPushedShieldConfig = submitted
+        }
         runtimeHolder.onRuntimeShutdown = {
             scope.launch {
                 handleRuntimeShutdown()
@@ -254,11 +267,16 @@ class BrowserTabManager @Inject constructor(
     private fun handleRuntimeShutdown() {
         sessions.values.forEach { s -> runCatching { s.close() } }
         sessions.clear()
+        popupOpenerUrls.clear()
+        lastRecordedHistoryUrlByTab.clear()
+        autoRecoverTimestamps.clear()
+        lastPushedShieldConfig = null
         clearActiveMediaPlayback()
         _state.update {
             it.copy(
                 isFullscreen = false,
                 fullscreenTabId = null,
+                domShieldInstalled = false,
                 sessionVersion = it.sessionVersion + 1,
                 statusNotice = "Mesin browser direset — membuka ulang halaman",
             )
@@ -505,6 +523,7 @@ class BrowserTabManager @Inject constructor(
     fun closeTab(tabId: String) {
         val closedTab = _state.value.tabs.firstOrNull { it.id == tabId }
         popupOpenerUrls.remove(tabId)
+        autoRecoverTimestamps.remove(tabId)
         lastRecordedHistoryUrlByTab.remove(tabId)
         val session = sessions.remove(tabId)
         if (activeMediaTabId == tabId) {
@@ -599,6 +618,9 @@ class BrowserTabManager @Inject constructor(
             clearActiveMediaPlayback()
         }
         privateIds.forEach { id ->
+            popupOpenerUrls.remove(id)
+            autoRecoverTimestamps.remove(id)
+            lastRecordedHistoryUrlByTab.remove(id)
             sessions.remove(id)?.close()
         }
         _state.update { snap ->
