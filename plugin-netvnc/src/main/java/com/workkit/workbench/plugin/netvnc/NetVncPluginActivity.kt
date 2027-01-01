@@ -321,48 +321,54 @@ fun NetworkVncManagerModule(
                 val savedCreds = remember(selectedDeviceForVnc.passwordRef) {
                     credentialsStore.getCredentials(selectedDeviceForVnc.passwordRef)
                 }
-                VncConnectionScreen(
-                    device = selectedDeviceForVnc,
-                    savedCredentials = savedCreds,
-                    sessionState = vncState,
-                    onBack = {
-                        inputQueue.trySend(QueuedVncInput.ReleaseAll)
-                        vncLoopJob?.cancel()
-                        vncClient.disconnect()
-                        selectedDeviceIdForVnc = null
-                    },
-                    onConnect = { host, port, password, username, timeoutSec, saveCreds ->
-                        scope.launch {
-                            if (saveCreds) {
-                                repository.saveVncCredentialsForDevice(selectedDeviceForVnc.id, password, username)
-                            }
+                Box(
+                    modifier = Modifier
+                        .statusBarsPadding()
+                        .navigationBarsPadding(),
+                ) {
+                    VncConnectionScreen(
+                        device = selectedDeviceForVnc,
+                        savedCredentials = savedCreds,
+                        sessionState = vncState,
+                        onBack = {
+                            inputQueue.trySend(QueuedVncInput.ReleaseAll)
                             vncLoopJob?.cancel()
-                            val res = vncClient.connect(
-                                VncConnectionConfig(
-                                    host = host,
-                                    port = port,
-                                    password = password,
-                                    username = username,
-                                    timeoutMs = timeoutSec * 1000,
-                                )
-                            )
-                            res.onSuccess {
-                                remoteFramebuffer = vncClient.framebuffer
-                                frameVersion = 0L
-                                isRemoteImmersiveFullscreen = false
-                                isRemoteSessionActive = true
-                                vncLoopJob = scope.launch {
-                                    vncClient.runFramebufferLoop { bmp, fc ->
-                                        remoteFramebuffer = bmp
-                                        frameVersion = fc
-                                    }
+                            vncClient.disconnect()
+                            selectedDeviceIdForVnc = null
+                        },
+                        onConnect = { host, port, password, username, timeoutSec, saveCreds ->
+                            scope.launch {
+                                if (saveCreds) {
+                                    repository.saveVncCredentialsForDevice(selectedDeviceForVnc.id, password, username)
                                 }
-                            }.onFailure { err ->
-                                Toast.makeText(context, err.message ?: "Gagal terhubung ke VNC", Toast.LENGTH_LONG).show()
+                                vncLoopJob?.cancel()
+                                val res = vncClient.connect(
+                                    VncConnectionConfig(
+                                        host = host,
+                                        port = port,
+                                        password = password,
+                                        username = username,
+                                        timeoutMs = timeoutSec * 1000,
+                                    )
+                                )
+                                res.onSuccess {
+                                    remoteFramebuffer = vncClient.framebuffer
+                                    frameVersion = 0L
+                                    isRemoteImmersiveFullscreen = false
+                                    isRemoteSessionActive = true
+                                    vncLoopJob = scope.launch {
+                                        vncClient.runFramebufferLoop { bmp, fc ->
+                                            remoteFramebuffer = bmp
+                                            frameVersion = fc
+                                        }
+                                    }
+                                }.onFailure { err ->
+                                    Toast.makeText(context, err.message ?: "Gagal terhubung ke VNC", Toast.LENGTH_LONG).show()
+                                }
                             }
-                        }
-                    },
-                )
+                        },
+                    )
+                }
             }
             selectedDeviceForDetails != null -> {
                 val ipHistory by repository.observeIpHistory(selectedDeviceForDetails.id)
