@@ -554,7 +554,7 @@ fun SettingsScreen(
         AlertDialog(
             onDismissRequest = { confirmClearSiteData = false },
             title = { Text("Hapus Semua Data Situs?") },
-            text = { Text("Cookie, cache, penyimpanan lokal, dan izin situs pada Smart Browser akan dihapus.") },
+            text = { Text("Cookie, cache, penyimpanan lokal, izin situs, dan riwayat pada Smart Browser akan dihapus.") },
             confirmButton = {
                 TextButton(
                     onClick = {

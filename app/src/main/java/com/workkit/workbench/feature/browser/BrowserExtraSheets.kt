@@ -467,7 +467,7 @@ fun BrowserDiagnosticsDialog(
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "Hapus Semua Data Situs",
+                                text = "Hapus Semua Data & Riwayat",
                                 color = MaterialTheme.colorScheme.error,
                             )
                         }

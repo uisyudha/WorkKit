@@ -837,9 +837,19 @@ class BrowserTabManager @Inject constructor(
     fun clearAllSiteData() {
         runtimeHolder.clearAllSiteData { ok, err ->
             scope.launch {
-                val msg = if (ok) "Semua data situs & cookie dibersihkan" else "Gagal menghapus data situs: $err"
+                val historyCleared = runCatching {
+                    browserHistoryDao.clearAll()
+                    lastRecordedHistoryUrlByTab.clear()
+                }.isSuccess
+                val msg = when {
+                    ok && historyCleared -> "Semua data situs, cookie & riwayat dibersihkan"
+                    !ok && historyCleared -> "Riwayat dibersihkan, gagal menghapus data situs: $err"
+                    ok -> "Data situs & cookie dibersihkan, gagal menghapus riwayat"
+                    else -> "Gagal menghapus data situs: $err"
+                }
+                val level = if (ok && historyCleared) LogLevel.SUCCESS else LogLevel.WARNING
                 _state.update { it.copy(statusNotice = msg) }
-                appLogger.log("Smart Browser", "CLEAR_SITE_DATA", msg, if (ok) LogLevel.SUCCESS else LogLevel.WARNING)
+                appLogger.log("Smart Browser", "CLEAR_SITE_DATA", msg, level)
             }
         }
     }

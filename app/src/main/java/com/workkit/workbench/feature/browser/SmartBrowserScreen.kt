@@ -1461,7 +1461,7 @@ fun SmartBrowserScreen(
         AlertDialog(
             onDismissRequest = { showClearSiteDataDialog = false },
             title = { Text("Hapus Cookie & Data Situs?") },
-            text = { Text("Semua cookie, cache, dan penyimpanan situs di Smart Browser akan dibersihkan.") },
+            text = { Text("Semua cookie, cache, penyimpanan situs, dan riwayat di Smart Browser akan dibersihkan.") },
             confirmButton = {
                 TextButton(
                     onClick = {
