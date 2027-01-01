@@ -536,9 +536,21 @@ fun WorkBenchAppRoot(
                             browserTabManager.openNewTab(home, isPriv)
                         },
                         onSwitchTab = browserTabManager::switchTab,
-                        onCloseTab = browserTabManager::closeTab,
+                        onCloseTab = { tabId ->
+                            val closingTab = tabsSnapshot.tabs.firstOrNull { it.id == tabId }
+                            val remainingTabs = tabsSnapshot.tabs.filterNot { it.id == tabId }
+                            browserTabManager.closeTab(tabId)
+                            if (closingTab?.isPrivate == true && remainingTabs.none { it.isPrivate } && uiState.preferences.privacyMode) {
+                                viewModel.setPrivacyMode(false)
+                            }
+                        },
                         onRestoreClosedTab = browserTabManager::restoreClosedTab,
-                        onCloseAllPrivate = browserTabManager::closeAllPrivateTabs,
+                        onCloseAllPrivate = {
+                            browserTabManager.closeAllPrivateTabs()
+                            if (uiState.preferences.privacyMode) {
+                                viewModel.setPrivacyMode(false)
+                            }
+                        },
                         onToggleDesktop = { activeTab?.id?.let(browserTabManager::toggleDesktopMode) },
                         onToggleAdShield = { viewModel.setAdShieldEnabled(!uiState.preferences.adShieldEnabled) },
                         onTogglePrivacyMode = {

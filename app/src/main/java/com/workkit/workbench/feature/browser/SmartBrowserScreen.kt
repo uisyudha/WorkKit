@@ -115,6 +115,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -215,7 +216,7 @@ fun SmartBrowserScreen(
     val activeTab = tabsSnapshot.activeTab
     val activeUrl = activeTab?.url.orEmpty()
     val activeHost = remember(activeUrl) { AdBlockEngine.normalizeExceptionHost(activeUrl) }
-    val isPrivateActive = activeTab?.isPrivate == true || privacyMode
+    val isPrivateActive = activeTab?.isPrivate ?: privacyMode
     val isSiteWhitelisted = activeHost != null && adBlockExceptions.any {
         activeHost == it || activeHost.endsWith(".$it")
     }
@@ -311,14 +312,14 @@ fun SmartBrowserScreen(
         }
     }
 
-    // Chrome Privacy palette matching SmartBrowserView.tsx
-    val headerBg = if (isPrivateActive) Color(0xFF18181B) else MaterialTheme.colorScheme.surface
-    val headerFg = if (isPrivateActive) Color(0xFFF4F4F5) else MaterialTheme.colorScheme.onSurface
-    val headerMuted = if (isPrivateActive) Color(0xFFA1A1AA) else MaterialTheme.colorScheme.onSurfaceVariant
-    val headerBorder = if (isPrivateActive) Color(0xFF27272A) else MaterialTheme.colorScheme.outlineVariant
-    val pillBg = if (isPrivateActive) Color(0xFF27272A) else MaterialTheme.colorScheme.surfaceContainer
-    val omniboxCardBg = if (isPrivateActive) Color(0xFF232329) else MaterialTheme.colorScheme.surfaceContainerLow
-    val privacyAccent = Color(0xFFA78BFA)
+    // Always follow the active Light/Dark theme; privacy state is indicated by the eye icon beside the URL
+    val headerBg = MaterialTheme.colorScheme.surface
+    val headerFg = MaterialTheme.colorScheme.onSurface
+    val headerMuted = MaterialTheme.colorScheme.onSurfaceVariant
+    val headerBorder = MaterialTheme.colorScheme.outlineVariant
+    val pillBg = MaterialTheme.colorScheme.surfaceContainer
+    val omniboxCardBg = MaterialTheme.colorScheme.surfaceContainerLow
+    val privacyAccent = semantic.tileIndigoFg
 
     BackHandler {
         when {
@@ -394,7 +395,7 @@ fun SmartBrowserScreen(
             .fillMaxSize()
             .let { base ->
                 if (hideBrowserChrome) base.background(Color.Black)
-                else base
+                else base.background(MaterialTheme.colorScheme.background)
             },
     ) {
         // Compact Chrome-style Top Toolbar (hidden during video fullscreen / PiP!)
@@ -536,7 +537,7 @@ fun SmartBrowserScreen(
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
-                                text = tabsSnapshot.tabs.size.coerceAtLeast(1).let {
+                                text = tabsSnapshot.tabs.size.let {
                                     if (it > 99) ":D" else it.toString()
                                 },
                                 style = MaterialTheme.typography.labelSmall.copy(
@@ -828,11 +829,17 @@ fun SmartBrowserScreen(
         }
         }
 
-        // Full-Screen GeckoView Viewport (isolated composable with SurfaceView backend
-        // for zero-copy HWC scrolling & hardware video playback without Compose overdraw)
+        // Full-Screen GeckoView Viewport (isolated composable with TextureView backend
+        // for reliable Compose / NavHost / OEM rendering without black or white blank screens)
+        val viewportBgArgb = if (hideBrowserChrome) {
+            android.graphics.Color.BLACK
+        } else {
+            MaterialTheme.colorScheme.background.toArgb()
+        }
         if (activeSession != null && activeSession.isOpen) {
             GeckoViewport(
                 activeSession = activeSession,
+                surfaceBgColor = viewportBgArgb,
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
@@ -847,10 +854,19 @@ fun SmartBrowserScreen(
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Text("Tidak ada tab aktif.", style = MaterialTheme.typography.bodyMedium)
-                Spacer(modifier = Modifier.height(8.dp))
-                TextButton(onClick = { onNewTab(privacyMode) }) {
-                    Text("Buka Tab Baru")
+                Text(
+                    text = if (tabsSnapshot.tabs.isEmpty()) "Tidak ada tab terbuka." else "Tidak ada tab aktif.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { onNewTab(privacyMode) }) {
+                        Text("Buka Tab Baru")
+                    }
+                    OutlinedButton(onClick = onCloseToHome) {
+                        Text("Beranda")
+                    }
                 }
             }
         }
@@ -890,7 +906,7 @@ fun SmartBrowserScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .zIndex(10f)
-                .background(Color.Black.copy(alpha = if (isDarkTheme || isPrivateActive) 0.45f else 0.22f))
+                .background(Color.Black.copy(alpha = if (isDarkTheme) 0.45f else 0.22f))
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -1510,29 +1526,36 @@ fun SmartBrowserScreen(
  * Isolated GeckoView host so frequent toolbar/progress/shield state updates never
  * re-run [AndroidView]'s update block or trigger view invalidations during scroll or video.
  *
- * Uses [GeckoView.BACKEND_SURFACE_VIEW] (direct Hardware Composer surface) with a strictly
- * transparent container background and cover color so the punched SurfaceView hole is never
- * obscured by an opaque white View background.
+ * Uses [GeckoView.BACKEND_TEXTURE_VIEW] so frames composite directly inside the Compose
+ * layer hierarchy without SurfaceView hole-punching regressions (black or white screens
+ * across OEMs like MIUI/HyperOS) and uses the active theme background color for
+ * [GeckoView.coverUntilFirstPaint].
  */
 @Composable
 private fun GeckoViewport(
     activeSession: GeckoSession,
+    surfaceBgColor: Int,
     modifier: Modifier = Modifier,
 ) {
     AndroidView(
         modifier = modifier,
         factory = { ctx ->
             GeckoView(ctx).apply {
-                setViewBackend(GeckoView.BACKEND_SURFACE_VIEW)
-                setBackgroundColor(android.graphics.Color.TRANSPARENT)
-                coverUntilFirstPaint(android.graphics.Color.TRANSPARENT)
+                setViewBackend(GeckoView.BACKEND_TEXTURE_VIEW)
+                setBackgroundColor(surfaceBgColor)
+                tag = surfaceBgColor
+                coverUntilFirstPaint(surfaceBgColor)
                 setSession(activeSession)
                 activeSession.setActive(true)
             }
         },
         update = { view ->
+            if (view.tag != surfaceBgColor) {
+                view.setBackgroundColor(surfaceBgColor)
+                view.tag = surfaceBgColor
+            }
             if (view.session !== activeSession) {
-                view.coverUntilFirstPaint(android.graphics.Color.TRANSPARENT)
+                view.coverUntilFirstPaint(surfaceBgColor)
                 view.releaseSession()
                 view.setSession(activeSession)
                 activeSession.setActive(true)
@@ -1633,7 +1656,7 @@ private fun ChromeTabsSwitcherOverlay(
     onCloseAllPrivate: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val privacyAccent = Color(0xFFA78BFA)
+    val privacyAccent = WorkBenchColors.tileIndigoFg
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -1728,7 +1751,26 @@ private fun ChromeTabsSwitcherOverlay(
                 .fillMaxWidth()
                 .weight(1f),
         ) {
-            if (tabsSnapshot.tabs.any { it.isPrivate }) {
+            if (tabsSnapshot.tabs.isEmpty()) {
+                item(span = { GridItemSpan(2) }) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 32.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            text = "Tidak ada tab terbuka.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Button(onClick = { onNewTab(privacyMode) }) {
+                            Text("Buka Tab Baru")
+                        }
+                    }
+                }
+            } else if (tabsSnapshot.tabs.any { it.isPrivate }) {
                 item(span = { GridItemSpan(2) }) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1760,9 +1802,9 @@ private fun ChromeTabsSwitcherOverlay(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(42.dp)
+                                .height(48.dp)
                                 .background(MaterialTheme.colorScheme.surfaceContainer)
-                                .padding(start = 10.dp, end = 2.dp),
+                                .padding(start = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
@@ -1794,7 +1836,7 @@ private fun ChromeTabsSwitcherOverlay(
                                         Text(
                                             text = domain.firstOrNull()?.uppercase() ?: "W",
                                             style = MaterialTheme.typography.labelSmall.copy(
-                                                fontSize = 10.sp,
+                                                fontSize = 11.sp,
                                                 fontWeight = FontWeight.Bold,
                                             ),
                                             color = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -1811,18 +1853,15 @@ private fun ChromeTabsSwitcherOverlay(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
-                            if (tabsSnapshot.tabs.size > 1) {
-                                IconButton(
-                                    onClick = { onCloseTab(tab.id) },
-                                    modifier = Modifier.size(34.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Close,
-                                        contentDescription = "Tutup tab",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                }
+                            IconButton(
+                                onClick = { onCloseTab(tab.id) },
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Close,
+                                    contentDescription = "Tutup tab",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp),
+                                )
                             }
                         }
 
@@ -1847,7 +1886,7 @@ private fun ChromeTabsSwitcherOverlay(
                                 )
                                 Text(
                                     text = tab.url,
-                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,

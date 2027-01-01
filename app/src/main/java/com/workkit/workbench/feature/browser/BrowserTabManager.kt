@@ -503,6 +503,8 @@ class BrowserTabManager @Inject constructor(
             val remaining = snap.tabs.filterNot { it.id == tabId }
             val nextActive = when {
                 snap.activeTabId != tabId -> snap.activeTabId
+                closedTab != null -> remaining.lastOrNull { it.isPrivate == closedTab.isPrivate }?.id
+                    ?: remaining.lastOrNull()?.id
                 else -> remaining.lastOrNull()?.id
             }
             val updatedClosed = if (
