@@ -119,6 +119,8 @@ class BrowserTabManager @Inject constructor(
     private val sessions = LinkedHashMap<String, GeckoSession>()
     private val popupOpenerUrls = HashMap<String, String>()
     private val autoRecoverTimestamps = HashMap<String, ArrayDeque<Long>>()
+    private val lastRecordedHistoryUrlByTab = HashMap<String, String>()
+    private var lastPushedShieldConfig: Pair<Boolean, Set<String>>? = null
     private var persistJob: Job? = null
     private var pendingClearMediaJob: Job? = null
 
@@ -221,8 +223,20 @@ class BrowserTabManager @Inject constructor(
                 adShieldEnabled = prefs.adShieldEnabled
                 enabledFilterLists = prefs.enabledFilterLists
                 adBlockExceptions = prefs.adBlockExceptions
-                runtimeHolder.pushShieldConfig(prefs.adShieldEnabled, prefs.adBlockExceptions)
-                _state.update { it.copy(domShieldInstalled = runtimeHolder.isDomShieldInstalled()) }
+                runtimeHolder.updateCachedConfig(
+                    adShieldEnabled = prefs.adShieldEnabled,
+                    adBlockExceptions = prefs.adBlockExceptions,
+                    dohConfig = prefs.dohConfig,
+                )
+                val shieldConfig = prefs.adShieldEnabled to prefs.adBlockExceptions
+                if (lastPushedShieldConfig != shieldConfig) {
+                    lastPushedShieldConfig = shieldConfig
+                    runtimeHolder.pushShieldConfig(prefs.adShieldEnabled, prefs.adBlockExceptions)
+                }
+                val installed = runtimeHolder.isDomShieldInstalled()
+                if (_state.value.domShieldInstalled != installed) {
+                    _state.update { it.copy(domShieldInstalled = installed) }
+                }
             }
         }
         installMediaBridgeCallbacks()
@@ -491,6 +505,7 @@ class BrowserTabManager @Inject constructor(
     fun closeTab(tabId: String) {
         val closedTab = _state.value.tabs.firstOrNull { it.id == tabId }
         popupOpenerUrls.remove(tabId)
+        lastRecordedHistoryUrlByTab.remove(tabId)
         val session = sessions.remove(tabId)
         if (activeMediaTabId == tabId) {
             clearActiveMediaPlayback()
@@ -918,13 +933,18 @@ class BrowserTabManager @Inject constructor(
         val artist = activeMediaArtist.ifBlank {
             tab?.url?.takeIf { it.isNotBlank() }?.let(::hostOf) ?: "WorkBench"
         }
-        _state.update { snap ->
-            val updatedMini = if (snap.miniPlayer.isVisible) {
-                snap.miniPlayer.copy(isPlaying = isPlaying)
-            } else {
-                snap.miniPlayer
+        val currentSnap = _state.value
+        val needsUiUpdate = currentSnap.isMediaPlaying != isPlaying ||
+            (currentSnap.miniPlayer.isVisible && currentSnap.miniPlayer.isPlaying != isPlaying)
+        if (needsUiUpdate) {
+            _state.update { snap ->
+                val updatedMini = if (snap.miniPlayer.isVisible && snap.miniPlayer.isPlaying != isPlaying) {
+                    snap.miniPlayer.copy(isPlaying = isPlaying)
+                } else {
+                    snap.miniPlayer
+                }
+                snap.copy(isMediaPlaying = isPlaying, miniPlayer = updatedMini)
             }
-            snap.copy(isMediaPlaying = isPlaying, miniPlayer = updatedMini)
         }
         val features = activeMediaFeatures
         val canSeek = activeMediaDurationMs > 0L && (
@@ -1029,11 +1049,11 @@ class BrowserTabManager @Inject constructor(
     private fun attachDelegates(tabId: String, session: GeckoSession, isPrivate: Boolean) {
         session.navigationDelegate = object : GeckoSession.NavigationDelegate {
             override fun onCanGoBack(session: GeckoSession, canGoBack: Boolean) {
-                updateTab(tabId) { it.copy(canGoBack = canGoBack) }
+                updateTab(tabId) { if (it.canGoBack == canGoBack) it else it.copy(canGoBack = canGoBack) }
             }
 
             override fun onCanGoForward(session: GeckoSession, canGoForward: Boolean) {
-                updateTab(tabId) { it.copy(canGoForward = canGoForward) }
+                updateTab(tabId) { if (it.canGoForward == canGoForward) it else it.copy(canGoForward = canGoForward) }
             }
 
             override fun onLocationChange(
@@ -1043,9 +1063,12 @@ class BrowserTabManager @Inject constructor(
                 hasUserGesture: Boolean,
             ) {
                 if (url.isNullOrBlank()) return
-                updateTab(tabId) { it.copy(url = url) }
+                updateTab(tabId) { if (it.url == url) it else it.copy(url = url) }
                 sniffMediaUrl(tabId, url, url)
-                if (!isPrivate && (url.startsWith("http://") || url.startsWith("https://"))) {
+                if (!isPrivate && (url.startsWith("http://") || url.startsWith("https://")) &&
+                    lastRecordedHistoryUrlByTab[tabId] != url
+                ) {
+                    lastRecordedHistoryUrlByTab[tabId] = url
                     schedulePersist()
                     scope.launch {
                         val host = hostOf(url)
@@ -1129,8 +1152,11 @@ class BrowserTabManager @Inject constructor(
         session.contentDelegate = object : GeckoSession.ContentDelegate {
             override fun onTitleChange(session: GeckoSession, title: String?) {
                 if (!title.isNullOrBlank()) {
-                    updateTab(tabId) { it.copy(title = title) }
-                    if (!isPrivate) schedulePersist()
+                    val prevTitle = _state.value.tabs.firstOrNull { it.id == tabId }?.title
+                    if (prevTitle != title) {
+                        updateTab(tabId) { it.copy(title = title) }
+                        if (!isPrivate) schedulePersist()
+                    }
                 }
             }
 
@@ -1371,7 +1397,21 @@ class BrowserTabManager @Inject constructor(
 
     private fun updateTab(tabId: String, transform: (BrowserTabUiState) -> BrowserTabUiState) {
         _state.update { snap ->
-            snap.copy(tabs = snap.tabs.map { if (it.id == tabId) transform(it) else it })
+            var changed = false
+            val nextTabs = snap.tabs.map { tab ->
+                if (tab.id == tabId) {
+                    val updated = transform(tab)
+                    if (updated != tab) {
+                        changed = true
+                        updated
+                    } else {
+                        tab
+                    }
+                } else {
+                    tab
+                }
+            }
+            if (changed) snap.copy(tabs = nextTabs) else snap
         }
     }
 

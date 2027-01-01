@@ -217,12 +217,16 @@ fun SmartBrowserScreen(
     val activeUrl = activeTab?.url.orEmpty()
     val activeHost = remember(activeUrl) { AdBlockEngine.normalizeExceptionHost(activeUrl) }
     val isPrivateActive = activeTab?.isPrivate ?: privacyMode
-    val isSiteWhitelisted = activeHost != null && adBlockExceptions.any {
-        activeHost == it || activeHost.endsWith(".$it")
+    val isSiteWhitelisted = remember(activeHost, adBlockExceptions) {
+        activeHost != null && adBlockExceptions.any {
+            activeHost == it || activeHost.endsWith(".$it")
+        }
     }
     val isHttps = activeUrl.startsWith("https://", ignoreCase = true)
     val isInsecureHttp = activeUrl.startsWith("http://", ignoreCase = true)
-    val isBookmarked = bookmarks.any { it.url == activeUrl }
+    val isBookmarked = remember(bookmarks, activeUrl) {
+        bookmarks.any { it.url == activeUrl }
+    }
     val detectedMediaCount = activeTab?.detectedMedia?.size ?: 0
 
     val semantic = WorkBenchColors

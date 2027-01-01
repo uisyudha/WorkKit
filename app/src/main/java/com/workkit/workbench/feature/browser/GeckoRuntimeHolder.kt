@@ -47,6 +47,9 @@ class GeckoRuntimeHolder @Inject constructor(
     private var lastShieldExceptions: Set<String> = emptySet()
 
     @Volatile
+    private var cachedDohConfig: DohConfig? = null
+
+    @Volatile
     var onRuntimeShutdown: (() -> Unit)? = null
 
     fun getAppliedDohConfig(): DohConfig? = appliedDohConfig
@@ -58,22 +61,40 @@ class GeckoRuntimeHolder @Inject constructor(
         return applied != currentConfig
     }
 
+    fun updateCachedConfig(
+        adShieldEnabled: Boolean,
+        adBlockExceptions: Set<String>,
+        dohConfig: DohConfig,
+    ) {
+        lastShieldEnabled = adShieldEnabled
+        lastShieldExceptions = adBlockExceptions
+        cachedDohConfig = dohConfig
+    }
+
     fun getOrCreateRuntime(): GeckoRuntime {
         return runtime ?: synchronized(this) {
             runtime ?: run {
-                val prefs = runCatching {
-                    runBlocking { preferencesDataStore.preferences.first() }
-                }.getOrNull()
-                val dohConfig = prefs?.dohConfig ?: DohConfig()
-                lastShieldEnabled = prefs?.adShieldEnabled ?: true
-                lastShieldExceptions = prefs?.adBlockExceptions ?: emptySet()
+                val cachedDoh = cachedDohConfig
+                val dohConfig = if (cachedDoh != null) {
+                    cachedDoh
+                } else {
+                    val prefs = runCatching {
+                        runBlocking { preferencesDataStore.preferences.first() }
+                    }.getOrNull()
+                    if (prefs != null) {
+                        lastShieldEnabled = prefs.adShieldEnabled
+                        lastShieldExceptions = prefs.adBlockExceptions
+                        cachedDohConfig = prefs.dohConfig
+                    }
+                    prefs?.dohConfig ?: DohConfig()
+                }
                 val configFile = runCatching {
                     GeckoDohConfigWriter.writeRuntimeConfig(context, dohConfig)
                 }.getOrNull()
 
                 val contentBlocking = ContentBlocking.Settings.Builder()
                     .antiTracking(
-                        if (prefs?.adShieldEnabled != false) {
+                        if (lastShieldEnabled) {
                             ContentBlocking.AntiTracking.DEFAULT
                         } else {
                             ContentBlocking.AntiTracking.NONE

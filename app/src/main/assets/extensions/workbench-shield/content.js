@@ -49,21 +49,66 @@
   ].join(",\n") + " {\n  display: none !important;\n  visibility: hidden !important;\n  height: 0 !important;\n  min-height: 0 !important;\n  pointer-events: none !important;\n}\n";
 
   const STYLE_ID = "workkit-cosmetic-shield-style";
+  const YT_STYLE_ID = "workkit-youtube-shield-style";
+
+  const YT_COSMETIC_CSS = [
+    "ytmusic-mealbar-promo-renderer",
+    "ytmusic-statement-banner-renderer",
+    "ytmusic-banner-promo-renderer",
+    "ytd-ad-slot-renderer",
+    "ytd-banner-promo-renderer",
+    "ytd-in-feed-ad-layout-renderer",
+    "ytd-display-ad-renderer",
+    "ytd-promoted-sparkles-web-renderer",
+    "ytd-companion-slot-renderer",
+    "ytd-action-companion-ad-renderer",
+    "ytd-player-legacy-desktop-watch-ads-renderer",
+    "ytm-promoted-sparkles-web-renderer",
+    "ytm-companion-ad-renderer",
+    ".ytp-ad-overlay-container",
+    ".ytp-ad-overlay-slot",
+    ".ytp-ad-image-overlay",
+    ".ytp-ad-text-overlay",
+    ".ytp-ad-player-overlay-instream-info",
+    ".ytp-ad-preview-container",
+    ".ytp-ad-message-container",
+    "#player-ads",
+    "#masthead-ad",
+    ".video-ads.ytp-ad-module > .ytp-ad-player-overlay"
+  ].join(",\n") + " {\n  display: none !important;\n  visibility: hidden !important;\n  height: 0 !important;\n  min-height: 0 !important;\n  pointer-events: none !important;\n}\n";
+
+  function isYouTubeHost(host) {
+    return (
+      host === "youtube.com" ||
+      host.endsWith(".youtube.com") ||
+      host === "youtu.be"
+    );
+  }
 
   function applyStyle() {
     if (!document.head && !document.documentElement) return;
-    if (document.getElementById(STYLE_ID)) return;
-    const style = document.createElement("style");
-    style.id = STYLE_ID;
-    style.textContent = COSMETIC_CSS;
-    (document.head || document.documentElement).appendChild(style);
+    if (!document.getElementById(STYLE_ID)) {
+      const style = document.createElement("style");
+      style.id = STYLE_ID;
+      style.textContent = COSMETIC_CSS;
+      (document.head || document.documentElement).appendChild(style);
+    }
+    const host = normalizeHost(location.hostname);
+    if (isYouTubeHost(host) && !document.getElementById(YT_STYLE_ID)) {
+      const ytStyle = document.createElement("style");
+      ytStyle.id = YT_STYLE_ID;
+      ytStyle.textContent = YT_COSMETIC_CSS;
+      (document.head || document.documentElement).appendChild(ytStyle);
+    }
   }
 
   function removeStyle() {
-    const existing = document.getElementById(STYLE_ID);
-    if (existing && existing.parentNode) {
-      existing.parentNode.removeChild(existing);
-    }
+    [STYLE_ID, YT_STYLE_ID].forEach(function (id) {
+      const existing = document.getElementById(id);
+      if (existing && existing.parentNode) {
+        existing.parentNode.removeChild(existing);
+      }
+    });
   }
 
   function isProtectedCaptchaNode(el) {
@@ -178,6 +223,96 @@
     return false;
   }
 
+  let ytAdGuardTimer = null;
+  let ytAdActive = false;
+  let ytSavedMuted = false;
+  let ytActiveVideo = null;
+  let cachedYtPlayer = null;
+
+  function restoreYouTubeVideoMute() {
+    if (ytAdActive && ytActiveVideo) {
+      try {
+        ytActiveVideo.muted = ytSavedMuted;
+      } catch (_) {}
+    }
+    ytAdActive = false;
+    ytActiveVideo = null;
+  }
+
+  function checkYouTubeInPlayerAd() {
+    if (!STATE.enabled || isTinySubframe()) {
+      restoreYouTubeVideoMute();
+      return;
+    }
+    const host = normalizeHost(location.hostname);
+    if (!isYouTubeHost(host) || isHostExempt(host, STATE.exceptions)) {
+      restoreYouTubeVideoMute();
+      return;
+    }
+    if (!cachedYtPlayer || !cachedYtPlayer.isConnected) {
+      cachedYtPlayer = document.querySelector(".html5-video-player, #movie_player");
+    }
+    const player = cachedYtPlayer;
+    const isAdShowing = !!(
+      player &&
+      (player.classList.contains("ad-showing") || player.classList.contains("ad-interrupting"))
+    );
+    const video = player ? player.querySelector("video") : null;
+
+    if (isAdShowing) {
+      if (video) {
+        if (!ytAdActive || ytActiveVideo !== video) {
+          ytSavedMuted = !!video.muted;
+          ytActiveVideo = video;
+          ytAdActive = true;
+        }
+        if (!video.muted) {
+          try {
+            video.muted = true;
+          } catch (_) {}
+        }
+      }
+
+      const skipBtn = document.querySelector(
+        ".ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-skip-ad-button, button.ytp-ad-skip-button-modern, .ytp-ad-skip-button-slot button"
+      );
+      if (skipBtn && typeof skipBtn.click === "function") {
+        try {
+          skipBtn.click();
+        } catch (_) {}
+      }
+
+      if (
+        video &&
+        video.readyState >= 1 &&
+        Number.isFinite(video.duration) &&
+        video.duration > 0 &&
+        video.currentTime < video.duration - 0.1
+      ) {
+        try {
+          video.currentTime = video.duration;
+        } catch (_) {}
+      }
+    } else if (ytAdActive) {
+      restoreYouTubeVideoMute();
+    }
+  }
+
+  function startYouTubeAdGuard() {
+    if (ytAdGuardTimer !== null || isTinySubframe()) return;
+    if (!isYouTubeHost(normalizeHost(location.hostname))) return;
+    ytAdGuardTimer = setInterval(checkYouTubeInPlayerAd, 400);
+    checkYouTubeInPlayerAd();
+  }
+
+  function stopYouTubeAdGuard() {
+    if (ytAdGuardTimer !== null) {
+      clearInterval(ytAdGuardTimer);
+      ytAdGuardTimer = null;
+    }
+    restoreYouTubeVideoMute();
+  }
+
   function syncShield() {
     const host = normalizeHost(location.hostname);
     const shouldShield = STATE.enabled && !isTurnstileHost(host) && !isHostExempt(host, STATE.exceptions);
@@ -185,8 +320,11 @@
     if (shouldShield) {
       applyStyle();
       if (isTinySubframe()) return;
+      if (isYouTubeHost(host)) {
+        startYouTubeAdGuard();
+      }
       if (document.body) {
-        hideAggressiveOverlays();
+        scheduleOverlayScan();
       }
       if (!observer && typeof MutationObserver !== "undefined" && document.body) {
         observer = new MutationObserver(function (mutations) {
@@ -198,6 +336,7 @@
       }
     } else {
       removeStyle();
+      stopYouTubeAdGuard();
       if (overlayScanTimer !== null) {
         clearTimeout(overlayScanTimer);
         overlayScanTimer = null;

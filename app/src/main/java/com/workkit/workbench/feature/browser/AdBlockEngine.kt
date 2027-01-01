@@ -526,6 +526,7 @@ class AdBlockEngine @Inject constructor(
 
         private val SUSPICIOUS_PATH_KEYWORDS = listOf(
             "/popunder", "/adserver", "vast.xml", "/clickunder", "/afu.php", "/pop.php",
+            "/pagead/", "/api/stats/ads", "/youtubei/v1/player/ad_break",
         )
 
         private val SUSPICIOUS_HOST_KEYWORDS = listOf(
@@ -577,6 +578,7 @@ class AdBlockEngine @Inject constructor(
 
         val BUNDLED_DOMAINS: Set<String> = setOf(
             "doubleclick.net", "googlesyndication.com", "googleadservices.com",
+            "pagead2.googlesyndication.com", "adservice.google.com",
             "popads.net", "popcash.net", "propellerads.com", "adsterra.com",
             "exoclick.com", "juicyads.com", "trafficjunky.net", "mgid.com",
             "taboola.com", "outbrain.com", "adnxs.com", "criteo.com",

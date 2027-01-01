@@ -29,12 +29,17 @@ import com.workkit.workbench.feature.browser.DohDiagnosticClient
 import com.workkit.workbench.feature.browser.DohTestOutcome
 import com.workkit.workbench.feature.browser.GeckoRuntimeHolder
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.net.URI
 import java.net.URLEncoder
 import java.util.UUID
@@ -97,14 +102,69 @@ class MainViewModel @Inject constructor(
         }
     }
 
+    private val shortcutsFlow = quickAccessDao.observeAll()
+        .distinctUntilChanged()
+        .map { list ->
+            list.map { QuickAccessShortcut(it.id, it.label, it.url, it.brandKey) }
+        }
+        .flowOn(Dispatchers.Default)
+
+    private val historyFlow = browserHistoryDao.observeRecent(100)
+        .distinctUntilChanged()
+        .map { list ->
+            list.map { BrowserHistoryItem(it.id, it.url, it.title, it.domain, it.visitedAt) }
+        }
+        .flowOn(Dispatchers.Default)
+
+    private val bookmarksFlow = bookmarkDao.observeAll()
+        .distinctUntilChanged()
+        .map { list ->
+            list.map { BookmarkItem(it.id, it.url, it.title, it.createdAt) }
+        }
+        .flowOn(Dispatchers.Default)
+
+    private val downloadsFlow = downloadDao.observeAll()
+        .distinctUntilChanged()
+        .map { list ->
+            list.map {
+                val st = DownloadStatus.entries.firstOrNull { s -> s.name == it.status } ?: DownloadStatus.QUEUED
+                DownloadItem(
+                    it.id, it.title, it.filename, it.url, it.source, st,
+                    it.progress, it.downloadedBytes, it.totalBytes, it.supportsRange,
+                    it.targetDir, it.errorMessage, it.createdAt,
+                )
+            }
+        }
+        .flowOn(Dispatchers.Default)
+
+    private val mediaTasksFlow = mediaTaskDao.observeAll()
+        .distinctUntilChanged()
+        .map { list ->
+            list.map {
+                val st = TaskStatus.entries.firstOrNull { s -> s.name == it.status } ?: TaskStatus.RUNNING
+                MediaTaskItem(it.id, it.tool, it.filename, it.detailLabel, it.progress, st, it.errorMessage, it.createdAt)
+            }
+        }
+        .flowOn(Dispatchers.Default)
+
+    private val logsFlow = logEntryDao.observeRecent(250)
+        .distinctUntilChanged()
+        .map { list ->
+            list.map {
+                val lv = LogLevel.entries.firstOrNull { l -> l.name == it.level } ?: LogLevel.INFO
+                AppLogEntry(it.id, it.module, it.eventType, it.message, lv, it.errorDetail, it.timestamp)
+            }
+        }
+        .flowOn(Dispatchers.Default)
+
     val uiState: StateFlow<WorkBenchUiState> = combine(
-        preferencesDataStore.preferences,
-        quickAccessDao.observeAll(),
-        browserHistoryDao.observeRecent(100),
-        bookmarkDao.observeAll(),
-        downloadDao.observeAll(),
-        mediaTaskDao.observeAll(),
-        logEntryDao.observeRecent(250),
+        preferencesDataStore.preferences.distinctUntilChanged(),
+        shortcutsFlow,
+        historyFlow,
+        bookmarksFlow,
+        downloadsFlow,
+        mediaTasksFlow,
+        logsFlow,
         settingsOpen,
         logModuleFilter,
         dohTesting,
@@ -113,36 +173,17 @@ class MainViewModel @Inject constructor(
         @Suppress("UNCHECKED_CAST")
         val prefs = values[0] as UserPreferences
         @Suppress("UNCHECKED_CAST")
-        val shortcuts = (values[1] as List<com.workkit.workbench.core.database.QuickAccessEntity>).map {
-            QuickAccessShortcut(it.id, it.label, it.url, it.brandKey)
-        }
+        val shortcuts = values[1] as List<QuickAccessShortcut>
         @Suppress("UNCHECKED_CAST")
-        val history = (values[2] as List<com.workkit.workbench.core.database.BrowserHistoryEntity>).map {
-            BrowserHistoryItem(it.id, it.url, it.title, it.domain, it.visitedAt)
-        }
+        val history = values[2] as List<BrowserHistoryItem>
         @Suppress("UNCHECKED_CAST")
-        val bookmarks = (values[3] as List<BookmarkEntity>).map {
-            BookmarkItem(it.id, it.url, it.title, it.createdAt)
-        }
+        val bookmarks = values[3] as List<BookmarkItem>
         @Suppress("UNCHECKED_CAST")
-        val downloads = (values[4] as List<com.workkit.workbench.core.database.DownloadEntity>).map {
-            val st = DownloadStatus.entries.firstOrNull { s -> s.name == it.status } ?: DownloadStatus.QUEUED
-            DownloadItem(
-                it.id, it.title, it.filename, it.url, it.source, st,
-                it.progress, it.downloadedBytes, it.totalBytes, it.supportsRange,
-                it.targetDir, it.errorMessage, it.createdAt,
-            )
-        }
+        val downloads = values[4] as List<DownloadItem>
         @Suppress("UNCHECKED_CAST")
-        val tasks = (values[5] as List<com.workkit.workbench.core.database.MediaTaskEntity>).map {
-            val st = TaskStatus.entries.firstOrNull { s -> s.name == it.status } ?: TaskStatus.RUNNING
-            MediaTaskItem(it.id, it.tool, it.filename, it.detailLabel, it.progress, st, it.errorMessage, it.createdAt)
-        }
+        val tasks = values[5] as List<MediaTaskItem>
         @Suppress("UNCHECKED_CAST")
-        val logs = (values[6] as List<com.workkit.workbench.core.database.LogEntryEntity>).map {
-            val lv = LogLevel.entries.firstOrNull { l -> l.name == it.level } ?: LogLevel.INFO
-            AppLogEntry(it.id, it.module, it.eventType, it.message, lv, it.errorDetail, it.timestamp)
-        }
+        val logs = values[6] as List<AppLogEntry>
         WorkBenchUiState(
             preferences = prefs,
             shortcuts = shortcuts,
@@ -204,7 +245,9 @@ class MainViewModel @Inject constructor(
     fun updateDohConfig(config: DohConfig) {
         viewModelScope.launch {
             preferencesDataStore.setDohConfig(config)
-            geckoRuntimeHolder.persistDohConfigForNextRuntime(config)
+            withContext(Dispatchers.IO) {
+                geckoRuntimeHolder.persistDohConfigForNextRuntime(config)
+            }
             appLogger.log(
                 "Smart Browser",
                 "DOH_CONFIG",
