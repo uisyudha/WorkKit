@@ -12,6 +12,8 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import java.util.Locale
@@ -43,6 +45,17 @@ data class NetworkDeviceEntity(
     val isSaved: Boolean = false,
     val vncBanner: String = "",
     val dhcpIpChanged: Boolean = false,
+    val groupName: String = "",
+    val groupId: String? = null,
+)
+
+@Entity(tableName = "device_groups")
+data class DeviceGroupEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val subnetHint: String = "",
+    val colorHex: Long = GroupColorPresets.DEFAULT_COLOR_HEX,
+    val createdAt: Long = System.currentTimeMillis(),
 )
 
 @Entity(
@@ -94,17 +107,84 @@ interface NetworkDeviceDao {
 
     @Query("SELECT * FROM ip_history WHERE deviceId = :deviceId ORDER BY detectedAt DESC LIMIT 50")
     fun observeIpHistory(deviceId: String): Flow<List<IpHistoryEntity>>
+
+    @Query("UPDATE network_devices SET groupName = :groupName, updatedAt = :updatedAt WHERE id = :deviceId")
+    suspend fun updateGroup(deviceId: String, groupName: String, updatedAt: Long)
+
+    @Query("UPDATE network_devices SET groupName = :newName, updatedAt = :updatedAt WHERE LOWER(TRIM(groupName)) = LOWER(TRIM(:oldName))")
+    suspend fun renameGroup(oldName: String, newName: String, updatedAt: Long)
+
+    @Query("UPDATE network_devices SET groupName = '', updatedAt = :updatedAt WHERE LOWER(TRIM(groupName)) = LOWER(TRIM(:groupName))")
+    suspend fun clearGroup(groupName: String, updatedAt: Long)
+
+    @Query("UPDATE network_devices SET groupId = :groupId, groupName = :groupName, updatedAt = :updatedAt WHERE id = :deviceId")
+    suspend fun updateDeviceGroupRef(deviceId: String, groupId: String?, groupName: String, updatedAt: Long)
+
+    @Query("UPDATE network_devices SET groupName = :groupName, updatedAt = :updatedAt WHERE groupId = :groupId")
+    suspend fun syncGroupNameById(groupId: String, groupName: String, updatedAt: Long)
+
+    @Query("UPDATE network_devices SET groupId = NULL, groupName = '', updatedAt = :updatedAt WHERE groupId = :groupId")
+    suspend fun clearDeviceGroupById(groupId: String, updatedAt: Long)
+}
+
+@Dao
+interface DeviceGroupDao {
+    @Query("SELECT * FROM device_groups ORDER BY name COLLATE NOCASE ASC")
+    fun observeAll(): Flow<List<DeviceGroupEntity>>
+
+    @Query("SELECT * FROM device_groups ORDER BY name COLLATE NOCASE ASC")
+    suspend fun getAllSnapshot(): List<DeviceGroupEntity>
+
+    @Query("SELECT * FROM device_groups WHERE id = :id LIMIT 1")
+    suspend fun getById(id: String): DeviceGroupEntity?
+
+    @Query("SELECT * FROM device_groups WHERE LOWER(TRIM(name)) = LOWER(TRIM(:name)) LIMIT 1")
+    suspend fun getByName(name: String): DeviceGroupEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(group: DeviceGroupEntity)
+
+    @Query("DELETE FROM device_groups WHERE id = :id")
+    suspend fun deleteById(id: String)
 }
 
 @Database(
-    entities = [NetworkDeviceEntity::class, IpHistoryEntity::class],
-    version = 1,
+    entities = [NetworkDeviceEntity::class, IpHistoryEntity::class, DeviceGroupEntity::class],
+    version = 3,
     exportSchema = false,
 )
 abstract class VncDatabase : RoomDatabase() {
     abstract fun deviceDao(): NetworkDeviceDao
+    abstract fun groupDao(): DeviceGroupDao
 
     companion object {
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE network_devices ADD COLUMN groupName TEXT NOT NULL DEFAULT ''"
+                )
+            }
+        }
+
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE network_devices ADD COLUMN groupId TEXT"
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS device_groups (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        name TEXT NOT NULL,
+                        subnetHint TEXT NOT NULL DEFAULT '',
+                        colorHex INTEGER NOT NULL DEFAULT ${GroupColorPresets.DEFAULT_COLOR_HEX},
+                        createdAt INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         @Volatile
         private var INSTANCE: VncDatabase? = null
 
@@ -114,7 +194,11 @@ abstract class VncDatabase : RoomDatabase() {
                     context.applicationContext,
                     VncDatabase::class.java,
                     "workbench_netvnc.db",
-                ).fallbackToDestructiveMigration().build().also { INSTANCE = it }
+                )
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .fallbackToDestructiveMigration()
+                    .build()
+                    .also { INSTANCE = it }
             }
         }
     }
@@ -123,9 +207,14 @@ abstract class VncDatabase : RoomDatabase() {
 class NetworkDeviceRepository(
     private val dao: NetworkDeviceDao,
     private val credentialsStore: VncCredentialsStore,
+    private val groupDao: DeviceGroupDao? = null,
 ) {
     fun observeDevices(): Flow<List<NetworkDevice>> =
         dao.observeAll().map { list -> list.map { it.toDomain() } }
+
+    fun observeGroups(): Flow<List<DeviceGroup>> =
+        groupDao?.observeAll()?.map { list -> list.map { it.toDomain() } }
+            ?: kotlinx.coroutines.flow.flowOf(emptyList())
 
     fun observeIpHistory(deviceId: String): Flow<List<IpChangeRecord>> =
         dao.observeIpHistory(deviceId).map { list ->
@@ -245,6 +334,8 @@ class NetworkDeviceRepository(
         isFavorite: Boolean,
         password: String? = null,
         username: String? = null,
+        groupName: String? = null,
+        groupId: String? = null,
     ): NetworkDevice {
         val now = System.currentTimeMillis()
         val normMac = DhcpIdentityMatcher.normalizeMac(macRaw)
@@ -293,9 +384,48 @@ class NetworkDeviceRepository(
             isSaved = true,
             vncBanner = existing?.vncBanner.orEmpty(),
             dhcpIpChanged = if (ipChanged) true else (existing?.dhcpIpChanged ?: false),
+            groupName = resolvedGroupName(existing, groupId, groupName),
+            groupId = resolvedGroupId(existing, groupId, groupName),
         )
         dao.upsert(entity)
         return entity.toDomain()
+    }
+
+    private suspend fun resolvedGroupId(
+        existing: NetworkDeviceEntity?,
+        groupId: String?,
+        groupName: String?,
+    ): String? {
+        if (!groupId.isNullOrBlank()) return groupId
+        if (groupName == null) return existing?.groupId
+        val norm = DeviceGroupingHelper.normalizeGroupName(groupName)
+        if (norm.isEmpty()) return null
+        val gDao = groupDao ?: return null
+        val found = gDao.getByName(norm)
+        if (found != null) return found.id
+        val created = DeviceGroupEntity(
+            id = "grp_${UUID.randomUUID().toString().take(8)}",
+            name = norm,
+            colorHex = GroupColorPresets.PALETTE[gDao.getAllSnapshot().size % GroupColorPresets.PALETTE.size],
+        )
+        gDao.upsert(created)
+        return created.id
+    }
+
+    private suspend fun resolvedGroupName(
+        existing: NetworkDeviceEntity?,
+        groupId: String?,
+        groupName: String?,
+    ): String {
+        if (!groupId.isNullOrBlank()) {
+            return groupDao?.getById(groupId)?.name
+                ?: DeviceGroupingHelper.normalizeGroupName(groupName.orEmpty())
+        }
+        return if (groupName != null) {
+            DeviceGroupingHelper.normalizeGroupName(groupName)
+        } else {
+            existing?.groupName.orEmpty()
+        }
     }
 
     suspend fun promoteToSaved(deviceId: String) {
@@ -339,6 +469,92 @@ class NetworkDeviceRepository(
         dao.upsert(existing.copy(dhcpIpChanged = false))
     }
 
+    suspend fun setDeviceGroup(deviceId: String, groupName: String) {
+        val normalized = DeviceGroupingHelper.normalizeGroupName(groupName)
+        if (normalized.isEmpty()) {
+            dao.updateDeviceGroupRef(deviceId, null, "", System.currentTimeMillis())
+            return
+        }
+        val gDao = groupDao
+        if (gDao != null) {
+            val target = gDao.getByName(normalized) ?: DeviceGroupEntity(
+                id = "grp_${UUID.randomUUID().toString().take(8)}",
+                name = normalized,
+                colorHex = GroupColorPresets.PALETTE[gDao.getAllSnapshot().size % GroupColorPresets.PALETTE.size],
+            ).also { gDao.upsert(it) }
+            dao.updateDeviceGroupRef(deviceId, target.id, target.name, System.currentTimeMillis())
+        } else {
+            dao.updateGroup(deviceId, normalized, System.currentTimeMillis())
+        }
+    }
+
+    suspend fun assignDeviceToGroupId(deviceId: String, groupId: String?) {
+        val now = System.currentTimeMillis()
+        if (groupId.isNullOrBlank()) {
+            dao.updateDeviceGroupRef(deviceId, null, "", now)
+            return
+        }
+        val group = groupDao?.getById(groupId) ?: return
+        dao.updateDeviceGroupRef(deviceId, group.id, group.name, now)
+    }
+
+    suspend fun createOrUpdateGroup(
+        id: String? = null,
+        name: String,
+        subnetHint: String = "",
+        colorHex: Long = GroupColorPresets.DEFAULT_COLOR_HEX,
+    ): DeviceGroup? {
+        val gDao = groupDao ?: return null
+        val normName = DeviceGroupingHelper.normalizeGroupName(name)
+        if (normName.isEmpty()) return null
+        val existing = id?.let { gDao.getById(it) }
+        val now = System.currentTimeMillis()
+        val entity = DeviceGroupEntity(
+            id = existing?.id ?: "grp_${UUID.randomUUID().toString().take(8)}",
+            name = normName,
+            subnetHint = subnetHint.trim().take(32),
+            colorHex = colorHex,
+            createdAt = existing?.createdAt ?: now,
+        )
+        gDao.upsert(entity)
+        if (existing != null) {
+            dao.syncGroupNameById(entity.id, entity.name, now)
+        }
+        return entity.toDomain()
+    }
+
+    suspend fun deleteGroupById(groupId: String) {
+        val now = System.currentTimeMillis()
+        dao.clearDeviceGroupById(groupId, now)
+        groupDao?.deleteById(groupId)
+    }
+
+    suspend fun renameGroup(oldName: String, newName: String) {
+        val oldNorm = DeviceGroupingHelper.normalizeGroupName(oldName)
+        val newNorm = DeviceGroupingHelper.normalizeGroupName(newName)
+        if (oldNorm.isEmpty() || newNorm.isEmpty()) return
+        if (oldNorm.equals(newNorm, ignoreCase = false)) return
+        val now = System.currentTimeMillis()
+        val existing = groupDao?.getByName(oldNorm)
+        if (existing != null) {
+            groupDao.upsert(existing.copy(name = newNorm))
+            dao.syncGroupNameById(existing.id, newNorm, now)
+        } else {
+            dao.renameGroup(oldNorm, newNorm, now)
+        }
+    }
+
+    suspend fun deleteGroup(groupName: String) {
+        val norm = DeviceGroupingHelper.normalizeGroupName(groupName)
+        if (norm.isEmpty()) return
+        val existing = groupDao?.getByName(norm)
+        if (existing != null) {
+            deleteGroupById(existing.id)
+        } else {
+            dao.clearGroup(norm, System.currentTimeMillis())
+        }
+    }
+
     suspend fun deleteDevice(deviceId: String) {
         val existing = dao.getById(deviceId)
         existing?.passwordRef?.let { credentialsStore.deleteCredentials(it) }
@@ -376,5 +592,15 @@ class NetworkDeviceRepository(
         isSaved = isSaved,
         vncBanner = vncBanner,
         dhcpIpChanged = dhcpIpChanged,
+        groupName = groupName,
+        groupId = groupId,
+    )
+
+    private fun DeviceGroupEntity.toDomain(): DeviceGroup = DeviceGroup(
+        id = id,
+        name = name,
+        subnetHint = subnetHint,
+        colorHex = colorHex,
+        createdAt = createdAt,
     )
 }

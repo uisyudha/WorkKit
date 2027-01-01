@@ -52,6 +52,7 @@ interface VncClient : Closeable {
     suspend fun runFramebufferLoop(onFrame: (Bitmap, Long) -> Unit)
     suspend fun sendPointerEvent(x: Int, y: Int, buttonMask: Int)
     suspend fun sendKeyEvent(keysym: Int, pressed: Boolean)
+    suspend fun releaseAllInputs()
     suspend fun requestFullRefresh()
     fun disconnect()
 }
@@ -87,6 +88,15 @@ object VncAuthCrypto {
     }
 }
 
+object VncButtonMasks {
+    const val NONE = 0
+    const val LEFT = 1 shl 0      // 1
+    const val MIDDLE = 1 shl 1    // 2
+    const val RIGHT = 1 shl 2     // 4
+    const val WHEEL_UP = 1 shl 3  // 8
+    const val WHEEL_DOWN = 1 shl 4 // 16
+}
+
 object VncKeySyms {
     const val BACKSPACE = 0xFF08
     const val TAB = 0xFF09
@@ -98,10 +108,60 @@ object VncKeySyms {
     const val UP = 0xFF52
     const val RIGHT = 0xFF53
     const val DOWN = 0xFF54
+    const val PAGE_UP = 0xFF55
+    const val PAGE_DOWN = 0xFF56
     const val END = 0xFF57
+    const val PRINT_SCREEN = 0xFF61
+    const val F1 = 0xFFBE
+    const val F2 = 0xFFBF
+    const val F3 = 0xFFC0
+    const val F4 = 0xFFC1
+    const val F5 = 0xFFC2
+    const val F6 = 0xFFC3
+    const val F7 = 0xFFC4
+    const val F8 = 0xFFC5
+    const val F9 = 0xFFC6
+    const val F10 = 0xFFC7
+    const val F11 = 0xFFC8
+    const val F12 = 0xFFC9
     const val SHIFT_L = 0xFFE1
     const val CONTROL_L = 0xFFE3
     const val ALT_L = 0xFFE9
+    const val SUPER_L = 0xFFEB
+
+    fun forSpecialKey(label: String): Int? = when (label) {
+        "Esc" -> ESCAPE
+        "Tab" -> TAB
+        "Enter" -> RETURN
+        "Bksp" -> BACKSPACE
+        "Del" -> DELETE
+        "Home" -> HOME
+        "End" -> END
+        "PgUp" -> PAGE_UP
+        "PgDn" -> PAGE_DOWN
+        "PrtSc" -> PRINT_SCREEN
+        "←" -> LEFT
+        "↑" -> UP
+        "↓" -> DOWN
+        "→" -> RIGHT
+        "F1" -> F1
+        "F2" -> F2
+        "F3" -> F3
+        "F4" -> F4
+        "F5" -> F5
+        "F6" -> F6
+        "F7" -> F7
+        "F8" -> F8
+        "F9" -> F9
+        "F10" -> F10
+        "F11" -> F11
+        "F12" -> F12
+        "CTRL" -> CONTROL_L
+        "ALT" -> ALT_L
+        "SHIFT" -> SHIFT_L
+        "SUPER" -> SUPER_L
+        else -> null
+    }
 
     fun forChar(ch: Char): Int = when (ch) {
         '\n', '\r' -> RETURN
@@ -139,6 +199,13 @@ class RfbVncClient : VncClient {
     private var fbWidth = 0
     private var fbHeight = 0
     private val frameCounter = AtomicLong(0L)
+    @Volatile
+    private var lastPointerX = 0
+    @Volatile
+    private var lastPointerY = 0
+    @Volatile
+    private var activeButtonMask = VncButtonMasks.NONE
+    private val pressedKeySyms = LinkedHashSet<Int>()
 
     override suspend fun connect(config: VncConnectionConfig): Result<Unit> = withContext(Dispatchers.IO) {
         disconnect()
@@ -407,10 +474,15 @@ class RfbVncClient : VncClient {
             val out = output ?: return@withContext
             val cx = x.coerceIn(0, (fbWidth - 1).coerceAtLeast(0))
             val cy = y.coerceIn(0, (fbHeight - 1).coerceAtLeast(0))
+            val sanitizedMask = buttonMask and 0xFF
+            lastPointerX = cx
+            lastPointerY = cy
+            // Scroll wheel bits (3 & 4) are momentary pulses, never stuck button states.
+            activeButtonMask = sanitizedMask and (VncButtonMasks.LEFT or VncButtonMasks.MIDDLE or VncButtonMasks.RIGHT)
             runCatching {
                 synchronized(writeLock) {
                     out.writeByte(5) // PointerEvent
-                    out.writeByte(buttonMask and 0xFF)
+                    out.writeByte(sanitizedMask)
                     out.writeShort(cx)
                     out.writeShort(cy)
                     out.flush()
@@ -424,6 +496,11 @@ class RfbVncClient : VncClient {
             val out = output ?: return@withContext
             runCatching {
                 synchronized(writeLock) {
+                    if (pressed) {
+                        pressedKeySyms.add(keysym)
+                    } else {
+                        pressedKeySyms.remove(keysym)
+                    }
                     out.writeByte(4) // KeyEvent
                     out.writeByte(if (pressed) 1 else 0)
                     out.writeShort(0) // padding
@@ -431,6 +508,13 @@ class RfbVncClient : VncClient {
                     out.flush()
                 }
             }
+        }
+    }
+
+    override suspend fun releaseAllInputs() {
+        withContext(Dispatchers.IO) {
+            val out = output ?: return@withContext
+            releaseAllInputsLocked(out)
         }
     }
 
@@ -451,8 +535,42 @@ class RfbVncClient : VncClient {
         disconnect()
     }
 
+    private fun releaseAllInputsLocked(out: DataOutputStream) {
+        runCatching {
+            synchronized(writeLock) {
+                if (activeButtonMask != VncButtonMasks.NONE) {
+                    out.writeByte(5)
+                    out.writeByte(VncButtonMasks.NONE)
+                    out.writeShort(lastPointerX.coerceIn(0, (fbWidth - 1).coerceAtLeast(0)))
+                    out.writeShort(lastPointerY.coerceIn(0, (fbHeight - 1).coerceAtLeast(0)))
+                    activeButtonMask = VncButtonMasks.NONE
+                }
+                if (pressedKeySyms.isNotEmpty()) {
+                    val toRelease = pressedKeySyms.toList().asReversed()
+                    pressedKeySyms.clear()
+                    for (sym in toRelease) {
+                        out.writeByte(4)
+                        out.writeByte(0)
+                        out.writeShort(0)
+                        out.writeInt(sym)
+                    }
+                }
+                out.flush()
+            }
+        }
+    }
+
     private fun disconnectInternal(updateState: Boolean) {
+        output?.let { out ->
+            if (!closed) {
+                releaseAllInputsLocked(out)
+            }
+        }
         closed = true
+        activeButtonMask = VncButtonMasks.NONE
+        synchronized(writeLock) {
+            pressedKeySyms.clear()
+        }
         runCatching { socket?.close() }
         socket = null
         input = null

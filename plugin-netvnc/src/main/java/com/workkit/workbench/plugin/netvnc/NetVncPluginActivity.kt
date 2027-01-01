@@ -29,10 +29,21 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
+
+private sealed interface QueuedVncInput {
+    data class Pointer(val x: Int, val y: Int, val buttonMask: Int) : QueuedVncInput
+    data class Key(val keysym: Int, val pressed: Boolean) : QueuedVncInput
+    data object ReleaseAll : QueuedVncInput
+}
 
 class NetVncPluginActivity : ComponentActivity() {
 
@@ -57,7 +68,7 @@ class NetVncPluginActivity : ComponentActivity() {
 
         val credentialsStore = VncCredentialsStore(this)
         val database = VncDatabase.getInstance(this)
-        val repository = NetworkDeviceRepository(database.deviceDao(), credentialsStore)
+        val repository = NetworkDeviceRepository(database.deviceDao(), credentialsStore, database.groupDao())
         val scanner = NetworkScannerEngine(this)
 
         setContent {
@@ -111,6 +122,7 @@ fun NetworkVncManagerModule(
     val scope = rememberCoroutineScope()
 
     val devices by repository.observeDevices().collectAsStateWithLifecycle(initialValue = emptyList())
+    val groups by repository.observeGroups().collectAsStateWithLifecycle(initialValue = emptyList())
     var scanSettings by remember { mutableStateOf(credentialsStore.loadScanSettings()) }
     var networkStatus by remember { mutableStateOf(scanner.inspectCurrentNetwork()) }
     var scanRangeInput by remember {
@@ -123,7 +135,8 @@ fun NetworkVncManagerModule(
     var currentTab by remember { mutableStateOf(VncDestination.DASHBOARD) }
     var selectedDeviceIdForDetails by remember { mutableStateOf<String?>(null) }
     var selectedDeviceIdForVnc by remember { mutableStateOf<String?>(null) }
-    var isRemoteDesktopFullscreen by remember { mutableStateOf(false) }
+    var isRemoteSessionActive by remember { mutableStateOf(false) }
+    var isRemoteImmersiveFullscreen by remember { mutableStateOf(false) }
 
     var showDeviceDialog by remember { mutableStateOf(false) }
     var editingDevice by remember { mutableStateOf<NetworkDevice?>(null) }
@@ -137,6 +150,30 @@ fun NetworkVncManagerModule(
     var remoteFramebuffer by remember { mutableStateOf<Bitmap?>(null) }
     var frameVersion by remember { mutableLongStateOf(0L) }
 
+    // Unbounded FIFO channel ensures strict ordering for click/double-click/drag/modifier RFB packets.
+    val inputQueue = remember { Channel<QueuedVncInput>(capacity = Channel.UNLIMITED) }
+    LaunchedEffect(vncClient) {
+        for (event in inputQueue) {
+            when (event) {
+                is QueuedVncInput.Pointer -> vncClient.sendPointerEvent(event.x, event.y, event.buttonMask)
+                is QueuedVncInput.Key -> vncClient.sendKeyEvent(event.keysym, event.pressed)
+                QueuedVncInput.ReleaseAll -> vncClient.releaseAllInputs()
+            }
+        }
+    }
+
+    val view = LocalView.current
+    LaunchedEffect(isRemoteSessionActive, isRemoteImmersiveFullscreen) {
+        val window = (view.context as? ComponentActivity)?.window ?: return@LaunchedEffect
+        val controller = WindowCompat.getInsetsController(window, view)
+        if (isRemoteSessionActive && isRemoteImmersiveFullscreen) {
+            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+        } else {
+            controller.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
     val selectedDeviceForDetails = remember(devices, selectedDeviceIdForDetails) {
         devices.firstOrNull { it.id == selectedDeviceIdForDetails }
     }
@@ -146,18 +183,29 @@ fun NetworkVncManagerModule(
 
     DisposableEffect(Unit) {
         onDispose {
+            val window = (view.context as? ComponentActivity)?.window
+            if (window != null) {
+                WindowCompat.getInsetsController(window, view).show(WindowInsetsCompat.Type.systemBars())
+            }
             scanJob?.cancel()
             vncLoopJob?.cancel()
+            inputQueue.close()
             vncClient.close()
         }
     }
 
-    // Exact Android BackHandler hierarchy requested:
-    // Fullscreen -> VNC Connection -> Device Details -> Dashboard -> Exit to WorkBench
+    // Back hierarchy: Immersive Fullscreen -> Remote Session -> VNC Connection -> Device Details -> Dashboard -> Exit
     BackHandler {
         when {
-            isRemoteDesktopFullscreen -> isRemoteDesktopFullscreen = false
+            isRemoteSessionActive && isRemoteImmersiveFullscreen -> {
+                isRemoteImmersiveFullscreen = false
+            }
+            isRemoteSessionActive -> {
+                inputQueue.trySend(QueuedVncInput.ReleaseAll)
+                isRemoteSessionActive = false
+            }
             selectedDeviceForVnc != null -> {
+                inputQueue.trySend(QueuedVncInput.ReleaseAll)
                 vncLoopJob?.cancel()
                 vncClient.disconnect()
                 selectedDeviceIdForVnc = null
@@ -241,24 +289,31 @@ fun NetworkVncManagerModule(
         useDynamicColor = scanSettings.useDynamicColor,
     ) {
         when {
-            isRemoteDesktopFullscreen && selectedDeviceForVnc != null -> {
+            isRemoteSessionActive && selectedDeviceForVnc != null -> {
                 RemoteDesktopScreen(
                     device = selectedDeviceForVnc,
                     framebuffer = remoteFramebuffer,
                     frameVersion = frameVersion,
                     sessionState = vncState,
-                    onExitFullscreen = { isRemoteDesktopFullscreen = false },
-                    onDisconnect = {
-                        vncLoopJob?.cancel()
-                        vncClient.disconnect()
-                        isRemoteDesktopFullscreen = false
+                    isDarkTheme = darkTheme,
+                    isFullscreen = isRemoteImmersiveFullscreen,
+                    onToggleTheme = onToggleTheme,
+                    onToggleFullscreen = {
+                        isRemoteImmersiveFullscreen = !isRemoteImmersiveFullscreen
                     },
-                    onRefreshFrame = { scope.launch { vncClient.requestFullRefresh() } },
+                    onBack = {
+                        inputQueue.trySend(QueuedVncInput.ReleaseAll)
+                        isRemoteImmersiveFullscreen = false
+                        isRemoteSessionActive = false
+                    },
                     onPointerEvent = { x, y, mask ->
-                        scope.launch { vncClient.sendPointerEvent(x, y, mask) }
+                        inputQueue.trySend(QueuedVncInput.Pointer(x, y, mask))
                     },
                     onKeyEvent = { sym, pressed ->
-                        scope.launch { vncClient.sendKeyEvent(sym, pressed) }
+                        inputQueue.trySend(QueuedVncInput.Key(sym, pressed))
+                    },
+                    onReleaseAllInputs = {
+                        inputQueue.trySend(QueuedVncInput.ReleaseAll)
                     },
                 )
             }
@@ -271,6 +326,7 @@ fun NetworkVncManagerModule(
                     savedCredentials = savedCreds,
                     sessionState = vncState,
                     onBack = {
+                        inputQueue.trySend(QueuedVncInput.ReleaseAll)
                         vncLoopJob?.cancel()
                         vncClient.disconnect()
                         selectedDeviceIdForVnc = null
@@ -293,7 +349,8 @@ fun NetworkVncManagerModule(
                             res.onSuccess {
                                 remoteFramebuffer = vncClient.framebuffer
                                 frameVersion = 0L
-                                isRemoteDesktopFullscreen = true
+                                isRemoteImmersiveFullscreen = false
+                                isRemoteSessionActive = true
                                 vncLoopJob = scope.launch {
                                     vncClient.runFramebufferLoop { bmp, fc ->
                                         remoteFramebuffer = bmp
@@ -323,6 +380,7 @@ fun NetworkVncManagerModule(
                 ) {
                     DeviceDetailsScreen(
                         device = selectedDeviceForDetails,
+                        groups = groups,
                         ipHistory = ipHistory,
                         pinging = pinging,
                         pingResult = pingResult,
@@ -344,6 +402,17 @@ fun NetworkVncManagerModule(
                         },
                         onToggleFavorite = {
                             scope.launch { repository.toggleFavorite(selectedDeviceForDetails.id) }
+                        },
+                        onAssignGroup = { grp ->
+                            scope.launch {
+                                repository.assignDeviceToGroupId(selectedDeviceForDetails.id, grp?.id)
+                                val msg = if (grp == null) {
+                                    "Dipindahkan ke ${DeviceGroupingHelper.UNGROUPED_LABEL}"
+                                } else {
+                                    "Masuk grup \"${grp.name}\""
+                                }
+                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                            }
                         },
                         onPingTest = {
                             scope.launch {
@@ -457,6 +526,7 @@ fun NetworkVncManagerModule(
                             )
                             VncDestination.DEVICES -> SavedDevicesScreen(
                                 devices = devices.filter { it.isSaved },
+                                groups = groups,
                                 onAddManual = {
                                     editingDevice = null
                                     showDeviceDialog = true
@@ -465,6 +535,39 @@ fun NetworkVncManagerModule(
                                 onConnectVnc = { selectedDeviceIdForVnc = it.id },
                                 onToggleFavorite = { dev -> scope.launch { repository.toggleFavorite(dev.id) } },
                                 onFindDevice = { currentTab = VncDestination.SCAN },
+                                onAssignDeviceGroup = { dev, grp ->
+                                    scope.launch {
+                                        repository.assignDeviceToGroupId(dev.id, grp?.id)
+                                        val msg = if (grp == null) {
+                                            "${dev.deviceName} dipindahkan ke ${DeviceGroupingHelper.UNGROUPED_LABEL}"
+                                        } else {
+                                            "${dev.deviceName} masuk grup \"${grp.name}\""
+                                        }
+                                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                                onCreateAndAssignGroup = { dev, groupName ->
+                                    scope.launch {
+                                        repository.setDeviceGroup(dev.id, groupName)
+                                        Toast.makeText(context, "${dev.deviceName} masuk grup \"$groupName\"", Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                                onSaveGroup = { id, name, subnetHint, colorHex ->
+                                    scope.launch {
+                                        repository.createOrUpdateGroup(id, name, subnetHint, colorHex)
+                                        Toast.makeText(
+                                            context,
+                                            if (id == null) "Grup \"$name\" dibuat" else "Grup \"$name\" diperbarui",
+                                            Toast.LENGTH_SHORT,
+                                        ).show()
+                                    }
+                                },
+                                onDeleteGroup = { grp ->
+                                    scope.launch {
+                                        repository.deleteGroupById(grp.id)
+                                        Toast.makeText(context, "Grup \"${grp.name}\" dihapus", Toast.LENGTH_SHORT).show()
+                                    }
+                                },
                             )
                             VncDestination.SETTINGS -> VncSettingsScreen(
                                 darkTheme = darkTheme,
@@ -489,13 +592,18 @@ fun NetworkVncManagerModule(
         }
 
         if (showDeviceDialog) {
+            val savedGroups = remember(groups, devices) {
+                (groups.map { it.name } + DeviceGroupingHelper.extractGroupNames(devices.filter { it.isSaved }))
+                    .distinctBy { it.lowercase() }
+            }
             AddEditDeviceDialog(
                 initial = editingDevice,
+                existingGroups = savedGroups,
                 onDismiss = {
                     showDeviceDialog = false
                     editingDevice = null
                 },
-                onConfirm = { name, ip, mac, port, type, manufacturer, hostname, isFav, pwd ->
+                onConfirm = { name, ip, mac, port, type, manufacturer, hostname, isFav, pwd, groupName ->
                     scope.launch {
                         repository.saveOrUpdateManual(
                             id = editingDevice?.id,
@@ -508,6 +616,7 @@ fun NetworkVncManagerModule(
                             hostname = hostname,
                             isFavorite = isFav,
                             password = pwd,
+                            groupName = groupName,
                         )
                         showDeviceDialog = false
                         editingDevice = null

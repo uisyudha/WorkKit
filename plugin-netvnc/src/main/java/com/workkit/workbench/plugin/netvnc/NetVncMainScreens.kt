@@ -3,6 +3,7 @@ package com.workkit.workbench.plugin.netvnc
 import android.os.Build
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,31 +13,44 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Apartment
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Dns
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.FolderCopy
+import androidx.compose.material.icons.outlined.FolderOff
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Lan
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Radar
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.VerifiedUser
+import androidx.compose.material.icons.outlined.ViewStream
 import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.material.icons.outlined.WifiOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
@@ -56,6 +70,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -507,16 +522,57 @@ fun NetworkScannerScreen(
 @Composable
 fun SavedDevicesScreen(
     devices: List<NetworkDevice>,
+    groups: List<DeviceGroup>,
     onAddManual: () -> Unit,
     onDeviceClick: (NetworkDevice) -> Unit,
     onConnectVnc: (NetworkDevice) -> Unit,
     onToggleFavorite: (NetworkDevice) -> Unit,
     onFindDevice: () -> Unit,
+    onAssignDeviceGroup: (NetworkDevice, DeviceGroup?) -> Unit,
+    onCreateAndAssignGroup: (NetworkDevice, String) -> Unit,
+    onSaveGroup: (id: String?, name: String, subnetHint: String, colorHex: Long) -> Unit,
+    onDeleteGroup: (DeviceGroup) -> Unit,
 ) {
     var query by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf(DeviceFilter.ALL) }
+    var groupMode by remember { mutableStateOf(DeviceGroupMode.GROUP) }
+    var selectedGroupId by remember { mutableStateOf<String?>(null) }
+    var collapsedKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var movingDevice by remember { mutableStateOf<NetworkDevice?>(null) }
+    var showManageGroups by remember { mutableStateOf(false) }
+    var editingGroup by remember { mutableStateOf<DeviceGroup?>(null) }
+    var showCreateGroupEditor by remember { mutableStateOf(false) }
+    var deletingGroup by remember { mutableStateOf<DeviceGroup?>(null) }
 
-    val filtered = remember(devices, query, filter) {
+    val groupById = remember(groups) { groups.associateBy { it.id } }
+    val groupByLowerName = remember(groups) {
+        groups.associateBy { DeviceGroupingHelper.normalizeGroupName(it.name).lowercase() }
+    }
+
+    fun resolveGroup(device: NetworkDevice): DeviceGroup? {
+        if (!device.groupId.isNullOrBlank() && device.groupId in groupById) {
+            return groupById[device.groupId]
+        }
+        val norm = DeviceGroupingHelper.normalizeGroupName(device.groupName).lowercase()
+        return if (norm.isNotEmpty()) groupByLowerName[norm] else null
+    }
+
+    val activeGroupFilter = remember(selectedGroupId, groups, devices) {
+        when {
+            selectedGroupId == null -> null
+            selectedGroupId == DeviceGroupingHelper.UNGROUPED_KEY -> {
+                if (devices.any { resolveGroup(it) == null }) selectedGroupId else null
+            }
+            groups.any { it.id == selectedGroupId } -> selectedGroupId
+            else -> null
+        }
+    }
+
+    val hasUngrouped = remember(devices, groups) {
+        devices.any { resolveGroup(it) == null }
+    }
+
+    val filtered = remember(devices, groups, query, filter, groupMode, activeGroupFilter) {
         val q = query.trim().lowercase()
         devices.filter { d ->
             val passFilter = when (filter) {
@@ -526,8 +582,45 @@ fun SavedDevicesScreen(
                 DeviceFilter.FAVORITE -> d.isFavorite
             }
             if (!passFilter) return@filter false
+
+            val resolved = resolveGroup(d)
+            if (groupMode == DeviceGroupMode.GROUP && activeGroupFilter != null) {
+                val matchGroup = if (activeGroupFilter == DeviceGroupingHelper.UNGROUPED_KEY) {
+                    resolved == null
+                } else {
+                    resolved?.id == activeGroupFilter
+                }
+                if (!matchGroup) return@filter false
+            }
+
             if (q.isEmpty()) return@filter true
-            "${d.deviceName} ${d.currentIp} ${d.macAddress.orEmpty()} ${d.hostname} ${d.manufacturer}".lowercase().contains(q)
+            "${d.deviceName} ${d.currentIp} ${d.macAddress.orEmpty()} ${d.hostname} ${d.manufacturer} ${resolved?.name ?: d.groupName} ${resolved?.subnetHint.orEmpty()}"
+                .lowercase()
+                .contains(q)
+        }
+    }
+
+    val showEmptyGroups = groupMode == DeviceGroupMode.GROUP &&
+        query.isBlank() &&
+        filter == DeviceFilter.ALL &&
+        activeGroupFilter == null
+
+    val sections = remember(filtered, groups, groupMode, activeGroupFilter, showEmptyGroups) {
+        when (groupMode) {
+            DeviceGroupMode.GROUP -> {
+                val visibleGroups = if (activeGroupFilter != null && activeGroupFilter != DeviceGroupingHelper.UNGROUPED_KEY) {
+                    groups.filter { it.id == activeGroupFilter }
+                } else {
+                    groups
+                }
+                DeviceGroupingHelper.groupDevicesByEntity(
+                    devices = filtered,
+                    groups = visibleGroups,
+                    includeEmptyGroups = showEmptyGroups,
+                )
+            }
+            DeviceGroupMode.SUBNET -> DeviceGroupingHelper.groupDevices(filtered, DeviceGroupMode.SUBNET)
+            DeviceGroupMode.NONE -> DeviceGroupingHelper.groupDevices(filtered, DeviceGroupMode.NONE)
         }
     }
 
@@ -541,28 +634,165 @@ fun SavedDevicesScreen(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 88.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            // Search + Tombol Grup (matching reference UI)
             item {
-                NetVncSearchField(
-                    query = query,
-                    onQueryChange = { query = it },
-                    placeholder = "Cari nama, IP, MAC, atau hostname...",
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.fillMaxWidth(),
-                )
+                ) {
+                    NetVncSearchField(
+                        query = query,
+                        onQueryChange = { query = it },
+                        placeholder = "Cari nama, IP, MAC, segmen...",
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedButton(
+                        onClick = { showManageGroups = true },
+                        contentPadding = PaddingValues(horizontal = 12.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Apartment,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text("Grup", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                    }
+                }
             }
 
+            // Filter Status + Toggle Mode Grup / Flat (matching reference UI)
             item {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(DeviceFilter.entries) { f ->
-                        FilterChip(
-                            selected = filter == f,
-                            onClick = { filter = f },
-                            label = { Text(f.label) },
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        items(DeviceFilter.entries) { f ->
+                            FilterChip(
+                                selected = filter == f,
+                                onClick = { filter = f },
+                                leadingIcon = if (f == DeviceFilter.FAVORITE) {
+                                    {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Star,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    }
+                                } else {
+                                    null
+                                },
+                                label = { Text(f.label) },
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = {
+                            groupMode = if (groupMode == DeviceGroupMode.GROUP) {
+                                DeviceGroupMode.NONE
+                            } else {
+                                DeviceGroupMode.GROUP
+                            }
+                            if (groupMode != DeviceGroupMode.GROUP) {
+                                selectedGroupId = null
+                            }
+                        },
+                    ) {
+                        Icon(
+                            imageVector = when (groupMode) {
+                                DeviceGroupMode.GROUP -> Icons.Outlined.FolderCopy
+                                DeviceGroupMode.SUBNET -> Icons.Outlined.Lan
+                                DeviceGroupMode.NONE -> Icons.Outlined.ViewStream
+                            },
+                            contentDescription = "Ubah tampilan grup",
+                            tint = MaterialTheme.colorScheme.primary,
                         )
                     }
                 }
             }
 
-            if (filtered.isEmpty()) {
+            // Filter Cepat Gedung + Opsi Subnet /24
+            if (groups.isNotEmpty() || groupMode == DeviceGroupMode.SUBNET || hasUngrouped) {
+                item {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        item {
+                            FilterChip(
+                                selected = groupMode == DeviceGroupMode.GROUP && activeGroupFilter == null,
+                                onClick = {
+                                    groupMode = DeviceGroupMode.GROUP
+                                    selectedGroupId = null
+                                },
+                                label = { Text("Semua Gedung") },
+                            )
+                        }
+                        items(groups, key = { "grp_chip_${it.id}" }) { group ->
+                            FilterChip(
+                                selected = groupMode == DeviceGroupMode.GROUP && activeGroupFilter == group.id,
+                                onClick = {
+                                    groupMode = DeviceGroupMode.GROUP
+                                    selectedGroupId = if (activeGroupFilter == group.id) null else group.id
+                                },
+                                leadingIcon = {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(group.colorHex)),
+                                    )
+                                },
+                                label = { Text(group.name, maxLines = 1) },
+                            )
+                        }
+                        if (hasUngrouped && groups.isNotEmpty()) {
+                            item {
+                                FilterChip(
+                                    selected = groupMode == DeviceGroupMode.GROUP &&
+                                        activeGroupFilter == DeviceGroupingHelper.UNGROUPED_KEY,
+                                    onClick = {
+                                        groupMode = DeviceGroupMode.GROUP
+                                        selectedGroupId = if (activeGroupFilter == DeviceGroupingHelper.UNGROUPED_KEY) {
+                                            null
+                                        } else {
+                                            DeviceGroupingHelper.UNGROUPED_KEY
+                                        }
+                                    },
+                                    label = { Text(DeviceGroupingHelper.UNGROUPED_LABEL) },
+                                )
+                            }
+                        }
+                        item {
+                            FilterChip(
+                                selected = groupMode == DeviceGroupMode.SUBNET,
+                                onClick = {
+                                    selectedGroupId = null
+                                    groupMode = if (groupMode == DeviceGroupMode.SUBNET) {
+                                        DeviceGroupMode.GROUP
+                                    } else {
+                                        DeviceGroupMode.SUBNET
+                                    }
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Lan,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                },
+                                label = { Text("Per Subnet") },
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (filtered.isEmpty() && sections.isEmpty()) {
                 item {
                     Surface(
                         shape = RoundedCornerShape(16.dp),
@@ -593,14 +823,85 @@ fun SavedDevicesScreen(
                         }
                     }
                 }
-            } else {
-                items(filtered, key = { "saved_${it.id}" }) { device ->
+            } else if (groupMode == DeviceGroupMode.NONE) {
+                items(filtered, key = { "saved_flat_${it.id}" }) { device ->
+                    val grp = resolveGroup(device)
                     DeviceCard(
                         device = device,
                         onDetailClick = { onDeviceClick(device) },
                         onConnectClick = { onConnectVnc(device) },
                         onToggleFavorite = { onToggleFavorite(device) },
+                        onMoveGroup = { movingDevice = device },
+                        groupColorHex = grp?.colorHex,
+                        groupDisplayLabel = grp?.name ?: device.groupName,
                     )
+                }
+            } else {
+                sections.forEach { section ->
+                    val isCollapsed = section.key in collapsedKeys
+                    val onlineCount = section.devices.count { it.isOnline }
+                    val matchedEntity = section.groupId?.let { groupById[it] }
+                    item(key = "header_${section.key}") {
+                        DeviceGroupHeaderRow(
+                            title = section.title,
+                            subnetHint = section.subnetHint,
+                            colorHex = section.colorHex,
+                            onlineCount = onlineCount,
+                            totalCount = section.devices.size,
+                            isSubnet = groupMode == DeviceGroupMode.SUBNET,
+                            isUngrouped = section.isUngrouped,
+                            isExpanded = !isCollapsed,
+                            canManage = groupMode == DeviceGroupMode.GROUP && matchedEntity != null,
+                            onToggleExpand = {
+                                collapsedKeys = if (isCollapsed) {
+                                    collapsedKeys - section.key
+                                } else {
+                                    collapsedKeys + section.key
+                                }
+                            },
+                            onEdit = {
+                                matchedEntity?.let { editingGroup = it }
+                            },
+                            onDelete = {
+                                matchedEntity?.let { deletingGroup = it }
+                            },
+                        )
+                    }
+                    if (!isCollapsed) {
+                        if (section.devices.isEmpty()) {
+                            item(key = "empty_${section.key}") {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                    border = BorderStroke(
+                                        1.dp,
+                                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                                    ),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text(
+                                        text = "Belum ada perangkat di grup ini. Ketuk ikon folder pada perangkat untuk memindahkan.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                    )
+                                }
+                            }
+                        } else {
+                            items(section.devices, key = { "saved_${section.key}_${it.id}" }) { device ->
+                                val grp = resolveGroup(device)
+                                DeviceCard(
+                                    device = device,
+                                    onDetailClick = { onDeviceClick(device) },
+                                    onConnectClick = { onConnectVnc(device) },
+                                    onToggleFavorite = { onToggleFavorite(device) },
+                                    onMoveGroup = { movingDevice = device },
+                                    groupColorHex = grp?.colorHex,
+                                    groupDisplayLabel = grp?.name ?: device.groupName,
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -612,6 +913,210 @@ fun SavedDevicesScreen(
                 .padding(16.dp),
         ) {
             Icon(Icons.Outlined.Add, contentDescription = "Tambah perangkat manual")
+        }
+    }
+
+    movingDevice?.let { target ->
+        AssignGroupDialog(
+            device = target,
+            groups = groups,
+            onDismiss = { movingDevice = null },
+            onAssignExisting = { grp ->
+                onAssignDeviceGroup(target, grp)
+                movingDevice = null
+            },
+            onCreateAndAssign = { newName ->
+                onCreateAndAssignGroup(target, newName)
+                movingDevice = null
+            },
+        )
+    }
+
+    if (showManageGroups) {
+        ManageGroupsDialog(
+            groups = groups,
+            devices = devices,
+            onDismiss = { showManageGroups = false },
+            onRequestCreate = {
+                showManageGroups = false
+                editingGroup = null
+                showCreateGroupEditor = true
+            },
+            onRequestEdit = { grp ->
+                showManageGroups = false
+                editingGroup = grp
+                showCreateGroupEditor = true
+            },
+            onRequestDelete = { grp ->
+                showManageGroups = false
+                deletingGroup = grp
+            },
+        )
+    }
+
+    if (showCreateGroupEditor || editingGroup != null) {
+        val current = editingGroup
+        GroupEditorDialog(
+            initial = current,
+            onDismiss = {
+                showCreateGroupEditor = false
+                editingGroup = null
+            },
+            onConfirm = { name, subnetHint, colorHex ->
+                onSaveGroup(current?.id, name, subnetHint, colorHex)
+                showCreateGroupEditor = false
+                editingGroup = null
+            },
+        )
+    }
+
+    deletingGroup?.let { targetGroup ->
+        val count = devices.count { resolveGroup(it)?.id == targetGroup.id }
+        DeleteGroupConfirmDialog(
+            groupName = targetGroup.name,
+            deviceCount = count,
+            onDismiss = { deletingGroup = null },
+            onConfirm = {
+                onDeleteGroup(targetGroup)
+                if (selectedGroupId == targetGroup.id) {
+                    selectedGroupId = null
+                }
+                deletingGroup = null
+            },
+        )
+    }
+}
+
+@Composable
+private fun DeviceGroupHeaderRow(
+    title: String,
+    subnetHint: String,
+    colorHex: Long?,
+    onlineCount: Int,
+    totalCount: Int,
+    isSubnet: Boolean,
+    isUngrouped: Boolean,
+    isExpanded: Boolean,
+    canManage: Boolean,
+    onToggleExpand: () -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    var menuExpanded by remember { mutableStateOf(false) }
+
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 52.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onToggleExpand),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            when {
+                colorHex != null -> {
+                    Box(
+                        modifier = Modifier
+                            .size(10.dp)
+                            .clip(CircleShape)
+                            .background(Color(colorHex)),
+                    )
+                }
+                isSubnet -> {
+                    Icon(
+                        imageVector = Icons.Outlined.Lan,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                else -> {
+                    Icon(
+                        imageVector = Icons.Outlined.FolderOff,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = if (isSubnet && !isUngrouped) FontFamily.Monospace else FontFamily.Default,
+                    ),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                val meta = buildString {
+                    if (subnetHint.isNotBlank()) {
+                        append("$subnetHint · ")
+                    }
+                    append("$onlineCount/$totalCount online")
+                }
+                Text(
+                    text = meta,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = FontFamily.Monospace,
+                    ),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (canManage) {
+                Box {
+                    IconButton(onClick = { menuExpanded = true }) {
+                        Icon(
+                            imageVector = Icons.Outlined.MoreVert,
+                            contentDescription = "Opsi grup $title",
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = menuExpanded,
+                        onDismissRequest = { menuExpanded = false },
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Edit Grup") },
+                            onClick = {
+                                menuExpanded = false
+                                onEdit()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = "Hapus Grup",
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            },
+                            onClick = {
+                                menuExpanded = false
+                                onDelete()
+                            },
+                        )
+                    }
+                }
+            }
+            Icon(
+                imageVector = if (isExpanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                contentDescription = if (isExpanded) "Ciutkan grup" else "Buka grup",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .padding(end = if (canManage) 8.dp else 10.dp)
+                    .size(20.dp),
+            )
         }
     }
 }

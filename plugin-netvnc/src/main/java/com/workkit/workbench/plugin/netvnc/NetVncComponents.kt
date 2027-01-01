@@ -5,6 +5,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,6 +32,8 @@ import androidx.compose.material.icons.outlined.Computer
 import androidx.compose.material.icons.outlined.DesktopWindows
 import androidx.compose.material.icons.outlined.DevicesOther
 import androidx.compose.material.icons.outlined.Dns
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.Router
 import androidx.compose.material.icons.outlined.Search
@@ -137,6 +140,9 @@ fun DeviceCard(
     onConnectClick: () -> Unit,
     onToggleFavorite: (() -> Unit)? = null,
     onQuickSave: (() -> Unit)? = null,
+    onMoveGroup: (() -> Unit)? = null,
+    groupColorHex: Long? = null,
+    groupDisplayLabel: String? = null,
     modifier: Modifier = Modifier,
 ) {
     val semantic = WorkBenchColors
@@ -238,16 +244,60 @@ fun DeviceCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    val shownGroupLabel = (groupDisplayLabel ?: device.groupName).trim()
+                    if (shownGroupLabel.isNotBlank()) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            if (groupColorHex != null) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(groupColorHex)),
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Outlined.Folder,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(13.dp),
+                                )
+                            }
+                            Text(
+                                text = shownGroupLabel,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
                 }
 
-                if (onToggleFavorite != null) {
-                    IconButton(onClick = onToggleFavorite) {
-                        Icon(
-                            imageVector = if (device.isFavorite) Icons.Outlined.Star else Icons.Outlined.StarBorder,
-                            contentDescription = "Favorit",
-                            tint = if (device.isFavorite) semantic.warning else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp),
-                        )
+                if (onMoveGroup != null || onToggleFavorite != null) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (onMoveGroup != null) {
+                            IconButton(onClick = onMoveGroup) {
+                                Icon(
+                                    imageVector = Icons.Outlined.FolderOpen,
+                                    contentDescription = "Pindah grup",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(19.dp),
+                                )
+                            }
+                        }
+                        if (onToggleFavorite != null) {
+                            IconButton(onClick = onToggleFavorite) {
+                                Icon(
+                                    imageVector = if (device.isFavorite) Icons.Outlined.Star else Icons.Outlined.StarBorder,
+                                    contentDescription = "Favorit",
+                                    tint = if (device.isFavorite) semantic.warning else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -308,6 +358,7 @@ fun DeviceCard(
 @Composable
 fun AddEditDeviceDialog(
     initial: NetworkDevice?,
+    existingGroups: List<String> = emptyList(),
     onDismiss: () -> Unit,
     onConfirm: (
         name: String,
@@ -319,6 +370,7 @@ fun AddEditDeviceDialog(
         hostname: String,
         isFavorite: Boolean,
         password: String?,
+        groupName: String,
     ) -> Unit,
 ) {
     var name by remember(initial) { mutableStateOf(initial?.deviceName.orEmpty()) }
@@ -327,6 +379,7 @@ fun AddEditDeviceDialog(
     var portStr by remember(initial) { mutableStateOf((initial?.vncPort ?: 5900).toString()) }
     var manufacturer by remember(initial) { mutableStateOf(initial?.manufacturer.orEmpty()) }
     var hostname by remember(initial) { mutableStateOf(initial?.hostname.orEmpty()) }
+    var groupName by remember(initial) { mutableStateOf(initial?.groupName.orEmpty()) }
     var deviceType by remember(initial) { mutableStateOf(initial?.deviceType ?: DeviceType.DESKTOP) }
     var isFavorite by remember(initial) { mutableStateOf(initial?.isFavorite ?: false) }
     var password by remember(initial) { mutableStateOf("") }
@@ -392,6 +445,37 @@ fun AddEditDeviceDialog(
                     placeholder = "Apple / Intel / TP-Link",
                     modifier = Modifier.fillMaxWidth(),
                 )
+                NetVncCompactTextField(
+                    value = groupName,
+                    onValueChange = { groupName = it.take(32) },
+                    label = "Grup / Segmen (opsional)",
+                    placeholder = "Kantor, Lab, Rumah...",
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (existingGroups.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        existingGroups.forEach { existing ->
+                            val selected = DeviceGroupingHelper.normalizeGroupName(groupName)
+                                .equals(existing, ignoreCase = true)
+                            FilterChip(
+                                selected = selected,
+                                onClick = { groupName = if (selected) "" else existing },
+                                label = {
+                                    Text(
+                                        text = existing,
+                                        maxLines = 1,
+                                        style = MaterialTheme.typography.labelSmall,
+                                    )
+                                },
+                            )
+                        }
+                    }
+                }
                 NetVncCompactTextField(
                     value = password,
                     onValueChange = { password = it },
@@ -475,6 +559,7 @@ fun AddEditDeviceDialog(
                                 hostname.trim(),
                                 isFavorite,
                                 password.takeIf { it.isNotEmpty() },
+                                DeviceGroupingHelper.normalizeGroupName(groupName),
                             )
                         }
                     }

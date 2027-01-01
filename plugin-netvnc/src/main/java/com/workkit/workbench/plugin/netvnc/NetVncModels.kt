@@ -31,6 +31,42 @@ enum class DeviceFilter(val label: String) {
     FAVORITE("Favorit"),
 }
 
+enum class DeviceGroupMode(val label: String) {
+    GROUP("Grup"),
+    SUBNET("Subnet"),
+    NONE("Datar"),
+}
+
+data class DeviceGroup(
+    val id: String,
+    val name: String,
+    val subnetHint: String = "",
+    val colorHex: Long = GroupColorPresets.DEFAULT_COLOR_HEX,
+    val createdAt: Long = System.currentTimeMillis(),
+)
+
+object GroupColorPresets {
+    const val DEFAULT_COLOR_HEX: Long = 0xFF2563EB
+    val PALETTE: List<Long> = listOf(
+        0xFF2563EB, // Soft Blue
+        0xFF0F766E, // Teal
+        0xFFB45309, // Amber
+        0xFF7C3AED, // Violet
+        0xFFDC2626, // Red
+        0xFF475569, // Slate
+    )
+}
+
+data class DeviceGroupSection(
+    val key: String,
+    val title: String,
+    val subnetHint: String = "",
+    val colorHex: Long? = null,
+    val groupId: String? = null,
+    val isUngrouped: Boolean,
+    val devices: List<NetworkDevice>,
+)
+
 data class NetworkDevice(
     val id: String,
     val deviceName: String,
@@ -50,7 +86,206 @@ data class NetworkDevice(
     val isSaved: Boolean = false,
     val vncBanner: String = "",
     val dhcpIpChanged: Boolean = false,
+    val groupName: String = "",
+    val groupId: String? = null,
 )
+
+object DeviceGroupingHelper {
+    const val UNGROUPED_LABEL = "Tanpa Grup"
+    const val UNGROUPED_KEY = "__ungrouped__"
+    const val UNKNOWN_SUBNET_LABEL = "Lainnya"
+    private const val MAX_GROUP_NAME_LENGTH = 32
+    private val MULTI_SPACE_REGEX = Regex("\\s+")
+
+    fun normalizeGroupName(raw: String): String {
+        val collapsed = raw.trim().replace(MULTI_SPACE_REGEX, " ")
+        return if (collapsed.length > MAX_GROUP_NAME_LENGTH) {
+            collapsed.take(MAX_GROUP_NAME_LENGTH).trimEnd()
+        } else {
+            collapsed
+        }
+    }
+
+    fun subnetLabelForIp(ip: String): String {
+        val trimmed = ip.trim()
+        if (!IpRangeParser.isValidIpv4(trimmed)) return UNKNOWN_SUBNET_LABEL
+        val parts = trimmed.split('.')
+        return "${parts[0]}.${parts[1]}.${parts[2]}.0/24"
+    }
+
+    fun extractGroupNames(devices: List<NetworkDevice>): List<String> {
+        val byLower = sortedMapOf<String, String>()
+        for (device in devices) {
+            val normalized = normalizeGroupName(device.groupName)
+            if (normalized.isNotEmpty()) {
+                val key = normalized.lowercase(Locale.ROOT)
+                if (key !in byLower) {
+                    byLower[key] = normalized
+                }
+            }
+        }
+        return byLower.values.toList()
+    }
+
+    /**
+     * Builds sections using persisted [DeviceGroup] entities (matching Gedung/Lokasi UI)
+     * plus an optional trailing "Tanpa Grup" section for unassigned devices.
+     */
+    fun groupDevicesByEntity(
+        devices: List<NetworkDevice>,
+        groups: List<DeviceGroup>,
+        includeEmptyGroups: Boolean = false,
+    ): List<DeviceGroupSection> {
+        val sections = mutableListOf<DeviceGroupSection>()
+        val groupById = groups.associateBy { it.id }
+        val groupByLowerName = groups.associateBy { normalizeGroupName(it.name).lowercase(Locale.ROOT) }
+        val buckets = linkedMapOf<String, MutableList<NetworkDevice>>()
+        groups.forEach { buckets[it.id] = mutableListOf() }
+        val ungrouped = mutableListOf<NetworkDevice>()
+
+        for (device in devices) {
+            val matchedGroup = when {
+                !device.groupId.isNullOrBlank() && device.groupId in groupById -> groupById[device.groupId]
+                else -> {
+                    val normName = normalizeGroupName(device.groupName).lowercase(Locale.ROOT)
+                    if (normName.isNotEmpty()) groupByLowerName[normName] else null
+                }
+            }
+            if (matchedGroup != null) {
+                buckets.getOrPut(matchedGroup.id) { mutableListOf() }.add(device)
+            } else {
+                ungrouped.add(device)
+            }
+        }
+
+        for (group in groups) {
+            val list = buckets[group.id].orEmpty()
+            if (list.isNotEmpty() || includeEmptyGroups) {
+                sections.add(
+                    DeviceGroupSection(
+                        key = "grp_${group.id}",
+                        title = group.name,
+                        subnetHint = group.subnetHint,
+                        colorHex = group.colorHex,
+                        groupId = group.id,
+                        isUngrouped = false,
+                        devices = list,
+                    ),
+                )
+            }
+        }
+
+        if (ungrouped.isNotEmpty()) {
+            sections.add(
+                DeviceGroupSection(
+                    key = UNGROUPED_KEY,
+                    title = UNGROUPED_LABEL,
+                    subnetHint = "",
+                    colorHex = null,
+                    groupId = null,
+                    isUngrouped = true,
+                    devices = ungrouped,
+                ),
+            )
+        }
+        return sections
+    }
+
+    fun groupDevices(
+        devices: List<NetworkDevice>,
+        mode: DeviceGroupMode,
+    ): List<DeviceGroupSection> {
+        if (devices.isEmpty()) return emptyList()
+        return when (mode) {
+            DeviceGroupMode.NONE -> listOf(
+                DeviceGroupSection(
+                    key = "__all__",
+                    title = "",
+                    isUngrouped = false,
+                    devices = devices,
+                ),
+            )
+            DeviceGroupMode.GROUP -> {
+                val named = linkedMapOf<String, MutableList<NetworkDevice>>()
+                val displayByKey = mutableMapOf<String, String>()
+                val ungrouped = mutableListOf<NetworkDevice>()
+                for (device in devices) {
+                    val norm = normalizeGroupName(device.groupName)
+                    if (norm.isEmpty()) {
+                        ungrouped.add(device)
+                    } else {
+                        val key = norm.lowercase(Locale.ROOT)
+                        displayByKey.putIfAbsent(key, norm)
+                        named.getOrPut(key) { mutableListOf() }.add(device)
+                    }
+                }
+                val sections = named.entries
+                    .sortedBy { it.key }
+                    .map { (key, list) ->
+                        DeviceGroupSection(
+                            key = "grp_$key",
+                            title = displayByKey[key] ?: key,
+                            isUngrouped = false,
+                            devices = list,
+                        )
+                    }
+                    .toMutableList()
+                if (ungrouped.isNotEmpty()) {
+                    sections.add(
+                        DeviceGroupSection(
+                            key = UNGROUPED_KEY,
+                            title = UNGROUPED_LABEL,
+                            isUngrouped = true,
+                            devices = ungrouped,
+                        ),
+                    )
+                }
+                sections
+            }
+            DeviceGroupMode.SUBNET -> {
+                val bySubnet = linkedMapOf<String, MutableList<NetworkDevice>>()
+                val unknown = mutableListOf<NetworkDevice>()
+                for (device in devices) {
+                    val label = subnetLabelForIp(device.currentIp)
+                    if (label == UNKNOWN_SUBNET_LABEL) {
+                        unknown.add(device)
+                    } else {
+                        bySubnet.getOrPut(label) { mutableListOf() }.add(device)
+                    }
+                }
+                val sections = bySubnet.entries
+                    .sortedBy { entry ->
+                        val networkIp = entry.key.substringBefore('/')
+                        if (IpRangeParser.isValidIpv4(networkIp)) {
+                            IpRangeParser.ipv4ToLong(networkIp)
+                        } else {
+                            Long.MAX_VALUE
+                        }
+                    }
+                    .map { (label, list) ->
+                        DeviceGroupSection(
+                            key = "sub_$label",
+                            title = label,
+                            isUngrouped = false,
+                            devices = list,
+                        )
+                    }
+                    .toMutableList()
+                if (unknown.isNotEmpty()) {
+                    sections.add(
+                        DeviceGroupSection(
+                            key = UNGROUPED_KEY,
+                            title = UNKNOWN_SUBNET_LABEL,
+                            isUngrouped = true,
+                            devices = unknown,
+                        ),
+                    )
+                }
+                sections
+            }
+        }
+    }
+}
 
 data class IpChangeRecord(
     val id: Long = 0L,

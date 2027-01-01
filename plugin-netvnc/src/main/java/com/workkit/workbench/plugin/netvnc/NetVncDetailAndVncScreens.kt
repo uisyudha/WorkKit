@@ -1,11 +1,7 @@
 package com.workkit.workbench.plugin.netvnc
 
-import android.graphics.Bitmap
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,30 +19,20 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.DesktopWindows
 import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.FitScreen
-import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.NetworkCheck
-import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.Send
 import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
-import androidx.compose.material.icons.outlined.ZoomIn
-import androidx.compose.material.icons.outlined.ZoomOut
-import androidx.compose.material.icons.outlined.ZoomOutMap
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -58,37 +44,25 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.launch
 
 @Composable
 fun DeviceDetailsScreen(
     device: NetworkDevice,
+    groups: List<DeviceGroup> = emptyList(),
     ipHistory: List<IpChangeRecord>,
     pinging: Boolean,
     pingResult: PingResult?,
@@ -97,6 +71,7 @@ fun DeviceDetailsScreen(
     onEditDevice: () -> Unit,
     onDeleteDevice: () -> Unit,
     onToggleFavorite: () -> Unit,
+    onAssignGroup: ((DeviceGroup?) -> Unit)? = null,
     onPingTest: () -> Unit,
 ) {
     val semantic = WorkBenchColors
@@ -143,6 +118,38 @@ fun DeviceDetailsScreen(
                         DetailRow("Hostname", device.hostname.ifBlank { "—" })
                         DetailRow("Produsen", device.manufacturer.ifBlank { "Tidak diketahui" })
                         DetailRow("Tipe", device.deviceType.label)
+                        val activeGroup = groups.firstOrNull { it.id == device.groupId }
+                            ?: groups.firstOrNull {
+                                DeviceGroupingHelper.normalizeGroupName(it.name)
+                                    .equals(DeviceGroupingHelper.normalizeGroupName(device.groupName), ignoreCase = true)
+                            }
+                        DetailRow("Grup / Gedung", activeGroup?.name ?: device.groupName.ifBlank { DeviceGroupingHelper.UNGROUPED_LABEL })
+                        if (onAssignGroup != null && groups.isNotEmpty()) {
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                item {
+                                    FilterChip(
+                                        selected = activeGroup == null,
+                                        onClick = { onAssignGroup(null) },
+                                        label = { Text(DeviceGroupingHelper.UNGROUPED_LABEL) },
+                                    )
+                                }
+                                items(groups, key = { "detail_grp_${it.id}" }) { grp ->
+                                    FilterChip(
+                                        selected = activeGroup?.id == grp.id,
+                                        onClick = { onAssignGroup(grp) },
+                                        leadingIcon = {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(8.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color(grp.colorHex)),
+                                            )
+                                        },
+                                        label = { Text(grp.name, maxLines = 1) },
+                                    )
+                                }
+                            }
+                        }
                         DetailRow("Port VNC", if (device.vncPort > 0) device.vncPort.toString() else "Non-VNC", mono = device.vncPort > 0)
                         if (device.vncBanner.isNotBlank()) {
                             DetailRow("Protokol VNC", device.vncBanner, mono = true)
@@ -501,330 +508,6 @@ fun VncConnectionScreen(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-            }
-        }
-    }
-}
-
-@Composable
-fun RemoteDesktopScreen(
-    device: NetworkDevice,
-    framebuffer: Bitmap?,
-    frameVersion: Long,
-    sessionState: VncSessionState,
-    onExitFullscreen: () -> Unit,
-    onDisconnect: () -> Unit,
-    onRefreshFrame: () -> Unit,
-    onPointerEvent: (x: Int, y: Int, buttonMask: Int) -> Unit,
-    onKeyEvent: (keysym: Int, pressed: Boolean) -> Unit,
-) {
-    val scope = rememberCoroutineScope()
-    var fitToScreen by remember { mutableStateOf(true) }
-    var scale by remember { mutableFloatStateOf(1f) }
-    var offset by remember { mutableStateOf(Offset.Zero) }
-    var canvasSize by remember { mutableStateOf(IntSize.Zero) }
-    var showKeyboardBar by remember { mutableStateOf(false) }
-    var textDraft by remember { mutableStateOf("") }
-    var showHud by remember { mutableStateOf(true) }
-
-    val connectedInfo = sessionState as? VncSessionState.Connected
-    val fbWidth = framebuffer?.width ?: connectedInfo?.width ?: 1
-    val fbHeight = framebuffer?.height ?: connectedInfo?.height ?: 1
-
-    fun mapTouchToRemote(local: Offset): Pair<Int, Int>? {
-        if (canvasSize.width <= 0 || canvasSize.height <= 0 || fbWidth <= 0 || fbHeight <= 0) return null
-        val effectiveScale = if (fitToScreen) {
-            minOf(
-                canvasSize.width.toFloat() / fbWidth.toFloat(),
-                canvasSize.height.toFloat() / fbHeight.toFloat(),
-            ) * scale
-        } else {
-            scale
-        }
-        val renderedW = fbWidth * effectiveScale
-        val renderedH = fbHeight * effectiveScale
-        val left = (canvasSize.width - renderedW) / 2f + offset.x
-        val top = (canvasSize.height - renderedH) / 2f + offset.y
-        val rx = ((local.x - left) / effectiveScale).toInt().coerceIn(0, fbWidth - 1)
-        val ry = ((local.y - top) / effectiveScale).toInt().coerceIn(0, fbHeight - 1)
-        return rx to ry
-    }
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Black),
-    ) {
-        // Remote framebuffer canvas with Zoom, Pan, and Mouse/Touch events
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .fillMaxSize()
-                .onSizeChanged { canvasSize = it }
-                .pointerInput(fitToScreen, fbWidth, fbHeight) {
-                    detectTransformGestures { _, pan, zoom, _ ->
-                        scale = (scale * zoom).coerceIn(0.5f, 5f)
-                        offset += pan
-                    }
-                }
-                .pointerInput(fitToScreen, fbWidth, fbHeight, scale, offset, canvasSize) {
-                    detectTapGestures(
-                        onTap = { pos ->
-                            mapTouchToRemote(pos)?.let { (x, y) ->
-                                scope.launch {
-                                    onPointerEvent(x, y, 1) // left button down
-                                    onPointerEvent(x, y, 0) // release
-                                }
-                            }
-                        },
-                        onLongPress = { pos ->
-                            mapTouchToRemote(pos)?.let { (x, y) ->
-                                scope.launch {
-                                    onPointerEvent(x, y, 4) // right button down
-                                    onPointerEvent(x, y, 0) // release
-                                }
-                            }
-                        },
-                        onDoubleTap = {
-                            showHud = !showHud
-                        },
-                    )
-                },
-        ) {
-            if (framebuffer != null && frameVersion >= 0L) {
-                val imgBmp = remember(framebuffer, frameVersion) { framebuffer.asImageBitmap() }
-                Image(
-                    bitmap = imgBmp,
-                    contentDescription = "Remote desktop ${device.deviceName}",
-                    contentScale = if (fitToScreen) ContentScale.Fit else ContentScale.None,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            scaleX = scale
-                            scaleY = scale
-                            translationX = offset.x
-                            translationY = offset.y
-                        },
-                )
-            } else {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    CircularProgressIndicator(color = Color.White)
-                    Text(
-                        text = "Menunggu frame dari ${device.currentIp}...",
-                        color = Color.White.copy(alpha = 0.85f),
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-            }
-        }
-
-        // Top overlay HUD (connection status + exit fullscreen + disconnect)
-        if (showHud) {
-            Surface(
-                color = Color.Black.copy(alpha = 0.72f),
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    IconButton(onClick = onExitFullscreen) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Keluar fullscreen", tint = Color.White)
-                    }
-                    Box(
-                        modifier = Modifier
-                            .size(8.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (connectedInfo != null) Color(0xFF34B67A)
-                                else Color(0xFFEA6E6A)
-                            ),
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = connectedInfo?.desktopName ?: device.deviceName,
-                            color = Color.White,
-                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = if (connectedInfo != null) {
-                                "${connectedInfo.width}×${connectedInfo.height} · ${connectedInfo.lastLatencyMs} ms · ${(scale * 100).toInt()}%"
-                            } else {
-                                "Terputus"
-                            },
-                            color = Color.White.copy(alpha = 0.72f),
-                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                            maxLines = 1,
-                        )
-                    }
-                    IconButton(onClick = onRefreshFrame) {
-                        Icon(Icons.Outlined.Refresh, contentDescription = "Muat ulang layar", tint = Color.White, modifier = Modifier.size(20.dp))
-                    }
-                    IconButton(onClick = onDisconnect) {
-                        Icon(Icons.Outlined.Close, contentDescription = "Putuskan", tint = Color(0xFFEA6E6A), modifier = Modifier.size(20.dp))
-                    }
-                }
-            }
-
-            // Bottom remote controls (Zoom / Fit / 1:1 / Keyboard)
-            Column(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                if (showKeyboardBar) {
-                    Surface(
-                        color = Color.Black.copy(alpha = 0.85f),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = Color.White.copy(alpha = 0.12f),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(40.dp),
-                                ) {
-                                    Box(
-                                        contentAlignment = Alignment.CenterStart,
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .padding(horizontal = 12.dp),
-                                    ) {
-                                        if (textDraft.isEmpty()) {
-                                            Text(
-                                                text = "Ketik teks ke PC...",
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                color = Color.White.copy(alpha = 0.55f),
-                                                maxLines = 1,
-                                            )
-                                        }
-                                        BasicTextField(
-                                            value = textDraft,
-                                            onValueChange = { textDraft = it },
-                                            singleLine = true,
-                                            textStyle = MaterialTheme.typography.bodyMedium.copy(
-                                                color = Color.White,
-                                            ),
-                                            cursorBrush = SolidColor(Color(0xFF83C5F4)),
-                                            modifier = Modifier.fillMaxWidth(),
-                                        )
-                                    }
-                                }
-                                IconButton(
-                                    onClick = {
-                                        val payload = textDraft
-                                        textDraft = ""
-                                        scope.launch {
-                                            payload.forEach { ch ->
-                                                val sym = VncKeySyms.forChar(ch)
-                                                onKeyEvent(sym, true)
-                                                onKeyEvent(sym, false)
-                                            }
-                                        }
-                                    },
-                                ) {
-                                    Icon(Icons.Outlined.Send, contentDescription = "Kirim teks", tint = Color.White)
-                                }
-                            }
-                            val specialKeys = listOf(
-                                "Esc" to VncKeySyms.ESCAPE,
-                                "Tab" to VncKeySyms.TAB,
-                                "Enter" to VncKeySyms.RETURN,
-                                "Bksp" to VncKeySyms.BACKSPACE,
-                                "Del" to VncKeySyms.DELETE,
-                                "←" to VncKeySyms.LEFT,
-                                "↑" to VncKeySyms.UP,
-                                "↓" to VncKeySyms.DOWN,
-                                "→" to VncKeySyms.RIGHT,
-                            )
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                items(specialKeys) { (label, sym) ->
-                                    Surface(
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = Color.White.copy(alpha = 0.16f),
-                                        onClick = {
-                                            scope.launch {
-                                                onKeyEvent(sym, true)
-                                                onKeyEvent(sym, false)
-                                            }
-                                        },
-                                    ) {
-                                        Text(
-                                            text = label,
-                                            color = Color.White,
-                                            fontSize = 12.sp,
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                Surface(
-                    color = Color.Black.copy(alpha = 0.72f),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.align(Alignment.CenterHorizontally),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        IconButton(onClick = { scale = (scale - 0.25f).coerceAtLeast(0.5f) }) {
-                            Icon(Icons.Outlined.ZoomOut, contentDescription = "Perkecil", tint = Color.White)
-                        }
-                        IconButton(onClick = { scale = (scale + 0.25f).coerceAtMost(5f) }) {
-                            Icon(Icons.Outlined.ZoomIn, contentDescription = "Perbesar", tint = Color.White)
-                        }
-                        IconButton(
-                            onClick = {
-                                fitToScreen = !fitToScreen
-                                scale = 1f
-                                offset = Offset.Zero
-                            },
-                        ) {
-                            Icon(
-                                imageVector = if (fitToScreen) Icons.Outlined.ZoomOutMap else Icons.Outlined.FitScreen,
-                                contentDescription = if (fitToScreen) "Asli 1:1" else "Sesuaikan Layar",
-                                tint = Color.White,
-                            )
-                        }
-                        IconButton(
-                            onClick = { showKeyboardBar = !showKeyboardBar },
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Keyboard,
-                                contentDescription = "Keyboard",
-                                tint = if (showKeyboardBar) Color(0xFF83C5F4) else Color.White,
-                            )
-                        }
-                    }
-                }
             }
         }
     }
