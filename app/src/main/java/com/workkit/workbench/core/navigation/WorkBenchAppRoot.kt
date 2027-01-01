@@ -562,6 +562,9 @@ fun WorkBenchAppRoot(
                             }
                         },
                         onRefreshFilters = browserTabManager::refreshAdBlockFilters,
+                        onCancelRefreshFilters = browserTabManager::cancelFilterUpdate,
+                        onToggleShieldLogging = browserTabManager::setShieldLoggingEnabled,
+                        onClearShieldLogs = browserTabManager::clearShieldLogs,
                         onClearCookies = browserTabManager::clearCookies,
                         onClearCaches = browserTabManager::clearCaches,
                         onClearAllSiteData = browserTabManager::clearAllSiteData,

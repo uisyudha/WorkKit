@@ -4,10 +4,13 @@ import android.content.Context
 import com.workkit.workbench.domain.model.FilterListId
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.net.URI
@@ -18,6 +21,25 @@ data class AdBlockSnapshot(
     val blockedDomains: Set<String>,
     val updatedAtMs: Long,
     val ruleCount: Int,
+)
+
+data class FilterUpdateProgress(
+    val isUpdating: Boolean = false,
+    val progressPercent: Float = 0f,
+    val completedLists: Int = 0,
+    val totalLists: Int = 0,
+    val processedDomains: Int = 0,
+    val totalDomains: Int = 0,
+    val downloadedMb: Float = 0f,
+    val totalMb: Float = 0f,
+    val statusText: String = "",
+    val lastError: String? = null,
+)
+
+data class ShieldBlockLogEntry(
+    val timestampMs: Long,
+    val typeLabel: String,
+    val host: String,
 )
 
 enum class NavigationDecision {
@@ -61,6 +83,8 @@ class AdBlockEngine @Inject constructor(
 
     fun getRuleCount(): Int = snapshot.ruleCount
 
+    fun getLastUpdatedAtMs(): Long = snapshot.updatedAtMs
+
     suspend fun ensureInitialized() = withContext(Dispatchers.IO) {
         if (initialized) return@withContext
         rulesDir.mkdirs()
@@ -96,6 +120,7 @@ class AdBlockEngine @Inject constructor(
 
     suspend fun refreshFromRemoteLists(
         enabledListKeys: Set<String> = FilterListId.DEFAULT_ENABLED_KEYS,
+        onProgress: (FilterUpdateProgress) -> Unit = {},
     ): Result<Int> = withContext(Dispatchers.IO) {
         if (!updateMutex.tryLock()) {
             return@withContext Result.failure(IllegalStateException("Pembaruan filter sedang berjalan"))
@@ -106,23 +131,124 @@ class AdBlockEngine @Inject constructor(
             if (targets.isEmpty()) {
                 return@withContext Result.failure(IllegalStateException("Aktifkan minimal satu daftar filter"))
             }
+            val totalLists = targets.size
             val remoteBlocked = HashSet<String>(8192)
             val remoteAllowed = HashSet<String>(512)
-            for (listDef in targets) {
-                runCatching {
+            var totalBytesDownloaded = 0L
+            var knownTotalBytes = 0L
+            val maxBytesPerList = 15_000_000L
+
+            onProgress(
+                FilterUpdateProgress(
+                    isUpdating = true,
+                    progressPercent = 0.02f,
+                    completedLists = 0,
+                    totalLists = totalLists,
+                    processedDomains = BUNDLED_DOMAINS.size,
+                    totalDomains = snapshot.ruleCount,
+                    downloadedMb = 0f,
+                    totalMb = 0f,
+                    statusText = "Menghubungkan ke ${totalLists} sumber filter...",
+                )
+            )
+
+            targets.forEachIndexed { idx, listDef ->
+                currentCoroutineContext().ensureActive()
+                val baseFraction = idx.toFloat() / totalLists.toFloat()
+                val stepSpan = 0.90f / totalLists.toFloat()
+
+                onProgress(
+                    FilterUpdateProgress(
+                        isUpdating = true,
+                        progressPercent = (baseFraction * 0.90f).coerceIn(0.02f, 0.90f),
+                        completedLists = idx,
+                        totalLists = totalLists,
+                        processedDomains = BUNDLED_DOMAINS.size + remoteBlocked.size,
+                        totalDomains = maxOf(snapshot.ruleCount, BUNDLED_DOMAINS.size + remoteBlocked.size),
+                        downloadedMb = totalBytesDownloaded / (1024f * 1024f),
+                        totalMb = if (knownTotalBytes > 0L) knownTotalBytes / (1024f * 1024f) else 0f,
+                        statusText = "Mengunduh ${listDef.label} (${idx + 1}/$totalLists)...",
+                    )
+                )
+
+                val listResult = runCatching {
                     val req = Request.Builder().url(listDef.sourceUrl).build()
                     okHttpClient.newCall(req).execute().use { resp ->
                         if (resp.isSuccessful) {
-                            val body = resp.body?.string().orEmpty()
-                            if (body.length in 64..15_000_000 && !body.trimStart().startsWith("<")) {
-                                val (blocked, allowed) = parseRemoteRuleSets(body)
-                                remoteBlocked.addAll(blocked)
-                                remoteAllowed.addAll(allowed)
+                            val responseBody = resp.body ?: return@use
+                            val contentLen = responseBody.contentLength().takeIf { it in 1L..maxBytesPerList } ?: 0L
+                            if (contentLen > 0L) knownTotalBytes += contentLen
+
+                            val buffer = ByteArray(16 * 1024)
+                            val out = ByteArrayOutputStream()
+                            var listBytes = 0L
+                            var lastEmitMs = 0L
+
+                            responseBody.byteStream().use { input ->
+                                while (true) {
+                                    currentCoroutineContext().ensureActive()
+                                    val read = input.read(buffer)
+                                    if (read <= 0) break
+                                    listBytes += read
+                                    if (listBytes > maxBytesPerList) break
+                                    out.write(buffer, 0, read)
+                                    totalBytesDownloaded += read
+
+                                    val now = System.currentTimeMillis()
+                                    if (now - lastEmitMs >= 120L) {
+                                        lastEmitMs = now
+                                        val listFrac = if (contentLen > 0L) {
+                                            (listBytes.toFloat() / contentLen.toFloat()).coerceIn(0f, 1f)
+                                        } else {
+                                            0.45f
+                                        }
+                                        onProgress(
+                                            FilterUpdateProgress(
+                                                isUpdating = true,
+                                                progressPercent = (baseFraction * 0.90f + listFrac * stepSpan).coerceIn(0.02f, 0.90f),
+                                                completedLists = idx,
+                                                totalLists = totalLists,
+                                                processedDomains = BUNDLED_DOMAINS.size + remoteBlocked.size,
+                                                totalDomains = maxOf(snapshot.ruleCount, BUNDLED_DOMAINS.size + remoteBlocked.size),
+                                                downloadedMb = totalBytesDownloaded / (1024f * 1024f),
+                                                totalMb = if (knownTotalBytes > 0L) knownTotalBytes / (1024f * 1024f) else 0f,
+                                                statusText = "Mengunduh ${listDef.label} (${idx + 1}/$totalLists)...",
+                                            )
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (listBytes in 64L..maxBytesPerList) {
+                                val bodyText = out.toString(Charsets.UTF_8.name())
+                                if (!bodyText.trimStart().startsWith("<")) {
+                                    onProgress(
+                                        FilterUpdateProgress(
+                                            isUpdating = true,
+                                            progressPercent = ((idx + 0.85f) / totalLists.toFloat() * 0.90f).coerceIn(0.02f, 0.92f),
+                                            completedLists = idx,
+                                            totalLists = totalLists,
+                                            processedDomains = BUNDLED_DOMAINS.size + remoteBlocked.size,
+                                            totalDomains = maxOf(snapshot.ruleCount, BUNDLED_DOMAINS.size + remoteBlocked.size),
+                                            downloadedMb = totalBytesDownloaded / (1024f * 1024f),
+                                            totalMb = if (knownTotalBytes > 0L) knownTotalBytes / (1024f * 1024f) else 0f,
+                                            statusText = "Memproses ${listDef.label}...",
+                                        )
+                                    )
+                                    val (blocked, allowed) = parseRemoteRuleSets(bodyText)
+                                    remoteBlocked.addAll(blocked)
+                                    remoteAllowed.addAll(allowed)
+                                }
                             }
                         }
                     }
                 }
+                if (listResult.exceptionOrNull() is kotlinx.coroutines.CancellationException) {
+                    throw listResult.exceptionOrNull()!!
+                }
             }
+
+            currentCoroutineContext().ensureActive()
             if (remoteAllowed.isNotEmpty()) {
                 remoteBlocked.removeAll(remoteAllowed)
             }
@@ -132,6 +258,21 @@ class AdBlockEngine @Inject constructor(
             if (merged.size <= BUNDLED_DOMAINS.size) {
                 return@withContext Result.failure(IllegalStateException("Tidak ada aturan baru yang berhasil diunduh"))
             }
+
+            onProgress(
+                FilterUpdateProgress(
+                    isUpdating = true,
+                    progressPercent = 0.95f,
+                    completedLists = totalLists,
+                    totalLists = totalLists,
+                    processedDomains = merged.size,
+                    totalDomains = merged.size,
+                    downloadedMb = totalBytesDownloaded / (1024f * 1024f),
+                    totalMb = if (knownTotalBytes > 0L) knownTotalBytes / (1024f * 1024f) else 0f,
+                    statusText = "Menyimpan aturan filter secara atomik...",
+                )
+            )
+
             val payload = merged.joinToString("\n")
             FileOutputStream(tempRulesFile).use { fos ->
                 fos.write(payload.toByteArray(Charsets.UTF_8))
@@ -145,10 +286,24 @@ class AdBlockEngine @Inject constructor(
             if (legacyRulesFile.exists()) {
                 legacyRulesFile.delete()
             }
+            val updatedAt = System.currentTimeMillis()
             snapshot = AdBlockSnapshot(
                 blockedDomains = merged,
-                updatedAtMs = System.currentTimeMillis(),
+                updatedAtMs = updatedAt,
                 ruleCount = merged.size,
+            )
+            onProgress(
+                FilterUpdateProgress(
+                    isUpdating = false,
+                    progressPercent = 1f,
+                    completedLists = totalLists,
+                    totalLists = totalLists,
+                    processedDomains = merged.size,
+                    totalDomains = merged.size,
+                    downloadedMb = totalBytesDownloaded / (1024f * 1024f),
+                    totalMb = if (knownTotalBytes > 0L) knownTotalBytes / (1024f * 1024f) else 0f,
+                    statusText = "Filter diperbarui (${merged.size} domain)",
+                )
             )
             Result.success(merged.size)
         } finally {

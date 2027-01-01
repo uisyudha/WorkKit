@@ -8,6 +8,7 @@ import com.workkit.workbench.core.datastore.UserPreferencesDataStore
 import com.workkit.workbench.domain.model.LogLevel
 import com.workkit.workbench.feature.downloads.DownloadManagerController
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -80,7 +81,11 @@ data class BrowserTabsSnapshot(
     val activeTabId: String? = null,
     val recentlyClosed: List<PersistedTabRecord> = emptyList(),
     val filterRuleCount: Int = AdBlockEngine.BUNDLED_DOMAINS.size,
+    val filterLastUpdatedMs: Long = 0L,
     val updatingFilters: Boolean = false,
+    val filterUpdateProgress: FilterUpdateProgress = FilterUpdateProgress(),
+    val shieldLoggingEnabled: Boolean = true,
+    val recentShieldLogs: List<ShieldBlockLogEntry> = emptyList(),
     val statusNotice: String? = null,
     val contextMenuItem: ContextMenuItemState? = null,
     val miniPlayer: MiniPlayerState = MiniPlayerState(),
@@ -162,13 +167,23 @@ class BrowserTabManager @Inject constructor(
     @Volatile
     private var adBlockExceptions: Set<String> = emptySet()
 
+    @Volatile
+    private var shieldLoggingEnabled: Boolean = true
+
+    private var filterUpdateJob: Job? = null
+
     private val _state = MutableStateFlow(BrowserTabsSnapshot())
     val state: StateFlow<BrowserTabsSnapshot> = _state.asStateFlow()
 
     init {
         scope.launch {
             adBlockEngine.ensureInitialized()
-            _state.update { it.copy(filterRuleCount = adBlockEngine.getRuleCount()) }
+            _state.update {
+                it.copy(
+                    filterRuleCount = adBlockEngine.getRuleCount(),
+                    filterLastUpdatedMs = adBlockEngine.getLastUpdatedAtMs(),
+                )
+            }
         }
         scope.launch {
             val persisted = browserTabStore.load()
@@ -575,7 +590,7 @@ class BrowserTabManager @Inject constructor(
             snap.copy(
                 tabs = remaining,
                 activeTabId = nextActive,
-                statusNotice = if (privateIds.isNotEmpty()) "${privateIds.size} tab privasi ditutup" else null,
+                statusNotice = null,
             )
         }
     }
@@ -647,29 +662,115 @@ class BrowserTabManager @Inject constructor(
         _state.update { it.copy(statusNotice = null) }
     }
 
+    fun setShieldLoggingEnabled(enabled: Boolean) {
+        shieldLoggingEnabled = enabled
+        _state.update { it.copy(shieldLoggingEnabled = enabled) }
+    }
+
+    fun clearShieldLogs() {
+        _state.update { it.copy(recentShieldLogs = emptyList()) }
+    }
+
+    private fun recordShieldBlock(typeLabel: String, url: String) {
+        if (!shieldLoggingEnabled) return
+        val host = hostOf(url).ifBlank { url.take(48) }
+        val entry = ShieldBlockLogEntry(
+            timestampMs = System.currentTimeMillis(),
+            typeLabel = typeLabel,
+            host = host,
+        )
+        _state.update { snap ->
+            snap.copy(recentShieldLogs = (listOf(entry) + snap.recentShieldLogs).take(30))
+        }
+        scope.launch {
+            appLogger.log("Smart Browser", "SHIELD_BLOCKED", "$typeLabel diblokir: $host")
+        }
+    }
+
+    fun cancelFilterUpdate() {
+        val job = filterUpdateJob ?: return
+        job.cancel()
+        filterUpdateJob = null
+        _state.update {
+            it.copy(
+                updatingFilters = false,
+                filterUpdateProgress = FilterUpdateProgress(
+                    isUpdating = false,
+                    statusText = "Pembaruan dibatalkan",
+                ),
+            )
+        }
+    }
+
     fun refreshAdBlockFilters() {
         if (_state.value.updatingFilters) return
-        scope.launch {
-            val activeCount = enabledFilterLists.size
-            _state.update { it.copy(updatingFilters = true, statusNotice = "Memperbarui $activeCount daftar filter...") }
-            val result = adBlockEngine.refreshFromRemoteLists(enabledFilterLists)
-            result.onSuccess { count ->
+        val activeCount = enabledFilterLists.size
+        filterUpdateJob = scope.launch {
+            _state.update {
+                it.copy(
+                    updatingFilters = true,
+                    filterUpdateProgress = FilterUpdateProgress(
+                        isUpdating = true,
+                        progressPercent = 0.02f,
+                        completedLists = 0,
+                        totalLists = activeCount,
+                        processedDomains = it.filterRuleCount,
+                        totalDomains = it.filterRuleCount,
+                        statusText = "Menghubungkan ke $activeCount sumber filter...",
+                    ),
+                )
+            }
+            try {
+                val result = adBlockEngine.refreshFromRemoteLists(
+                    enabledListKeys = enabledFilterLists,
+                    onProgress = { progress ->
+                        _state.update { it.copy(filterUpdateProgress = progress) }
+                    },
+                )
+                result.onSuccess { count ->
+                    val updatedAt = adBlockEngine.getLastUpdatedAtMs()
+                    _state.update {
+                        it.copy(
+                            updatingFilters = false,
+                            filterRuleCount = count,
+                            filterLastUpdatedMs = updatedAt,
+                            filterUpdateProgress = it.filterUpdateProgress.copy(
+                                isUpdating = false,
+                                progressPercent = 1f,
+                                processedDomains = count,
+                                totalDomains = count,
+                                lastError = null,
+                                statusText = "Selesai · $count domain aktif",
+                            ),
+                        )
+                    }
+                    appLogger.log("Smart Browser", "ADBLOCK_UPDATE", "Filter diperbarui ($activeCount daftar): $count domain", LogLevel.SUCCESS)
+                }.onFailure { err ->
+                    val msg = err.message ?: "Gagal memperbarui filter"
+                    _state.update {
+                        it.copy(
+                            updatingFilters = false,
+                            filterUpdateProgress = FilterUpdateProgress(
+                                isUpdating = false,
+                                statusText = msg,
+                                lastError = msg,
+                            ),
+                        )
+                    }
+                    appLogger.log("Smart Browser", "ADBLOCK_UPDATE", "Gagal memperbarui filter", LogLevel.WARNING, err.message)
+                }
+            } catch (_: CancellationException) {
                 _state.update {
                     it.copy(
                         updatingFilters = false,
-                        filterRuleCount = count,
-                        statusNotice = "Filter AdBlock diperbarui ($count domain)",
+                        filterUpdateProgress = FilterUpdateProgress(
+                            isUpdating = false,
+                            statusText = "Pembaruan dibatalkan",
+                        ),
                     )
                 }
-                appLogger.log("Smart Browser", "ADBLOCK_UPDATE", "Filter diperbarui ($activeCount daftar): $count domain", LogLevel.SUCCESS)
-            }.onFailure { err ->
-                _state.update {
-                    it.copy(
-                        updatingFilters = false,
-                        statusNotice = err.message ?: "Gagal memperbarui filter",
-                    )
-                }
-                appLogger.log("Smart Browser", "ADBLOCK_UPDATE", "Gagal memperbarui filter", LogLevel.WARNING, err.message)
+            } finally {
+                filterUpdateJob = null
             }
         }
     }
@@ -972,11 +1073,8 @@ class BrowserTabManager @Inject constructor(
                     adBlockEngine.shouldCloseHijackedPopup(uri, popupOpener, adShieldEnabled, adBlockExceptions)
                 ) {
                     updateTab(tabId) { it.copy(blockedRedirects = it.blockedRedirects + 1) }
-                    scope.launch {
-                        preferencesDataStore.incrementBlockedRedirects()
-                        appLogger.log("Smart Browser", "POPUP_HIJACK_CLOSED", "Tab popup iklan ditutup: ${hostOf(uri)}")
-                    }
-                    _state.update { it.copy(statusNotice = "Tab iklan/intent otomatis ditutup") }
+                    scope.launch { preferencesDataStore.incrementBlockedRedirects() }
+                    recordShieldBlock("Tab Iklan", uri)
                     scope.launch { closeTab(tabId) }
                     return GeckoResult.fromValue(AllowOrDeny.DENY)
                 }
@@ -994,21 +1092,20 @@ class BrowserTabManager @Inject constructor(
                     NavigationDecision.BLOCK_AD -> {
                         updateTab(tabId) { it.copy(blockedAds = it.blockedAds + 1) }
                         scope.launch { preferencesDataStore.incrementBlockedAds() }
+                        recordShieldBlock("Iklan", uri)
                         GeckoResult.fromValue(AllowOrDeny.DENY)
                     }
                     NavigationDecision.BLOCK_REDIRECT,
                     NavigationDecision.BLOCK_EXTERNAL_INTENT -> {
                         updateTab(tabId) { it.copy(blockedRedirects = it.blockedRedirects + 1) }
-                        scope.launch {
-                            preferencesDataStore.incrementBlockedRedirects()
-                            appLogger.log("Smart Browser", "REDIRECT_BLOCKED", "Diblokir: ${hostOf(uri)}")
-                        }
-                        _state.update { it.copy(statusNotice = "Redirect/intent eksternal diblokir") }
+                        scope.launch { preferencesDataStore.incrementBlockedRedirects() }
+                        recordShieldBlock("Redirect/Intent", uri)
                         GeckoResult.fromValue(AllowOrDeny.DENY)
                     }
                     NavigationDecision.BLOCK_POPUP -> {
                         updateTab(tabId) { it.copy(blockedPopups = it.blockedPopups + 1) }
                         scope.launch { preferencesDataStore.incrementBlockedPopups() }
+                        recordShieldBlock("Popup", uri)
                         GeckoResult.fromValue(AllowOrDeny.DENY)
                     }
                 }
@@ -1018,11 +1115,8 @@ class BrowserTabManager @Inject constructor(
                 val openerUrl = _state.value.tabs.firstOrNull { it.id == tabId }?.url
                 if (adBlockEngine.shouldBlockPopup(uri, openerUrl, adShieldEnabled, adBlockExceptions)) {
                     updateTab(tabId) { it.copy(blockedPopups = it.blockedPopups + 1) }
-                    scope.launch {
-                        preferencesDataStore.incrementBlockedPopups()
-                        appLogger.log("Smart Browser", "POPUP_BLOCKED", "Popup diblokir: ${hostOf(uri)}")
-                    }
-                    _state.update { it.copy(statusNotice = "Popup mencurigakan diblokir") }
+                    scope.launch { preferencesDataStore.incrementBlockedPopups() }
+                    recordShieldBlock("Popup", uri)
                     return null
                 }
                 val newSession = createPopupSessionUnopened(uri, isPrivate, openerUrl)

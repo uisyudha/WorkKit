@@ -181,6 +181,9 @@ fun SmartBrowserScreen(
     onToggleTheme: () -> Unit = {},
     onToggleSiteException: (String) -> Unit = {},
     onRefreshFilters: () -> Unit,
+    onCancelRefreshFilters: () -> Unit = {},
+    onToggleShieldLogging: (Boolean) -> Unit = {},
+    onClearShieldLogs: () -> Unit = {},
     onClearCookies: () -> Unit = {},
     onClearCaches: () -> Unit = {},
     onClearAllSiteData: () -> Unit = {},
@@ -818,26 +821,6 @@ fun SmartBrowserScreen(
                 )
             }
         }
-
-        // Transient status notice bar
-        val notice = tabsSnapshot.statusNotice
-        if (!notice.isNullOrBlank()) {
-            Surface(
-                color = MaterialTheme.colorScheme.secondaryContainer,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { onClearNotice() },
-            ) {
-                Text(
-                    text = notice,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
         }
 
         // Full-Screen GeckoView Viewport (TextureView ensures reliable compositing inside Compose NavHost/overlays)
@@ -1321,85 +1304,22 @@ fun SmartBrowserScreen(
         }
     }
 
-    // Site Info & Shield Dialog (matching React shieldSheetOpen)
+    // Site Info & Shield Dialog with live filter update progress
     if (showShieldDialog) {
-        AlertDialog(
-            onDismissRequest = { showShieldDialog = false },
-            title = {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Icon(
-                        imageVector = if (adShieldEnabled && !isSiteWhitelisted) Icons.Outlined.VerifiedUser else Icons.Outlined.Shield,
-                        contentDescription = null,
-                        tint = if (adShieldEnabled && !isSiteWhitelisted) semantic.success else semantic.warning,
-                    )
-                    Text("Perlindungan Perisai")
-                }
+        ShieldProtectionDialog(
+            currentHost = activeHost,
+            adShieldEnabled = adShieldEnabled,
+            isSiteWhitelisted = isSiteWhitelisted,
+            activeDomainsCount = tabsSnapshot.filterRuleCount,
+            lastUpdatedMs = tabsSnapshot.filterLastUpdatedMs,
+            updateProgress = tabsSnapshot.filterUpdateProgress,
+            onToggleSiteException = {
+                if (activeHost != null) onToggleSiteException(activeHost)
             },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = when {
-                            !adShieldEnabled -> "AdShield dimatikan secara global."
-                            isSiteWhitelisted && activeHost != null -> "AdShield dijeda di $activeHost (Allowlist)."
-                            activeHost != null -> "Multi-Layer AdShield aktif di $activeHost."
-                            else -> "Multi-Layer AdShield aktif."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainer,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = "Aturan Filter Aktif",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Text(
-                                text = "${tabsSnapshot.filterRuleCount} domain",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
-                    }
-                    if (activeHost != null) {
-                        OutlinedButton(
-                            onClick = { onToggleSiteException(activeHost) },
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text(
-                                if (isSiteWhitelisted) "Aktifkan Proteksi di $activeHost"
-                                else "Nonaktifkan di $activeHost",
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                    Button(
-                        onClick = onToggleAdShield,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(if (adShieldEnabled) "Matikan Perisai Global" else "Aktifkan Perisai Global")
-                    }
-                    OutlinedButton(
-                        enabled = !tabsSnapshot.updatingFilters,
-                        onClick = onRefreshFilters,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(if (tabsSnapshot.updatingFilters) "Memperbarui Filter..." else "Perbarui Filter AdBlock")
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showShieldDialog = false }) { Text("Tutup") }
-            },
+            onToggleGlobal = onToggleAdShield,
+            onStartUpdateFilter = onRefreshFilters,
+            onCancelUpdateFilter = onCancelRefreshFilters,
+            onDismiss = { showShieldDialog = false },
         )
     }
 
@@ -1576,6 +1496,10 @@ fun SmartBrowserScreen(
             dohConfig = dohConfig,
             dohTesting = dohTesting,
             dohTestOutcome = dohTestOutcome,
+            shieldLoggingEnabled = tabsSnapshot.shieldLoggingEnabled,
+            recentShieldLogs = tabsSnapshot.recentShieldLogs,
+            onToggleShieldLogging = onToggleShieldLogging,
+            onClearShieldLogs = onClearShieldLogs,
             onRunDohTest = onRunDohTest,
             onToggleSiteException = onToggleSiteException,
             onClearCookies = onClearCookies,
