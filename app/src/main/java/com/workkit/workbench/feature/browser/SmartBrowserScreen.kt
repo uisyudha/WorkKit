@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -115,7 +116,6 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -399,7 +399,7 @@ fun SmartBrowserScreen(
             .fillMaxSize()
             .let { base ->
                 if (hideBrowserChrome) base.background(Color.Black)
-                else base.background(MaterialTheme.colorScheme.background)
+                else base
             },
     ) {
         // Compact Chrome-style Top Toolbar (hidden during video fullscreen / PiP!)
@@ -833,12 +833,12 @@ fun SmartBrowserScreen(
         }
         }
 
-        // Full-Screen GeckoView Viewport (isolated composable with TextureView backend
-        // for reliable Compose / NavHost / OEM rendering without black or white blank screens)
+        // Full-Screen GeckoView Viewport (isolated composable with SurfaceView backend
+        // to avoid per-frame TextureView/SurfaceTexture disconnect & IAllocator churn)
         val viewportBgArgb = if (hideBrowserChrome) {
             android.graphics.Color.BLACK
         } else {
-            MaterialTheme.colorScheme.background.toArgb()
+            android.graphics.Color.TRANSPARENT
         }
         if (activeSession != null && activeSession.isOpen) {
             GeckoViewport(
@@ -1530,10 +1530,10 @@ fun SmartBrowserScreen(
  * Isolated GeckoView host so frequent toolbar/progress/shield state updates never
  * re-run [AndroidView]'s update block or trigger view invalidations during scroll or video.
  *
- * Uses [GeckoView.BACKEND_TEXTURE_VIEW] so frames composite directly inside the Compose
- * layer hierarchy without SurfaceView hole-punching regressions (black or white screens
- * across OEMs like MIUI/HyperOS) and uses the active theme background color for
- * [GeckoView.coverUntilFirstPaint].
+ * Uses [GeckoView.BACKEND_SURFACE_VIEW] so Gecko renders directly to a dedicated
+ * hardware-composited surface without per-frame [android.graphics.SurfaceTexture]
+ * disconnect/reallocation stalls on `AndroidUI`. Uses transparent background in
+ * normal browsing mode to avoid opaque Compose overdraw masking the SurfaceView layer.
  */
 @Composable
 private fun GeckoViewport(
@@ -1545,7 +1545,11 @@ private fun GeckoViewport(
         modifier = modifier,
         factory = { ctx ->
             GeckoView(ctx).apply {
-                setViewBackend(GeckoView.BACKEND_TEXTURE_VIEW)
+                layoutParams = ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                )
+                setViewBackend(GeckoView.BACKEND_SURFACE_VIEW)
                 setBackgroundColor(surfaceBgColor)
                 tag = surfaceBgColor
                 coverUntilFirstPaint(surfaceBgColor)
