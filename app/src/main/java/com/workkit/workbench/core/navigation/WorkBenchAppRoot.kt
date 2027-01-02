@@ -264,6 +264,11 @@ fun WorkBenchAppRoot(
 
     WorkBenchTheme(darkTheme = uiState.preferences.darkTheme) {
         Scaffold(
+            containerColor = if (isFullScreenBrowser) {
+                Color.Transparent
+            } else {
+                MaterialTheme.colorScheme.background
+            },
             topBar = {
                 if (isPrimaryTab) {
                     CompactTopAppBar(
@@ -424,6 +429,10 @@ fun WorkBenchAppRoot(
                 navController = navController,
                 startDestination = WorkBenchDestination.BrowserHome.route,
                 modifier = if (isFullScreenBrowser) Modifier else Modifier.padding(innerPadding),
+                enterTransition = { EnterTransition.None },
+                exitTransition = { ExitTransition.None },
+                popEnterTransition = { EnterTransition.None },
+                popExitTransition = { ExitTransition.None },
             ) {
                 composable(WorkBenchDestination.BrowserHome.route) {
                     val activeTab = tabsSnapshot.activeTab

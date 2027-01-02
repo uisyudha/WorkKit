@@ -116,6 +116,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -833,12 +834,12 @@ fun SmartBrowserScreen(
         }
         }
 
-        // Full-Screen GeckoView Viewport (isolated composable with SurfaceView backend
-        // to avoid per-frame TextureView/SurfaceTexture disconnect & IAllocator churn)
+        // Full-Screen GeckoView Viewport (isolated composable using GeckoView's default
+        // SurfaceView backend to avoid per-frame TextureView/SurfaceTexture reallocation churn)
         val viewportBgArgb = if (hideBrowserChrome) {
             android.graphics.Color.BLACK
         } else {
-            android.graphics.Color.TRANSPARENT
+            MaterialTheme.colorScheme.background.toArgb()
         }
         if (activeSession != null && activeSession.isOpen) {
             GeckoViewport(
@@ -1530,10 +1531,11 @@ fun SmartBrowserScreen(
  * Isolated GeckoView host so frequent toolbar/progress/shield state updates never
  * re-run [AndroidView]'s update block or trigger view invalidations during scroll or video.
  *
- * Uses [GeckoView.BACKEND_SURFACE_VIEW] so Gecko renders directly to a dedicated
- * hardware-composited surface without per-frame [android.graphics.SurfaceTexture]
- * disconnect/reallocation stalls on `AndroidUI`. Uses transparent background in
- * normal browsing mode to avoid opaque Compose overdraw masking the SurfaceView layer.
+ * Uses GeckoView's default [GeckoView.BACKEND_SURFACE_VIEW] directly (without calling
+ * `setViewBackend` redundantly, which tears down and recreates the initial SurfaceView).
+ * Uses [GeckoView.coverUntilFirstPaint] with the active theme color instead of setting
+ * an opaque background on the outer [GeckoView] FrameLayout so the SurfaceView hole stays
+ * unobstructed once Gecko paints its first frame.
  */
 @Composable
 private fun GeckoViewport(
@@ -1549,17 +1551,19 @@ private fun GeckoViewport(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT,
                 )
-                setViewBackend(GeckoView.BACKEND_SURFACE_VIEW)
-                setBackgroundColor(surfaceBgColor)
                 tag = surfaceBgColor
                 coverUntilFirstPaint(surfaceBgColor)
                 setSession(activeSession)
                 activeSession.setActive(true)
+                post {
+                    if (session === activeSession) {
+                        activeSession.setActive(true)
+                    }
+                }
             }
         },
         update = { view ->
             if (view.tag != surfaceBgColor) {
-                view.setBackgroundColor(surfaceBgColor)
                 view.tag = surfaceBgColor
             }
             if (view.session !== activeSession) {
@@ -1567,6 +1571,11 @@ private fun GeckoViewport(
                 view.releaseSession()
                 view.setSession(activeSession)
                 activeSession.setActive(true)
+                view.post {
+                    if (view.session === activeSession) {
+                        activeSession.setActive(true)
+                    }
+                }
             }
         },
         onRelease = { view ->
